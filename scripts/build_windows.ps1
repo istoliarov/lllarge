@@ -18,7 +18,7 @@ if ($Version -and $Version -cne $projectVersion) {
 $Version = $projectVersion
 Write-Host "Building lllarge v$Version standalone Windows x64 desktop executable..." -ForegroundColor Cyan
 $exeBaseName = "lllarge-v$Version-windows-x64"
-uv run --no-sync pyinstaller `
+uv run --no-sync python scripts/package_windows.py `
     --noconfirm `
     --clean `
     --onefile `

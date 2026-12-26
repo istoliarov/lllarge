@@ -1,0 +1,104 @@
+"""Exercise both sides of the bootloader handoff without opening a window."""
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from lllarge import cli
+
+
+@pytest.mark.parametrize("ready_ms", [16, 2496, 15008])
+def test_boot_animation_paints_full_frame_before_reply(ready_ms):
+    # Run the actual splash script with a virtual clock, canvas and IPC caller.
+    tcl = pytest.importorskip("tkinter").Tcl()
+    tcl.eval("""
+        set ::now 0
+        proc clock {kind} {return $::now}
+        proc after {delay callback} {set ::delay $delay; set ::next $callback}
+        proc .root.canvas {cmd args} {
+            if {$cmd eq "coords"} {set ::right [lindex $args 3]}
+        }
+        proc update {kind} {set ::painted $::right}
+        proc _ipc_caller {channel msg} {global status_text; set status_text $msg}
+    """)
+    script = Path(__file__).resolve().parents[1] / "scripts" / "splash_progress.tcl"
+    tcl.eval(script.read_text(encoding="utf-8"))
+    tcl.eval("proc startup::acknowledge {client} {set ::ack $client}")
+    tcl.eval("_ipc_caller ipc unpacking")
+
+    def step():
+        tcl.eval("incr ::now $::delay; eval $::next")
+        return float(tcl.eval("set ::right"))
+
+    positions = [float(tcl.eval("set ::right"))]
+    for _ in range(ready_ms // 16):
+        positions.append(step())
+    assert positions[0] == 143
+    assert 143 < positions[-1] <= 143 + 254 * 0.95
+    tcl.eval("_ipc_caller ipc lllarge-ready")
+    for _ in range(32):
+        positions.append(step())
+        if tcl.eval("set ::delay") == "120":
+            break
+    assert positions == sorted(positions)
+    assert len(set(positions)) > 25
+    assert float(tcl.eval("set ::painted")) == positions[-1] == 397
+    assert 180 <= int(tcl.eval("set ::now")) - ready_ms <= 496
+    assert tcl.eval("info exists ::ack") == "0"
+    assert tcl.eval("set ::delay") == "120"
+    step()
+    assert tcl.eval("set ::ack") == "ipc"
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_hidden_window_waits_for_full_bar_or_recovers_on_timeout(monkeypatch, timeout):
+    events = []
+    channel = Mock()
+    channel.gettimeout.return_value = None
+
+    def receive(size):
+        assert size == 1
+        channel.settimeout.assert_called_once_with(1.5)
+        if timeout:
+            events.append("timeout")
+            raise TimeoutError
+        events.append("full")
+        return b"1"
+
+    channel.recv.side_effect = receive
+    splash = SimpleNamespace(
+        is_alive=lambda: "close" not in events,
+        close=lambda: events.append("close"),
+        update_text=events.append,
+        _ipc_socket=channel,
+    )
+    window = Mock()
+    window.events.loaded.wait.side_effect = lambda timeout: events.append("loaded") or True
+    window.events.closed.is_set.return_value = False
+    window.show.side_effect = lambda: events.append("show")
+    webview = SimpleNamespace(
+        create_window=Mock(return_value=window),
+        start=lambda worker, args, icon: worker(*args),
+    )
+    monkeypatch.setitem(sys.modules, "pyi_splash", splash)
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    url = "http://127.0.0.1:18765"
+    assert cli._run_native_window(url, SimpleNamespace())
+    options = webview.create_window.call_args.kwargs
+    assert options["hidden"] and options["url"] == url + "/#native-splash"
+    assert events == ["loaded", "lllarge-ready", "timeout" if timeout else "full", "show", "close"]
+    channel.settimeout.assert_called_with(None)
+
+
+def test_source_launch_leaves_animation_to_web_ui(monkeypatch):
+    webview = Mock()
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    monkeypatch.setattr(cli, "_active_splash", lambda: None)
+    url = "http://127.0.0.1:18765"
+    assert cli._run_native_window(url, SimpleNamespace())
+    options = webview.create_window.call_args.kwargs
+    assert not options["hidden"] and options["url"] == url
+    assert not webview.start.call_args.args

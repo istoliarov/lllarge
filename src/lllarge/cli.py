@@ -12,6 +12,7 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
@@ -92,15 +93,54 @@ def _resolve_window_icon(platform_name: str | None = None) -> str | None:
     return str(png_file) if png_file.exists() else None
 
 
-def _close_splash() -> None:
-    """Close PyInstaller's native boot splash screen if running from a frozen build."""
+def _active_splash() -> Any:
     try:
         import pyi_splash  # type: ignore[import-not-found]
 
-        if pyi_splash.is_alive():
-            pyi_splash.close()
+        return pyi_splash if pyi_splash.is_alive() else None
+    except ImportError:
+        return None
+
+
+def _close_splash() -> None:
+    try:
+        if splash := _active_splash():
+            splash.close()
     except Exception:
-        pass
+        logger.debug("Splash already closed", exc_info=True)
+
+
+def _finish_splash(splash: Any) -> None:
+    """Wait for the bootloader to paint and hold the last frame, off the UI thread."""
+    try:
+        splash.update_text("lllarge-ready")
+        # PyInstaller has a send-only public API. The build's Tcl extension replies
+        # on the same channel. Never strand a hidden window if the parent exits.
+        channel = splash._ipc_socket
+        previous = channel.gettimeout()
+        try:
+            channel.settimeout(1.5)
+            if channel.recv(1) != b"1":
+                raise ConnectionError("Splash closed before the last frame")
+        finally:
+            channel.settimeout(previous)
+        logger.info("Startup animation completed")
+    except (AttributeError, OSError, RuntimeError) as exc:
+        logger.warning("Splash did not confirm completion: %s", type(exc).__name__)
+
+
+def _reveal_window(window: Any, splash: Any) -> None:
+    """pywebview runs this function once in a worker while the GUI loop is active."""
+    if not window.events.loaded.wait(timeout=12):
+        logger.warning("WebView load timed out, revealing window")
+    if window.events.closed.is_set():
+        return
+    try:
+        _finish_splash(splash)
+        if not window.events.closed.is_set():
+            window.show()
+    finally:
+        _close_splash()
 
 
 def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8FAFD") -> bool:
@@ -109,32 +149,34 @@ def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8
         import webview  # type: ignore[import-untyped]
     except Exception as exc:
         logger.warning("pywebview unavailable, falling back to browser: %s", exc)
-        _close_splash()
         return False
 
     try:
+        splash = _active_splash()
         win = webview.create_window(
             title=f"lllarge {__version__} — iCloud Photos",
-            url=url,
+            url=url + "/#native-splash" if splash else url,
+            hidden=bool(splash),
             width=1280,
             height=840,
             min_size=(380, 560),
             resizable=True,
             background_color=bg_color,
         )
-        if win is not None:
-            win.events.loaded += _close_splash
-            win.events.shown += _close_splash
+        if win is None:
+            return False
         icon_path = _resolve_window_icon()
         logger.info("Opening native WebView window (icon=%s)", icon_path or "embedded")
-        webview.start(icon=icon_path)
+        if splash:
+            webview.start(_reveal_window, (win, splash), icon=icon_path)
+        else:
+            webview.start(icon=icon_path)
+        _close_splash()
         server.should_exit = True
         return True
     except Exception as exc:
         logger.warning("Native WebView failed to start, falling back to browser: %s", exc)
         return False
-    finally:
-        _close_splash()
 
 
 def _build_uvicorn_config(app, host: str, port: int) -> uvicorn.Config:
@@ -231,7 +273,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     # Browser fallback mode (keep server alive until terminated)
-    _close_splash()
+    if splash := _active_splash():
+        _finish_splash(splash)
+        _close_splash()
+        url += "/#native-splash"
     _open_browser_fallback(url)
     try:
         while server_thread.is_alive():

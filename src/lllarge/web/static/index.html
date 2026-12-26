@@ -216,15 +216,15 @@
   }
   .m3-boot-bar {
     position: absolute;
-    inset: 0 auto 0 0;
-    width: 42%;
+    inset: 0;
     border-radius: var(--md-sys-shape-full);
     background: var(--md-sys-color-primary);
-    animation: m3-indeterminate 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    transform-origin: left;
+    transform: scaleX(0);
   }
-  @keyframes m3-indeterminate {
-    0% { transform: translateX(-110%); }
-    100% { transform: translateX(260%); }
+  @media (prefers-reduced-motion: reduce) {
+    .m3-boot-logo { animation: none; }
+    .m3-boot-splash { transition: none; }
   }
   @keyframes m3-boot-pulse {
     0%, 100% { transform: scale(1); }
@@ -943,7 +943,7 @@
   <img src="/icon.png" alt="lllarge" class="m3-boot-logo" />
   <div class="m3-boot-title">lllarge</div>
   <div class="m3-boot-sub">Загрузка интерфейса…</div>
-  <div class="m3-boot-track"><div class="m3-boot-bar"></div></div>
+  <div class="m3-boot-track" role="progressbar" aria-label="Запуск" aria-valuenow="0"><div class="m3-boot-bar"></div></div>
 </div>
 <div class="m3-shell">
 
@@ -2105,21 +2105,49 @@ function connectSSE() {
   });
 }
 
-(async function boot() {
-  const hideSplash = () => {
-    const sp = document.getElementById("app-boot-splash");
-    if (sp) sp.classList.add("hidden");
+function startBootProgress() {
+  const splash = document.getElementById("app-boot-splash");
+  if (location.hash === "#native-splash") {
+    // The one-file launcher already owns the entire startup animation.
+    splash.remove();
+    history.replaceState(null, "", location.pathname + location.search);
+    return () => {};
+  }
+  const bar = splash.querySelector(".m3-boot-bar");
+  const track = bar.parentElement;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const start = performance.now();
+  let progress = 0, finish;
+  function frame(now) {
+    if (finish) {
+      const t = reduced ? 1 : Math.min(1, Math.max(0, now - finish.start) / finish.duration);
+      progress = finish.from + (1 - finish.from) * t * t * (3 - 2 * t);
+    } else if (!reduced) {
+      progress = 0.95 * (1 - Math.exp(-Math.max(0, now - start) / 2250));
+    }
+    bar.style.transform = `scaleX(${progress})`;
+    track.setAttribute("aria-valuenow", Math.round(progress * 100));
+    if (progress < 1) requestAnimationFrame(frame);
+    else setTimeout(() => splash.classList.add("hidden"), reduced ? 0 : 120);
+  }
+  requestAnimationFrame(frame);
+  return () => {
+    finish ??= { start: performance.now(), from: progress, duration: 180 + 300 * (1 - progress) };
   };
-  const failsafe = setTimeout(hideSplash, 1400);
+}
+
+(async function boot() {
+  const finish = startBootProgress();
+  const failsafe = setTimeout(finish, 1400);
   try {
-    const [s, u] = await Promise.all([api("/api/settings"), api("/api/updates/status")]);
+    const s = await api("/api/settings");
     if (s.theme) state.theme = s.theme;
     if (s.ui_scale) state.uiScale = s.ui_scale;
     applyThemeAndScale();
-    renderUpdateInfo(u);
   } catch {}
   clearTimeout(failsafe);
-  hideSplash();
+  finish();
+  api("/api/updates/status").then(renderUpdateInfo).catch(() => {});
   refreshAuth();
   refreshJobs();
   connectSSE();
