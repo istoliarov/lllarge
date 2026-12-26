@@ -1,0 +1,30 @@
+<svg viewBox="0 0 512 512" width="512" height="512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="leftHalf">
+      <rect x="0" y="0" width="244" height="512"/>
+    </clipPath>
+    <clipPath id="rightHalf">
+      <rect x="268" y="0" width="244" height="512"/>
+    </clipPath>
+  </defs>
+
+  <!-- Official Material You Light Surface Squircle -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#F0F4F9" stroke="#C4C7C5" stroke-width="6"/>
+
+  <!-- Centered Emblem (+24px optical vertical centering after removing bottom chevrons) -->
+  <g transform="translate(0, 22)">
+    <!-- LEFT HALF: Charcoal Apple Half with Crisp Leaf -->
+    <g clip-path="url(#leftHalf)">
+      <path d="M242 132 C238 92, 208 68, 174 70 C172 106, 202 134, 242 132 Z" fill="#1F1F1F"/>
+      <path d="M244 166 C226 150, 204 144, 180 144 C118 144, 80 198, 80 264 C80 340, 126 396, 176 396 C200 396, 222 386, 244 380 Z" fill="#1F1F1F"/>
+    </g>
+
+    <!-- RIGHT HALF: Google Material Blue Cloud Half with Flat Base -->
+    <g clip-path="url(#rightHalf)">
+      <path d="M268 148 C318 148, 358 184, 366 232 C408 238, 436 270, 436 314 C436 360, 400 394, 352 394 L268 394 Z" fill="#0B57D0"/>
+    </g>
+
+    <!-- Crisp Vertical Center Seam -->
+    <rect x="253" y="114" width="6" height="292" rx="3" fill="#0B57D0" opacity="0.28"/>
+  </g>
+</svg>

@@ -143,25 +143,27 @@ def test_upload_dry_run_execution_reports_and_settings(
         r_json = client.get(f"/api/jobs/{jid}/report?format=json", headers=hdr)
         assert r_json.status_code == 200
 
-        # Settings round-trip (including Material Design 3 theme & 4K ui_scale)
-        r_put = client.put(
-            "/api/settings",
-            headers=hdr,
-            json={
-                "concurrency": 2,
-                "speed_limit_mbps": 15.0,
-                "prevent_sleep": False,
-                "live_photo_mode": "still_only",
-                "ignore_system_files": True,
-                "theme": "dark",
-                "ui_scale": 130,
-            },
-        )
-        assert r_put.status_code == 200
-        saved_settings = client.get("/api/settings", headers=hdr).json()
-        assert saved_settings["concurrency"] == 2
-        assert saved_settings["theme"] == "dark"
-        assert saved_settings["ui_scale"] == 130
+        # Settings default theme is auto ('system'), and light/dark/system round-trip cleanly
+        assert client.get("/api/settings", headers=hdr).json()["theme"] == "system"
+        for mode in ("dark", "light", "system"):
+            r_put = client.put(
+                "/api/settings",
+                headers=hdr,
+                json={
+                    "concurrency": 2,
+                    "speed_limit_mbps": 15.0,
+                    "prevent_sleep": False,
+                    "live_photo_mode": "still_only",
+                    "ignore_system_files": True,
+                    "theme": mode,
+                    "ui_scale": 130,
+                },
+            )
+            assert r_put.status_code == 200
+            saved_settings = client.get("/api/settings", headers=hdr).json()
+            assert saved_settings["concurrency"] == 2
+            assert saved_settings["theme"] == mode
+            assert saved_settings["ui_scale"] == 130
 
         # Error handling & job control endpoints
         assert client.get("/api/jobs/nonexistent", headers=hdr).status_code == 404

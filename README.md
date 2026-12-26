@@ -32,7 +32,7 @@
 
 ## Быстрый старт (Windows — один `.exe`, без консоли, ничего устанавливать не нужно)
 
-1. Скачайте готовый файл **`lllarge-v0.2.1-windows-x64.exe`** на странице [**Releases**](../../releases).
+1. Скачайте готовый файл **`lllarge-v0.2.2-windows-x64.exe`** на странице [**Releases**](../../releases).
 2. Запустите его двойным кликом — откроется **единое нативное окно приложения** (WebView2, без чёрной консоли) в стиле **Google Material Design 3** с поддержкой адаптивной вёрстки и 4K HiDPI-мониторов. Закрытие окна автоматически завершает фоновый сервер.
 3. Войдите в Apple ID (+ код 2FA), выберите папку или файлы, выполните **Dry Run** (проверка дубликатов и квоты iCloud) и запустите передачу.
 
@@ -40,10 +40,10 @@
 
 Полезные флаги CLI для `.exe`:
 ```powershell
-.\lllarge-v0.2.1-windows-x64.exe --mock       # Демо-режим без реального Apple ID
-.\lllarge-v0.2.1-windows-x64.exe --browser    # Открыть в системном браузере вместо окна
-.\lllarge-v0.2.1-windows-x64.exe --no-browser # Запустить только локальный сервер
-.\lllarge-v0.2.1-windows-x64.exe --port 8765  # Задать фиксированный порт
+.\lllarge-v0.2.2-windows-x64.exe --mock       # Демо-режим без реального Apple ID
+.\lllarge-v0.2.2-windows-x64.exe --browser    # Открыть в системном браузере вместо окна
+.\lllarge-v0.2.2-windows-x64.exe --no-browser # Запустить только локальный сервер
+.\lllarge-v0.2.2-windows-x64.exe --port 8765  # Задать фиксированный порт
 ```
 
 ---
@@ -82,7 +82,7 @@ uv run ruff check src tests
 uv run mkdocs serve
 
 # Сборка standalone Windows .exe
-./scripts/build_windows.ps1 -Version 0.2.1
+./scripts/build_windows.ps1 -Version 0.2.2
 ```
 
 ## Лицензия

@@ -95,6 +95,34 @@ def enable_windows_dpi_awareness() -> bool:
     return False
 
 
+def detect_system_dark_mode() -> bool:
+    """Detect whether OS prefers Dark Mode (Windows registry / macOS defaults)."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            ) as key:
+                val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+                return int(val) == 0
+        except Exception:
+            return False
+    if sys.platform == "darwin":
+        try:
+            res = subprocess.run(
+                ["defaults", "read", "-g", "AppleInterfaceStyle"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            return res.returncode == 0 and "dark" in res.stdout.lower()
+        except Exception:
+            return False
+    return False
+
+
 def reveal_in_file_manager(path: Path | str) -> bool:
     """Highlight file in Windows Explorer or macOS Finder."""
     p = Path(path).resolve()

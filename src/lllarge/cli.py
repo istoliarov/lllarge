@@ -18,8 +18,8 @@ import uvicorn
 from lllarge import __version__
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.mock import MockFaultInjectionBackend
-from lllarge.config import AppPaths, configure_logging
-from lllarge.platform.paths import enable_windows_dpi_awareness
+from lllarge.config import AppPaths, configure_logging, load_settings
+from lllarge.platform.paths import detect_system_dark_mode, enable_windows_dpi_awareness
 from lllarge.web.app import STATIC_DIR, create_app
 
 logger = logging.getLogger("lllarge.cli")
@@ -66,7 +66,16 @@ def _open_browser_fallback(url: str) -> None:
     webbrowser.open(url)
 
 
-def _run_native_window(url: str, server: uvicorn.Server) -> bool:
+def _resolve_window_bg(theme: str) -> str:
+    """Match initial native window background to Light/Dark/Auto theme to avoid flash."""
+    if theme == "dark":
+        return "#131314"
+    if theme == "light":
+        return "#F8FAFD"
+    return "#131314" if detect_system_dark_mode() else "#F8FAFD"
+
+
+def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8FAFD") -> bool:
     """Open a native OS desktop window (WebView2 on Windows / WKWebView on macOS)."""
     try:
         import webview  # type: ignore[import-untyped]
@@ -82,6 +91,7 @@ def _run_native_window(url: str, server: uvicorn.Server) -> bool:
             height=840,
             min_size=(380, 560),
             resizable=True,
+            background_color=bg_color,
         )
         icon_file = STATIC_DIR / "icon.png"
         webview.start(icon=str(icon_file) if icon_file.exists() else None)
@@ -154,7 +164,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if not args.browser:
-        opened = _run_native_window(url, server)
+        user_settings = load_settings(paths)
+        bg_color = _resolve_window_bg(user_settings.theme)
+        opened = _run_native_window(url, server, bg_color=bg_color)
         if opened:
             server_thread.join(timeout=5.0)
             return 0
