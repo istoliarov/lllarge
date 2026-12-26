@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from lllarge import __version__
@@ -175,6 +175,13 @@ def create_app(
         content = html_path.read_text(encoding="utf-8")
         injected = content.replace("__LLLARGE_SESSION_TOKEN__", ctx.session_token)
         return HTMLResponse(content=injected)
+
+    @app.get("/icon.png")
+    async def serve_icon() -> FileResponse:
+        icon_path = STATIC_DIR / "icon.png"
+        if not icon_path.exists():
+            raise HTTPException(status_code=404, detail="Icon not found")
+        return FileResponse(icon_path, media_type="image/png")
 
     # ------------------------------------------------------------------
     # Health & Diagnostics

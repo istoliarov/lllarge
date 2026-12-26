@@ -27,10 +27,14 @@ def _make_client(tmp_path: Path, backend: MockFaultInjectionBackend | None = Non
 def test_security_token_and_ui_serving(tmp_path: Path) -> None:
     _, client, _ = _make_client(tmp_path)
     with client:
-        # Static HTML serves with injected token
+        # Static HTML serves with injected token, and app icon serves cleanly
         r_ui = client.get("/")
         assert r_ui.status_code == 200
         assert "test-secret-token" in r_ui.text
+
+        r_ico = client.get("/icon.png")
+        assert r_ico.status_code == 200
+        assert r_ico.headers["content-type"] == "image/png"
 
         # API rejects missing or wrong token
         assert client.get("/api/health").status_code == 401

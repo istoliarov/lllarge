@@ -20,7 +20,7 @@ from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths, configure_logging
 from lllarge.platform.paths import enable_windows_dpi_awareness
-from lllarge.web.app import create_app
+from lllarge.web.app import STATIC_DIR, create_app
 
 logger = logging.getLogger("lllarge.cli")
 
@@ -83,7 +83,8 @@ def _run_native_window(url: str, server: uvicorn.Server) -> bool:
             min_size=(380, 560),
             resizable=True,
         )
-        webview.start()
+        icon_file = STATIC_DIR / "icon.png"
+        webview.start(icon=str(icon_file) if icon_file.exists() else None)
         return True
     except Exception as exc:
         logger.warning("Native WebView failed to start, falling back to browser: %s", exc)

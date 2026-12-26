@@ -6,6 +6,8 @@ site_dir: site
 theme:
   name: material
   language: ru
+  logo: assets/icon.png
+  favicon: assets/icon.png
   features:
     - navigation.tabs
     - navigation.sections
