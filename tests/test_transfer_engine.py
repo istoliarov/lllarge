@@ -219,9 +219,9 @@ async def test_download_with_partial_interruption_range_resume_and_mtime(
     backend = MockFaultInjectionBackend(authenticated=True)
     asset = backend.seed_remote_asset(
         asset_id="dl-1",
-        filename="2023_08_27_video.mov",
+        filename="2024_02_20_video.mov",
         payload=payload,
-        created_at="2023-08-27T11:57:00Z",
+        created_at="2024-02-20T14:30:00Z",
         media_type="video",
     )
     store.upsert_remote_assets("mock", [asset])
@@ -259,13 +259,13 @@ async def test_download_with_partial_interruption_range_resume_and_mtime(
     assert backend.download_calls == [("dl-1", 0), ("dl-1", 1024)]
 
     # Verify exact bytes, no leftover .part file, and restored mtime!
-    out_file = dest_dir / "2023_08_27_video.mov"
+    out_file = dest_dir / "2024_02_20_video.mov"
     assert out_file.exists()
-    assert not (dest_dir / "2023_08_27_video.mov.lllarge.part").exists()
+    assert not (dest_dir / "2024_02_20_video.mov.lllarge.part").exists()
     assert out_file.read_bytes() == payload
 
     restored_mtime = datetime.fromtimestamp(out_file.stat().st_mtime, tz=UTC)
-    assert restored_mtime.strftime("%Y-%m-%dT%H:%M:%S") == "2023-08-27T11:57:00"
+    assert restored_mtime.strftime("%Y-%m-%dT%H:%M:%S") == "2024-02-20T14:30:00"
 
 
 @pytest.mark.asyncio

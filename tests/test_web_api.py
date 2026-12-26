@@ -27,10 +27,17 @@ def _make_client(tmp_path: Path, backend: MockFaultInjectionBackend | None = Non
 def test_security_token_and_ui_serving(tmp_path: Path) -> None:
     _, client, _ = _make_client(tmp_path)
     with client:
-        # Static HTML serves with injected token, and app icon serves cleanly
+        # Static HTML serves with injected token, boot splash, fixed scroll shell,
+        # font scale inside Settings (not in topbar), and no personal sample paths
         r_ui = client.get("/")
         assert r_ui.status_code == 200
         assert "test-secret-token" in r_ui.text
+        assert 'id="app-boot-splash"' in r_ui.text
+        assert 'class="m3-scroll-area"' in r_ui.text
+        assert 'id="scale-dec"' in r_ui.text
+        topbar_html = r_ui.text.split('<header class="m3-topbar">', 1)[1].split("</header>", 1)[0]
+        assert 'id="scale-dec"' not in topbar_html
+        assert r"C:\Photos\iPhone_Archive" in r_ui.text
 
         r_ico = client.get("/icon.png")
         assert r_ico.status_code == 200

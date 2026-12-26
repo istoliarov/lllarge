@@ -160,7 +160,8 @@
   }
   body {
     margin: 0;
-    min-height: 100%;
+    height: 100%;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     background: var(--md-sys-color-surface);
@@ -169,6 +170,65 @@
     font-size: 0.9375rem;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* Instant M3 App Boot Loader */
+  .m3-boot-splash {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    background: var(--md-sys-color-surface);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    transition: opacity 0.25s ease, visibility 0.25s ease;
+  }
+  .m3-boot-splash.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .m3-boot-logo {
+    width: 4.25rem;
+    height: 4.25rem;
+    animation: m3-boot-pulse 1.8s ease-in-out infinite;
+  }
+  .m3-boot-title {
+    font-size: 1.4rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--md-sys-color-on-surface);
+  }
+  .m3-boot-sub {
+    font-size: 0.88rem;
+    color: var(--md-sys-color-on-surface-variant);
+    margin-top: -0.5rem;
+  }
+  .m3-boot-track {
+    width: 13rem;
+    height: 0.28rem;
+    border-radius: var(--md-sys-shape-full);
+    background: var(--md-sys-color-surface-container-highest);
+    overflow: hidden;
+    position: relative;
+  }
+  .m3-boot-bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 42%;
+    border-radius: var(--md-sys-shape-full);
+    background: var(--md-sys-color-primary);
+    animation: m3-indeterminate 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes m3-indeterminate {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(260%); }
+  }
+  @keyframes m3-boot-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.04); }
   }
 
   button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible {
@@ -190,12 +250,16 @@
      ========================================================================== */
   .m3-shell {
     display: flex;
-    flex: 1 0 auto;
+    flex: 1 1 0;
+    height: 100%;
+    min-height: 0;
     width: 100%;
+    overflow: hidden;
   }
 
   .m3-nav-drawer {
     width: 16.5rem;
+    height: 100%;
     flex-shrink: 0;
     background: var(--md-sys-color-surface-container-low);
     border-right: 1px solid var(--md-sys-color-outline-variant);
@@ -203,7 +267,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
-    align-self: stretch;
+    overflow-y: auto;
   }
 
   .m3-brand {
@@ -329,11 +393,14 @@
   .m3-main-col {
     flex: 1;
     min-width: 0;
+    height: 100%;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
 
   .m3-topbar {
+    flex-shrink: 0;
     min-height: 4rem;
     padding: 0.65rem clamp(1rem, 2.4vw, 2.25rem);
     background: var(--md-sys-color-surface);
@@ -343,8 +410,6 @@
     justify-content: space-between;
     gap: 0.75rem;
     flex-wrap: wrap;
-    position: sticky;
-    top: 0;
     z-index: 20;
   }
   .m3-topbar-title {
@@ -358,6 +423,13 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 0.5rem;
+  }
+
+  .m3-scroll-area {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    overflow-y: auto;
   }
 
   .m3-content {
@@ -401,7 +473,6 @@
       background: var(--md-sys-color-secondary-container);
     }
     .m3-nav-label { font-size: 0.72rem; }
-    .m3-scale-control { display: none !important; }
   }
 
   /* Compact Breakpoint (<640px): M3 Bottom Navigation Bar */
@@ -414,6 +485,7 @@
       right: 0;
       width: 100%;
       height: 4.5rem;
+      overflow-y: visible;
       flex-direction: row;
       align-items: center;
       justify-content: space-around;
@@ -446,7 +518,6 @@
       background: var(--md-sys-color-secondary-container);
     }
     .m3-nav-label { font-size: 0.72rem; }
-    .m3-scale-control { display: none !important; }
   }
 
   /* ==========================================================================
@@ -860,6 +931,12 @@
 </style>
 </head>
 <body>
+<div class="m3-boot-splash" id="app-boot-splash" aria-label="Загрузка lllarge">
+  <img src="/icon.png" alt="lllarge" class="m3-boot-logo" />
+  <div class="m3-boot-title">lllarge</div>
+  <div class="m3-boot-sub">Загрузка интерфейса…</div>
+  <div class="m3-boot-track"><div class="m3-boot-bar"></div></div>
+</div>
 <div class="m3-shell">
 
   <!-- ==================== M3 NAVIGATION DRAWER / RAIL / BOTTOM BAR ==================== -->
@@ -916,11 +993,6 @@
     <header class="m3-topbar">
       <h1 class="m3-topbar-title" id="topbar-title">Задачи переноса</h1>
       <div class="m3-topbar-actions">
-        <div class="m3-seg m3-scale-control" aria-label="Масштаб интерфейса">
-          <button type="button" id="scale-dec" title="Уменьшить масштаб">A−</button>
-          <button type="button" id="scale-cur" title="Сбросить масштаб до 100%">100%</button>
-          <button type="button" id="scale-inc" title="Увеличить масштаб для 4K">A+</button>
-        </div>
         <button class="m3-btn icon-only" id="btn-theme-toggle" title="Тема: Авто (системная)">
           <svg class="ico" id="theme-icon-svg" viewBox="0 0 24 24"><path d="M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10Zm0-18c4.41 0 8 3.59 8 8s-3.59 8-8 8V4Z"/></svg>
         </button>
@@ -931,6 +1003,7 @@
       </div>
     </header>
 
+    <div class="m3-scroll-area">
     <main class="m3-content">
 
       <!-- ==================== M3 UPDATE AVAILABLE BANNER ==================== -->
@@ -1102,7 +1175,7 @@
             <div class="m3-field">
               <label for="dl-target">Папка назначения на компьютере</label>
               <div class="row">
-                <input type="text" id="dl-target" placeholder="Например: E:\iCloud_Export" style="flex:1; min-width:14rem;">
+                <input type="text" id="dl-target" placeholder="Например: C:\Photos\iCloud_Export" style="flex:1; min-width:14rem;">
                 <button class="m3-btn tonal" id="btn-pick-dl-dir">Выбрать папку…</button>
               </div>
             </div>
@@ -1193,14 +1266,15 @@
               </div>
             </div>
             <div class="setting-row">
-              <div><strong>Масштаб интерфейса (4K)</strong><div class="muted" style="font-size:0.82rem;">Удобно регулировать на HiDPI мониторах</div></div>
-              <select id="set-scale" style="width:7.5rem;">
-                <option value="90">90%</option>
-                <option value="100">100%</option>
-                <option value="115">115%</option>
-                <option value="130">130%</option>
-                <option value="145">145%</option>
-              </select>
+              <div>
+                <strong>Размер шрифта и масштаб (4K)</strong>
+                <div class="muted" style="font-size:0.82rem;">Регулирует размер текста и элементов (90% – 150%)</div>
+              </div>
+              <div class="m3-seg" aria-label="Размер шрифта и масштаб интерфейса">
+                <button type="button" id="scale-dec" title="Уменьшить шрифт">A−</button>
+                <button type="button" id="scale-cur" title="Сбросить масштаб до 100%">100%</button>
+                <button type="button" id="scale-inc" title="Увеличить шрифт">A+</button>
+              </div>
             </div>
             <div class="row"><button class="m3-btn filled" id="btn-save-settings">Сохранить настройки</button></div>
           </div>
@@ -1259,6 +1333,7 @@
       </section>
 
     </main>
+    </div>
   </div>
 </div>
 
@@ -1758,7 +1833,6 @@ async function refreshSettings() {
   document.getElementById("set-conc").value = String(s.concurrency);
   document.getElementById("set-speed").value = s.speed_limit_mbps ?? "";
   document.getElementById("set-live").value = s.live_photo_mode;
-  document.getElementById("set-scale").value = String(s.ui_scale || 100);
   document.getElementById("set-auto-check").checked = s.auto_check_updates !== false;
   document.getElementById("set-auto-install").checked = Boolean(s.auto_install_updates);
   state.theme = s.theme || "system";
@@ -1771,7 +1845,6 @@ async function refreshSettings() {
 }
 document.getElementById("btn-save-settings").addEventListener("click", async () => {
   const speedRaw = document.getElementById("set-speed").value.trim();
-  state.uiScale = parseInt(document.getElementById("set-scale").value, 10);
   applyThemeAndScale();
   await api("/api/settings", {
     method: "PUT",
@@ -1917,6 +1990,11 @@ function connectSSE() {
 }
 
 (async function boot() {
+  const hideSplash = () => {
+    const sp = document.getElementById("app-boot-splash");
+    if (sp) sp.classList.add("hidden");
+  };
+  const failsafe = setTimeout(hideSplash, 1400);
   try {
     const [s, u] = await Promise.all([api("/api/settings"), api("/api/updates/status")]);
     if (s.theme) state.theme = s.theme;
@@ -1924,6 +2002,8 @@ function connectSSE() {
     applyThemeAndScale();
     renderUpdateInfo(u);
   } catch {}
+  clearTimeout(failsafe);
+  hideSplash();
   refreshAuth();
   refreshJobs();
   connectSSE();

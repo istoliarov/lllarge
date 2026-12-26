@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.3.1"
+    [string]$Version = "0.3.2"
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +15,7 @@ uv run pyinstaller `
     --onefile `
     --windowed `
     --icon "assets\lllarge.ico" `
+    --splash "assets\lllarge-splash.png" `
     --name $exeBaseName `
     --paths src `
     --add-data "src\lllarge\web\static;lllarge\web\static" `

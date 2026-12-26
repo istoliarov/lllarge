@@ -17,6 +17,13 @@ def _ensure_std_streams() -> None:
 
 
 def _show_fatal_error(message: str) -> None:
+    try:
+        import pyi_splash  # type: ignore[import-not-found]
+
+        if pyi_splash.is_alive():
+            pyi_splash.close()
+    except Exception:
+        pass
     if sys.platform == "win32":
         try:
             import ctypes

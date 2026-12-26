@@ -32,7 +32,7 @@ def test_upload_dry_run_3_level_dedup_live_photos_and_readonly(
                 filename=jpg_path.name,
                 size_bytes=jpg_path.stat().st_size,
                 checksum=jpg_hash,
-                created_at="2020-04-08T23:13:00Z",
+                created_at="2024-03-10T09:15:00Z",
             )
         ],
     )
@@ -63,7 +63,7 @@ def test_upload_dry_run_3_level_dedup_live_photos_and_readonly(
     # Ensure unique file outside Camera Roll was NOT lost, and Camera Roll was kept canonical
     queued = store.list_items(job.id, tab="queue").items
     queued_names = {it.filename for it in queued}
-    assert "2023_07_01_12_00_IMG_7777.HEIC" in queued_names
+    assert "2024_04_01_12_00_IMG_0004.HEIC" in queued_names
     assert "2024_02_20_14_30_IMG_0002.MOV" in queued_names
     live_item = next(it for it in queued if it.item_kind == "live_photo_pair")
     assert "Camera Roll" in live_item.primary_path
@@ -144,7 +144,7 @@ def test_single_file_upload_and_live_photo_modes(
     store: StateStore, sample_iphone_archive: Path
 ) -> None:
     # Single-file upload
-    single = sample_iphone_archive / "Portrait" / "2023_07_01_12_00_IMG_7777.HEIC"
+    single = sample_iphone_archive / "Portrait" / "2024_04_01_12_00_IMG_0004.HEIC"
     _, s_single = run_upload_dry_run(
         store=store, sources=[single], service="mock", settings=UserSettings()
     )

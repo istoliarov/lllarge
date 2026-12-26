@@ -92,16 +92,28 @@ def _resolve_window_icon(platform_name: str | None = None) -> str | None:
     return str(png_file) if png_file.exists() else None
 
 
+def _close_splash() -> None:
+    """Close PyInstaller's native boot splash screen if running from a frozen build."""
+    try:
+        import pyi_splash  # type: ignore[import-not-found]
+
+        if pyi_splash.is_alive():
+            pyi_splash.close()
+    except Exception:
+        pass
+
+
 def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8FAFD") -> bool:
     """Open a native OS desktop window (WebView2 on Windows / WKWebView on macOS)."""
     try:
         import webview  # type: ignore[import-untyped]
     except Exception as exc:
         logger.warning("pywebview unavailable, falling back to browser: %s", exc)
+        _close_splash()
         return False
 
     try:
-        webview.create_window(
+        win = webview.create_window(
             title=f"lllarge {__version__} — iCloud Photos",
             url=url,
             width=1280,
@@ -110,6 +122,9 @@ def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8
             resizable=True,
             background_color=bg_color,
         )
+        if win is not None:
+            win.events.loaded += _close_splash
+            win.events.shown += _close_splash
         icon_path = _resolve_window_icon()
         logger.info("Opening native WebView window (icon=%s)", icon_path or "embedded")
         webview.start(icon=icon_path)
@@ -118,6 +133,7 @@ def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8
         logger.warning("Native WebView failed to start, falling back to browser: %s", exc)
         return False
     finally:
+        _close_splash()
         server.should_exit = True
 
 
@@ -188,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     server_ref.append(server)
 
     if args.no_browser:
+        _close_splash()
         if sys.stdout is not None:
             print(f"lllarge {__version__}: {url} (data: {paths.root})", flush=True)
         server.run()
@@ -198,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not _wait_for_port(host, port, timeout=15.0):
         logger.error("Local server failed to bind on %s", url)
+        _close_splash()
         server.should_exit = True
         return 1
 
@@ -210,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     # Browser fallback mode (keep server alive until terminated)
+    _close_splash()
     _open_browser_fallback(url)
     try:
         while server_thread.is_alive():

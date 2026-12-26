@@ -25,7 +25,7 @@ def store(app_paths: AppPaths) -> StateStore:
 @pytest.fixture
 def sample_iphone_archive(tmp_path: Path) -> Path:
     """
-    Create a realistic mini-replica of C:\\Photos\\iPhone_Archive:
+    Create a realistic synthetic iPhone export folder structure:
       - Camera Roll: 1 Live Photo pair (HEIC+MOV with Apple ContentIdentifier & EXIF),
                      1 standalone MOV, 1 standalone JPG, plus Thumbs.db junk
       - Live Photos: exact duplicate of the Live Photo pair
@@ -42,7 +42,7 @@ def sample_iphone_archive(tmp_path: Path) -> Path:
 
     cid = b"12345678-1234-5678-1234-56789ABCDEF0"
     heic_payload = (
-        b"ftypheicExif\x00\x002021:03:31 22:30:15\x00ContentIdentifier:" + cid + b"X" * 2048
+        b"ftypheicExif\x00\x002024:01:15 10:00:15\x00ContentIdentifier:" + cid + b"X" * 2048
     )
     live_mov_payload = (
         b"ftypqt  com.apple.quicktime.content.identifier\x00"
@@ -51,8 +51,8 @@ def sample_iphone_archive(tmp_path: Path) -> Path:
         + b"M" * 4096
     )
     big_video_payload = b"ftypqt  " + (b"V" * (180 * 1024))  # 180 KB multi-chunk video
-    jpg_payload = b"\xff\xd8\xff\xe1Exif\x00\x002020:04:08 23:13:00" + b"J" * 1024
-    portrait_unique = b"ftypheicExif\x00\x002023:07:01 12:00:00" + b"P" * 1500
+    jpg_payload = b"\xff\xd8\xff\xe1Exif\x00\x002024:03:10 09:15:00" + b"J" * 1024
+    portrait_unique = b"ftypheicExif\x00\x002024:04:01 12:00:00" + b"P" * 1500
 
     # Camera Roll
     (cr / "2024_01_15_10_00_IMG_0001.HEIC").write_bytes(heic_payload)
@@ -62,12 +62,12 @@ def sample_iphone_archive(tmp_path: Path) -> Path:
     (cr / "Thumbs.db").write_bytes(b"junk")
     (cr / ".DS_Store").write_bytes(b"junk")
 
-    # Cross-folder duplicates (just like the real archive!)
+    # Cross-folder duplicates (typical for iPhone smart-folder exports)
     (lp / "2024_01_15_10_00_IMG_0001.HEIC").write_bytes(heic_payload)
     (lp / "2024_01_15_10_00_IMG_0001.MOV").write_bytes(live_mov_payload)
     (vid / "2024_02_20_14_30_IMG_0002.MOV").write_bytes(big_video_payload)
 
     # Unique file outside Camera Roll
-    (port / "2023_07_01_12_00_IMG_7777.HEIC").write_bytes(portrait_unique)
+    (port / "2024_04_01_12_00_IMG_0004.HEIC").write_bytes(portrait_unique)
 
     return root

@@ -76,7 +76,7 @@ def test_settings_and_logging_persistence(tmp_path: Path) -> None:
 
 def test_streaming_sha256_and_metadata_extraction(tmp_path: Path) -> None:
     cid = "A1B2C3D4-1111-2222-3333-444455556666"
-    mov = tmp_path / "2023_08_27_11_57_IMG_1000.MOV"
+    mov = tmp_path / "2024_02_20_14_30_IMG_1000.MOV"
     payload = (
         b"ftypqt  "
         + (b"0" * (300 * 1024))
@@ -91,7 +91,7 @@ def test_streaming_sha256_and_metadata_extraction(tmp_path: Path) -> None:
     meta = extract_media_metadata(mov)
     assert meta.content_identifier == cid
     assert meta.has_still_image_time is True
-    assert meta.captured_at == "2023-08-27T11:57:00Z"
+    assert meta.captured_at == "2024-02-20T14:30:00Z"
 
     heic = tmp_path / "IMG_2000.HEIC"
     heic.write_bytes(
