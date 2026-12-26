@@ -75,6 +75,23 @@ def _resolve_window_bg(theme: str) -> str:
     return "#131314" if detect_system_dark_mode() else "#F8FAFD"
 
 
+def _resolve_window_icon(platform_name: str | None = None) -> str | None:
+    """Return a platform-compatible window icon path for pywebview.
+
+    On Windows, pywebview's WinForms backend passes the path directly to
+    ``System.Drawing.Icon(path)``, which only accepts ``.ico`` files (passing a
+    ``.png`` crashes the .NET STA thread with ``System.ArgumentException``).
+    Returning ``None`` on Windows lets pywebview fall back to the icon embedded
+    in the ``.exe``.
+    """
+    plat = platform_name or sys.platform
+    if plat == "win32":
+        ico_file = STATIC_DIR / "icon.ico"
+        return str(ico_file) if ico_file.exists() else None
+    png_file = STATIC_DIR / "icon.png"
+    return str(png_file) if png_file.exists() else None
+
+
 def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8FAFD") -> bool:
     """Open a native OS desktop window (WebView2 on Windows / WKWebView on macOS)."""
     try:
@@ -93,8 +110,9 @@ def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8
             resizable=True,
             background_color=bg_color,
         )
-        icon_file = STATIC_DIR / "icon.png"
-        webview.start(icon=str(icon_file) if icon_file.exists() else None)
+        icon_path = _resolve_window_icon()
+        logger.info("Opening native WebView window (icon=%s)", icon_path or "embedded")
+        webview.start(icon=icon_path)
         return True
     except Exception as exc:
         logger.warning("Native WebView failed to start, falling back to browser: %s", exc)

@@ -117,7 +117,12 @@ def test_error_formatter_human_and_technical() -> None:
 
 
 def test_cli_free_port() -> None:
-    from lllarge.cli import _build_uvicorn_config, _pick_free_port, _resolve_window_bg
+    from lllarge.cli import (
+        _build_uvicorn_config,
+        _pick_free_port,
+        _resolve_window_bg,
+        _resolve_window_icon,
+    )
     from lllarge.platform.paths import detect_system_dark_mode, enable_windows_dpi_awareness
 
     port = _pick_free_port()
@@ -127,5 +132,10 @@ def test_cli_free_port() -> None:
     assert _resolve_window_bg("dark") == "#131314"
     assert _resolve_window_bg("light") == "#F8FAFD"
     assert _resolve_window_bg("system") in ("#131314", "#F8FAFD")
+    win_icon = _resolve_window_icon("win32")
+    assert win_icon is not None and win_icon.lower().endswith(".ico")
+    assert Path(win_icon).exists()
+    linux_icon = _resolve_window_icon("linux")
+    assert linux_icon is not None and linux_icon.lower().endswith(".png")
     cfg = _build_uvicorn_config(app=None, host="127.0.0.1", port=port)
     assert cfg.port == port
