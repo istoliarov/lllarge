@@ -1,0 +1,207 @@
+"""Comprehensive unit tests for GitHubUpdater, SHA-256 verification, and Windows self-replace."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import httpx
+import pytest
+
+from lllarge.errors import PermanentAssetError
+from lllarge.updater import (
+    GitHubUpdater,
+    TokenStore,
+    build_windows_apply_script,
+    is_newer_version,
+    parse_semver,
+    parse_sha256sums,
+)
+
+
+class _MemTokenStore(TokenStore):
+    def __init__(self, token: str | None = None, source: str = "keyring") -> None:
+        self._token = token
+        self._source = source
+
+    def get_keyring_token(self) -> str | None:
+        return self._token if self._source == "keyring" else None
+
+    def set_keyring_token(self, token: str | None) -> None:
+        self._token = token.strip() if token and token.strip() else None
+        self._source = "keyring" if self._token else "none"
+
+    def resolve(self) -> tuple[str | None, str]:
+        return self._token, (self._source if self._token else "none")
+
+
+def test_semver_and_sha256sums_parsing() -> None:
+    assert parse_semver("v0.3.0") == (0, 3, 0)
+    assert parse_semver("1.12.4") == (1, 12, 4)
+    assert is_newer_version("v0.3.1", "0.3.0") is True
+    assert is_newer_version("v1.0.0", "0.9.9") is True
+    assert is_newer_version("v0.3.0", "0.3.0") is False
+    assert is_newer_version("0.2.2", "0.3.0") is False
+
+    h = "a" * 64
+    asset = "lllarge-v0.4.0-windows-x64.exe"
+    sums = f"{h}  {asset}\n"
+    assert parse_sha256sums(sums, asset) == h
+    assert parse_sha256sums(f"{h} *{asset}", asset) == h
+    assert parse_sha256sums(f"not-a-hash  {asset}", asset) is None
+
+
+@pytest.mark.asyncio
+async def test_check_and_download_verified_release_from_private_repo(tmp_path: Path) -> None:
+    exe_payload = b"MZ-FAKE-WINDOWS-EXE-PAYLOAD-" * 4000
+    exe_sha = hashlib.sha256(exe_payload).hexdigest()
+    sums_text = f"{exe_sha}  lllarge-v0.4.0-windows-x64.exe\n"
+    seen_auth_headers: list[str | None] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_auth_headers.append(request.headers.get("authorization"))
+        if request.url.path.endswith("/releases/latest"):
+            return httpx.Response(
+                200,
+                json={
+                    "tag_name": "v0.4.0",
+                    "name": "lllarge v0.4.0",
+                    "body": "Release notes",
+                    "html_url": "https://github.com/istoliarov/lllarge/releases/tag/v0.4.0",
+                    "published_at": "2026-12-26T20:00:00Z",
+                    "assets": [
+                        {
+                            "name": "lllarge-v0.4.0-windows-x64.exe",
+                            "size": len(exe_payload),
+                            "url": "https://api.github.com/repos/istoliarov/lllarge/releases/assets/101",
+                        },
+                        {
+                            "name": "SHA256SUMS.txt",
+                            "size": len(sums_text),
+                            "url": "https://api.github.com/repos/istoliarov/lllarge/releases/assets/102",
+                        },
+                    ],
+                },
+            )
+        if request.url.path.endswith("/assets/102"):
+            assert request.headers.get("accept") == "application/octet-stream"
+            return httpx.Response(200, text=sums_text)
+        if request.url.path.endswith("/assets/101"):
+            assert request.headers.get("accept") == "application/octet-stream"
+            return httpx.Response(200, content=exe_payload)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(_handler)
+    updater = GitHubUpdater(
+        repo="istoliarov/lllarge",
+        updates_dir=tmp_path / "updates",
+        current_version="0.3.0",
+        token_store=_MemTokenStore("ghp_secret_test"),
+        client_factory=lambda **kw: httpx.AsyncClient(transport=transport, **kw),
+        is_frozen=False,
+    )
+
+    info = await updater.check_for_updates()
+    assert info.update_available is True
+    assert info.latest_version == "0.4.0"
+    assert info.token_configured is True
+    assert info.token_source == "keyring"
+
+    progress_events: list[tuple[int, int]] = []
+    downloaded = await updater.download_update(
+        on_progress=lambda d, t: progress_events.append((d, t))
+    )
+    assert downloaded.exists()
+    assert downloaded.read_bytes() == exe_payload
+    assert not (tmp_path / "updates" / "lllarge-v0.4.0-windows-x64.exe.part").exists()
+    assert progress_events and progress_events[-1][0] == len(exe_payload)
+    assert all(h == "Bearer ghp_secret_test" for h in seen_auth_headers)
+    # Dev mode (is_frozen=False) must NOT launch self-replace
+    assert updater.launch_self_replace(downloaded) is False
+
+
+@pytest.mark.asyncio
+async def test_download_rejects_corrupted_sha256_and_handles_auth_errors(tmp_path: Path) -> None:
+    bad_payload = b"CORRUPTED-BYTES"
+    expected_sha = "0" * 64
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/releases/latest"):
+            return httpx.Response(
+                200,
+                json={
+                    "tag_name": "v0.9.0",
+                    "assets": [
+                        {
+                            "name": "lllarge-v0.9.0-windows-x64.exe",
+                            "size": len(bad_payload),
+                            "url": "https://api.github.com/repos/istoliarov/lllarge/releases/assets/201",
+                        },
+                        {
+                            "name": "SHA256SUMS.txt",
+                            "size": 100,
+                            "url": "https://api.github.com/repos/istoliarov/lllarge/releases/assets/202",
+                        },
+                    ],
+                },
+            )
+        if request.url.path.endswith("/assets/202"):
+            return httpx.Response(200, text=f"{expected_sha}  lllarge-v0.9.0-windows-x64.exe\n")
+        if request.url.path.endswith("/assets/201"):
+            return httpx.Response(200, content=bad_payload)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(_handler)
+    updater = GitHubUpdater(
+        repo="istoliarov/lllarge",
+        updates_dir=tmp_path / "updates",
+        current_version="0.3.0",
+        token_store=_MemTokenStore("tok"),
+        client_factory=lambda **kw: httpx.AsyncClient(transport=transport, **kw),
+        is_frozen=False,
+    )
+
+    with pytest.raises(PermanentAssetError, match="SHA-256"):
+        await updater.download_update()
+    assert not (tmp_path / "updates" / "lllarge-v0.9.0-windows-x64.exe.part").exists()
+    assert not (tmp_path / "updates" / "lllarge-v0.9.0-windows-x64.exe").exists()
+
+    # 404 without token explains private repo token requirement
+    t_404 = httpx.MockTransport(lambda req: httpx.Response(404))
+    u_no_tok = GitHubUpdater(
+        repo="istoliarov/lllarge",
+        updates_dir=tmp_path / "updates2",
+        current_version="0.3.0",
+        token_store=_MemTokenStore(None, "none"),
+        client_factory=lambda **kw: httpx.AsyncClient(transport=t_404, **kw),
+    )
+    info404 = await u_no_tok.check_for_updates()
+    assert info404.state == "error"
+    assert info404.error and "токен" in info404.error.lower()
+
+    # 401 reports rejected token
+    t_401 = httpx.MockTransport(lambda req: httpx.Response(401))
+    u_bad_tok = GitHubUpdater(
+        repo="istoliarov/lllarge",
+        updates_dir=tmp_path / "updates3",
+        current_version="0.3.0",
+        token_store=_MemTokenStore("bad"),
+        client_factory=lambda **kw: httpx.AsyncClient(transport=t_401, **kw),
+    )
+    info401 = await u_bad_tok.check_for_updates()
+    assert info401.state == "error"
+    assert info401.error and "401" in info401.error
+
+
+def test_build_windows_apply_script_contains_safe_swap(tmp_path: Path) -> None:
+    script = build_windows_apply_script(
+        pid=12345,
+        new_exe=tmp_path / "new.exe",
+        target_exe=tmp_path / "lllarge.exe",
+        script_path=tmp_path / "apply_update.cmd",
+    )
+    text = script.read_text(encoding="utf-8")
+    assert "PID=12345" in text
+    assert 'move /Y "%TARGET_EXE%" "%BAK_EXE%"' in text
+    assert 'move /Y "%NEW_EXE%" "%TARGET_EXE%"' in text
+    assert 'start "" "%TARGET_EXE%"' in text

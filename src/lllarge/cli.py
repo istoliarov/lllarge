@@ -139,7 +139,26 @@ def main(argv: list[str] | None = None) -> int:
         if args.mock
         else ICloudPhotosBackend(paths.sessions_dir)
     )
-    app = create_app(paths=paths, backend=backend)
+
+    server_ref: list[uvicorn.Server] = []
+
+    def _request_clean_exit() -> None:
+        if server_ref:
+            server_ref[0].should_exit = True
+        try:
+            import webview  # type: ignore[import-untyped]
+
+            for win in list(getattr(webview, "windows", []) or []):
+                win.destroy()
+        except Exception:
+            pass
+
+    app = create_app(
+        paths=paths,
+        backend=backend,
+        auto_check_on_startup=not args.no_browser,
+        on_request_exit=_request_clean_exit,
+    )
 
     host = "127.0.0.1"
     port = args.port or _pick_free_port(host)
@@ -148,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
 
     config = _build_uvicorn_config(app, host, port)
     server = uvicorn.Server(config)
+    server_ref.append(server)
 
     if args.no_browser:
         if sys.stdout is not None:

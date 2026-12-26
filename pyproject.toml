@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lllarge"
-version = "0.2.2"
+version = "0.3.0"
 description = "Resilient cross-platform utility for bulk & single-file upload/download with iCloud Photos"
 readme = "README.md"
 requires-python = ">=3.12"

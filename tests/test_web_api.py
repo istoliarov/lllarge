@@ -179,3 +179,86 @@ def test_upload_dry_run_execution_reports_and_settings(
         assert client.post(f"/api/jobs/{jid}/cancel", headers=hdr).status_code == 200
         assert client.post(f"/api/jobs/{jid}/retry-failed", headers=hdr).status_code == 200
         assert client.post("/api/auth/logout", headers=hdr).status_code == 200
+
+
+def test_updates_api_endpoints(tmp_path: Path) -> None:
+    import hashlib
+
+    import httpx
+
+    from lllarge.updater import GitHubUpdater, TokenStore
+
+    class _FakeTokens(TokenStore):
+        def __init__(self) -> None:
+            self.tok: str | None = None
+
+        def set_keyring_token(self, token: str | None) -> None:
+            self.tok = token.strip() if token else None
+
+        def resolve(self) -> tuple[str | None, str]:
+            return self.tok, ("keyring" if self.tok else "none")
+
+    payload = b"NEW-EXE-CONTENT" * 100
+    digest = hashlib.sha256(payload).hexdigest()
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/releases/latest"):
+            return httpx.Response(
+                200,
+                json={
+                    "tag_name": "v9.9.9",
+                    "name": "v9.9.9",
+                    "body": "Notes",
+                    "assets": [
+                        {
+                            "name": "lllarge-v9.9.9-windows-x64.exe",
+                            "size": len(payload),
+                            "url": "https://api.github.com/repos/istoliarov/lllarge/releases/assets/1",
+                        },
+                        {
+                            "name": "SHA256SUMS.txt",
+                            "size": 100,
+                            "url": "https://api.github.com/repos/istoliarov/lllarge/releases/assets/2",
+                        },
+                    ],
+                },
+            )
+        if request.url.path.endswith("/assets/2"):
+            return httpx.Response(200, text=f"{digest}  lllarge-v9.9.9-windows-x64.exe\n")
+        if request.url.path.endswith("/assets/1"):
+            return httpx.Response(200, content=payload)
+        return httpx.Response(404)
+
+    paths = AppPaths(tmp_path / "upd_appdata").ensure()
+    updater = GitHubUpdater(
+        repo="istoliarov/lllarge",
+        updates_dir=paths.updates_dir,
+        current_version="0.3.0",
+        token_store=_FakeTokens(),
+        client_factory=lambda **kw: httpx.AsyncClient(
+            transport=httpx.MockTransport(_handler), **kw
+        ),
+        is_frozen=False,
+    )
+    app = create_app(
+        paths=paths,
+        backend=MockFaultInjectionBackend(authenticated=True),
+        updater=updater,
+        session_token="upd-token",
+    )
+    hdr = {"X-LLLarge-Token": "upd-token"}
+    with TestClient(app) as client:
+        st0 = client.get("/api/updates/status", headers=hdr).json()
+        assert st0["token_configured"] is False
+
+        st_tok = client.post("/api/updates/token", headers=hdr, json={"token": "ghp_123"}).json()
+        assert st_tok["token_configured"] is True
+        assert st_tok["token_source"] == "keyring"
+
+        chk = client.post("/api/updates/check", headers=hdr).json()
+        assert chk["update_available"] is True
+        assert chk["latest_version"] == "9.9.9"
+
+        inst = client.post("/api/updates/install", headers=hdr).json()
+        assert inst["status"] == "downloaded"
+        assert Path(inst["downloaded_path"]).read_bytes() == payload

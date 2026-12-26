@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 import sys
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from lllarge.errors import AuthExpiredError, LLLargeError, format_error
 from lllarge.models import AuthState, DryRunSummary, JobRecord, PaginatedItems
 from lllarge.platform.paths import reveal_in_file_manager
 from lllarge.scanner.discovery import run_download_dry_run, run_upload_dry_run
+from lllarge.updater import GitHubUpdater, UpdateInfo
 
 
 def _resolve_static_dir() -> Path:
@@ -71,6 +73,10 @@ class PickPathRequest(BaseModel):
     mode: str = Field(default="folder", pattern="^(folder|files)$")
 
 
+class UpdateTokenRequest(BaseModel):
+    token: str | None = None
+
+
 class AppContext:
     """Holds live runtime dependencies for the local FastAPI instance."""
 
@@ -83,7 +89,9 @@ class AppContext:
         events: EventBus,
         engine: TransferEngine,
         settings: UserSettings,
+        updater: GitHubUpdater,
         session_token: str,
+        on_request_exit: Callable[[], None] | None = None,
     ) -> None:
         self.paths = paths
         self.store = store
@@ -91,7 +99,9 @@ class AppContext:
         self.events = events
         self.engine = engine
         self.settings = settings
+        self.updater = updater
         self.session_token = session_token
+        self.on_request_exit = on_request_exit
 
 
 def _native_pick_dialog(mode: str) -> list[str]:
@@ -120,8 +130,11 @@ def create_app(
     paths: AppPaths,
     backend: CloudBackend,
     store: StateStore | None = None,
+    updater: GitHubUpdater | None = None,
     session_token: str | None = None,
     engine_kwargs: dict[str, Any] | None = None,
+    auto_check_on_startup: bool = False,
+    on_request_exit: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Build configured FastAPI application with token guard and lifecycle management."""
     paths.ensure()
@@ -136,6 +149,10 @@ def create_app(
         settings=settings,
         **(engine_kwargs or {}),
     )
+    upd = updater or GitHubUpdater(
+        repo=settings.update_repo,
+        updates_dir=paths.updates_dir,
+    )
     token = session_token or secrets.token_urlsafe(24)
 
     ctx = AppContext(
@@ -145,12 +162,44 @@ def create_app(
         events=events,
         engine=engine,
         settings=settings,
+        updater=upd,
         session_token=token,
+        on_request_exit=on_request_exit,
     )
+
+    async def _run_startup_update_check() -> None:
+        await asyncio.sleep(2.0)
+        if not ctx.settings.auto_check_updates:
+            return
+        info = await ctx.updater.check_for_updates()
+        ctx.events.publish("update_status", info.model_dump())
+        if (
+            info.update_available
+            and ctx.settings.auto_install_updates
+            and not any(ctx.engine.is_running(j.id) for j in ctx.store.list_jobs())
+        ):
+            try:
+                downloaded = await ctx.updater.download_update(
+                    on_progress=lambda d, t: ctx.events.publish(
+                        "update_progress", {"bytes_done": d, "total_bytes": t}
+                    )
+                )
+                ctx.events.publish("update_status", ctx.updater.get_status().model_dump())
+                if ctx.updater.launch_self_replace(downloaded):
+                    await ctx.engine.shutdown()
+                    if ctx.on_request_exit:
+                        ctx.on_request_exit()
+            except Exception:
+                ctx.events.publish("update_status", ctx.updater.get_status().model_dump())
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        bg_check: asyncio.Task[None] | None = None
+        if auto_check_on_startup:
+            bg_check = asyncio.create_task(_run_startup_update_check())
         yield
+        if bg_check is not None and not bg_check.done():
+            bg_check.cancel()
         await ctx.engine.shutdown()
         if store is None:
             ctx.store.close()
@@ -467,7 +516,72 @@ def create_app(
     async def put_settings(updated: UserSettings) -> UserSettings:
         ctx.settings = save_settings(ctx.paths, updated)
         ctx.engine.update_settings(ctx.settings)
+        ctx.updater.repo = ctx.settings.update_repo
         return ctx.settings
+
+    # ------------------------------------------------------------------
+    # GitHub Releases Updater & Self-Update
+    # ------------------------------------------------------------------
+    @app.get(
+        "/api/updates/status",
+        response_model=UpdateInfo,
+        dependencies=[Depends(verify_token)],
+    )
+    async def update_status() -> UpdateInfo:
+        return ctx.updater.get_status()
+
+    @app.post(
+        "/api/updates/check",
+        response_model=UpdateInfo,
+        dependencies=[Depends(verify_token)],
+    )
+    async def update_check() -> UpdateInfo:
+        info = await ctx.updater.check_for_updates()
+        ctx.events.publish("update_status", info.model_dump())
+        return info
+
+    @app.post(
+        "/api/updates/token",
+        response_model=UpdateInfo,
+        dependencies=[Depends(verify_token)],
+    )
+    async def update_token(req: UpdateTokenRequest) -> UpdateInfo:
+        try:
+            info = await asyncio.to_thread(ctx.updater.save_token, req.token)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Не удалось сохранить токен в Credential Manager: {exc}"
+            ) from exc
+        ctx.events.publish("update_status", info.model_dump())
+        return info
+
+    @app.post("/api/updates/install", dependencies=[Depends(verify_token)])
+    async def update_install() -> dict[str, Any]:
+        # Safely pause any active transfers first so SQLite checkpoints are preserved
+        await ctx.engine.shutdown()
+        try:
+            downloaded = await ctx.updater.download_update(
+                on_progress=lambda d, t: ctx.events.publish(
+                    "update_progress", {"bytes_done": d, "total_bytes": t}
+                )
+            )
+        except LLLargeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        will_restart = ctx.updater.launch_self_replace(downloaded)
+        ctx.events.publish("update_status", ctx.updater.get_status().model_dump())
+
+        if will_restart and ctx.on_request_exit is not None:
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.4, ctx.on_request_exit)
+
+        return {
+            "status": "applying" if will_restart else "downloaded",
+            "downloaded_path": str(downloaded),
+            "will_restart": will_restart,
+        }
 
     # ------------------------------------------------------------------
     # Real-time SSE Stream

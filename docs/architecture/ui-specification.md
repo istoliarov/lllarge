@@ -102,4 +102,8 @@ UI общается с Python-бэкендом (`FastAPI`) исключител�
 | `POST /api/jobs/{id}/retry-failed` | Повтор всех или выбранных файлов из карантина |
 | `GET /api/jobs/{id}/items` | Пагинированный список файлов (`status`, `tab`, `search`, `limit`, `offset`) |
 | `GET /api/jobs/{id}/report` | Выгрузка отчёта (`CSV` / `JSON`) |
-| `GET /api/events` **(SSE)** | Поток событий: шаги `Dry Run`, прогресс файла, скорость, ETA, сеть, `PAUSED_AUTH` |
+| `GET /api/updates/status` | Текущая версия, статус проверки релизов GitHub и источник токена |
+| `POST /api/updates/check` | Немедленная проверка нового релиза в GitHub Releases |
+| `POST /api/updates/token` | Сохранение/удаление GitHub PAT в Windows Credential Manager (`keyring`) |
+| `POST /api/updates/install` | Скачивание `.exe`, проверка `SHA-256`, безопасная замена и автоперезапуск |
+| `GET /api/events` **(SSE)** | Поток событий: шаги `Dry Run`, прогресс файла, скорость, ETA, сеть, `PAUSED_AUTH`, `update_progress` |

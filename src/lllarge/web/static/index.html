@@ -933,6 +933,25 @@
 
     <main class="m3-content">
 
+      <!-- ==================== M3 UPDATE AVAILABLE BANNER ==================== -->
+      <div class="m3-card-tonal" id="update-banner" style="display:none; border:1px solid var(--md-sys-color-primary);">
+        <div class="between">
+          <div>
+            <strong id="upd-banner-title">Доступно обновление lllarge</strong>
+            <div class="muted" id="upd-banner-sub" style="font-size:0.84rem;"></div>
+          </div>
+          <div class="row">
+            <button class="m3-btn sm" id="btn-upd-notes">Что нового</button>
+            <button class="m3-btn filled sm" id="btn-upd-install-top">Обновить и перезапустить</button>
+          </div>
+        </div>
+        <div id="upd-progress-wrap" style="display:none;">
+          <div class="m3-progress"><div class="m3-progress-bar" id="upd-progress-bar" style="width:0%;"></div></div>
+          <div class="muted" id="upd-progress-text" style="font-size:0.8rem; margin-top:0.3rem;">Скачивание обновления…</div>
+        </div>
+        <pre id="upd-notes-box" class="tech-box" style="display:none; white-space:pre-wrap; margin:0; max-height:12rem; overflow:auto;"></pre>
+      </div>
+
       <!-- ==================== 1. ЗАДАЧИ ==================== -->
       <section class="page active" data-panel="jobs">
         <div class="grid-3" id="jobs-list"></div>
@@ -1195,6 +1214,46 @@
             <div class="setting-row"><span class="muted">Временные копии при загрузке</span><strong class="mono" style="color:var(--md-sys-color-tertiary);">0 Б</strong></div>
             <div class="setting-row"><span class="muted">Дисковый кэш миниатюр</span><strong class="mono" style="color:var(--md-sys-color-tertiary);">0 Б (отключён)</strong></div>
             <div class="setting-row"><span class="muted">Папка логов</span><span class="mono muted" id="diag-logs" style="font-size:0.78rem; word-break:break-all;"></span></div>
+          </div>
+        </div>
+
+        <!-- ==================== ОБНОВЛЕНИЯ ИЗ GITHUB ==================== -->
+        <div class="m3-card">
+          <div class="between">
+            <div>
+              <h2 class="m3-card-title">Обновления из GitHub Releases</h2>
+              <p class="m3-subtitle" id="upd-settings-sub">Проверка новых версий с верификацией SHA-256 и автоперезапуском</p>
+            </div>
+            <span class="m3-chip neutral" id="upd-status-chip">Версия …</span>
+          </div>
+
+          <div class="grid-2">
+            <div>
+              <div class="setting-row">
+                <div><strong>Проверять обновления при запуске</strong><div class="muted" style="font-size:0.82rem;">Показывает баннер при выходе нового релиза</div></div>
+                <label class="m3-switch"><input type="checkbox" id="set-auto-check"><span class="m3-switch-track"></span></label>
+              </div>
+              <div class="setting-row">
+                <div><strong>Автообновление</strong><div class="muted" style="font-size:0.82rem;">Автоматически скачивает, проверяет SHA-256 и перезапускает (если нет активной передачи)</div></div>
+                <label class="m3-switch"><input type="checkbox" id="set-auto-install"><span class="m3-switch-track"></span></label>
+              </div>
+              <div class="row" style="margin-top:0.85rem;">
+                <button class="m3-btn tonal sm" id="btn-upd-check">Проверить сейчас</button>
+                <button class="m3-btn filled sm" id="btn-upd-install-set" style="display:none;">Установить обновление</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="m3-field">
+                <label for="in-gh-token">GitHub токен (для приватного репо · <code>Contents: Read-only</code>)</label>
+                <div class="row">
+                  <input type="password" id="in-gh-token" placeholder="github_pat_…" style="flex:1; min-width:11rem;">
+                  <button class="m3-btn tonal sm" id="btn-save-gh-token">Сохранить</button>
+                  <button class="m3-btn sm" id="btn-clear-gh-token">Удалить</button>
+                </div>
+              </div>
+              <div class="muted" id="upd-token-hint" style="font-size:0.82rem; margin-top:0.5rem;">Хранится в Windows Credential Manager, не сохраняется в открытом виде.</div>
+            </div>
           </div>
         </div>
       </section>
@@ -1694,18 +1753,21 @@ document.getElementById("btn-start-download").addEventListener("click", async ()
 
 // Settings
 async function refreshSettings() {
-  const [s, h] = await Promise.all([api("/api/settings"), api("/api/health")]);
+  const [s, h, u] = await Promise.all([api("/api/settings"), api("/api/health"), api("/api/updates/status")]);
   document.getElementById("set-sleep").checked = s.prevent_sleep;
   document.getElementById("set-conc").value = String(s.concurrency);
   document.getElementById("set-speed").value = s.speed_limit_mbps ?? "";
   document.getElementById("set-live").value = s.live_photo_mode;
   document.getElementById("set-scale").value = String(s.ui_scale || 100);
+  document.getElementById("set-auto-check").checked = s.auto_check_updates !== false;
+  document.getElementById("set-auto-install").checked = Boolean(s.auto_install_updates);
   state.theme = s.theme || "system";
   state.uiScale = s.ui_scale || state.uiScale;
   applyThemeAndScale();
   document.getElementById("diag-db").textContent = fmtBytes(h.db_size_bytes);
   document.getElementById("diag-db-badge").textContent = `Всего ${fmtBytes(h.db_size_bytes)}`;
   document.getElementById("diag-logs").textContent = h.logs_dir;
+  renderUpdateInfo(u);
 }
 document.getElementById("btn-save-settings").addEventListener("click", async () => {
   const speedRaw = document.getElementById("set-speed").value.trim();
@@ -1720,9 +1782,107 @@ document.getElementById("btn-save-settings").addEventListener("click", async () 
       live_photo_mode: document.getElementById("set-live").value,
       theme: state.theme,
       ui_scale: state.uiScale,
+      auto_check_updates: document.getElementById("set-auto-check").checked,
+      auto_install_updates: document.getElementById("set-auto-install").checked,
     },
   });
   toast("Настройки сохранены");
+});
+["set-auto-check", "set-auto-install"].forEach(id => {
+  document.getElementById(id).addEventListener("change", () => {
+    document.getElementById("btn-save-settings").click();
+  });
+});
+
+// Updates UI
+const TOKEN_SOURCE_LABELS = {
+  keyring: "Токен сохранён в Windows Credential Manager ✓",
+  git_credential: "Автоматически подхвачен доступ из Git Credential Manager ✓",
+  env: "Используется переменная LLLARGE_GITHUB_TOKEN ✓",
+  none: "Токен не задан — вставьте Fine-Grained PAT (Contents: Read-only) для приватного репо.",
+};
+
+function renderUpdateInfo(u) {
+  const banner = document.getElementById("update-banner");
+  const chip = document.getElementById("upd-status-chip");
+  const sub = document.getElementById("upd-settings-sub");
+  const btnSet = document.getElementById("btn-upd-install-set");
+  const tokenHint = document.getElementById("upd-token-hint");
+
+  tokenHint.textContent = TOKEN_SOURCE_LABELS[u.token_source] || TOKEN_SOURCE_LABELS.none;
+
+  if (u.update_available) {
+    banner.style.display = "flex";
+    document.getElementById("upd-banner-title").textContent =
+      `Доступно обновление v${u.latest_version} (текущая v${u.current_version})`;
+    document.getElementById("upd-banner-sub").textContent =
+      `${u.asset_name || "Windows .exe"} · ${u.asset_size ? fmtBytes(u.asset_size) : ""} · проверка SHA-256`;
+    document.getElementById("upd-notes-box").textContent = u.release_notes || "Описание релиза отсутствует.";
+    chip.className = "m3-chip info";
+    chip.textContent = `Доступна v${u.latest_version}`;
+    sub.textContent = `Текущая v${u.current_version} → доступна v${u.latest_version}`;
+    btnSet.style.display = "inline-flex";
+  } else {
+    banner.style.display = "none";
+    btnSet.style.display = "none";
+    if (u.error) {
+      chip.className = "m3-chip warn";
+      chip.textContent = "Ошибка проверки";
+      sub.textContent = u.error;
+    } else {
+      chip.className = "m3-chip ok";
+      chip.textContent = `v${u.current_version} · актуальна ✓`;
+      sub.textContent = u.checked_at
+        ? `Последняя проверка: ${u.checked_at.replace("T", " ").slice(0, 19)} UTC`
+        : "Проверка новых версий с верификацией SHA-256 и автоперезапуском";
+    }
+  }
+}
+
+async function triggerUpdateInstall() {
+  document.getElementById("upd-progress-wrap").style.display = "block";
+  document.getElementById("upd-progress-text").textContent = "Скачивание и проверка SHA-256…";
+  try {
+    const res = await api("/api/updates/install", { method: "POST" });
+    if (res.will_restart) {
+      toast("Обновление проверено — приложение перезапускается…");
+    } else {
+      toast(`Обновление скачано и проверено: ${res.downloaded_path}`);
+    }
+  } catch (e) {
+    document.getElementById("upd-progress-wrap").style.display = "none";
+    toast(e.message);
+  }
+}
+
+document.getElementById("btn-upd-notes").addEventListener("click", () => {
+  const el = document.getElementById("upd-notes-box");
+  el.style.display = el.style.display === "none" ? "block" : "none";
+});
+document.getElementById("btn-upd-install-top").addEventListener("click", triggerUpdateInstall);
+document.getElementById("btn-upd-install-set").addEventListener("click", triggerUpdateInstall);
+document.getElementById("btn-upd-check").addEventListener("click", async () => {
+  try {
+    const u = await api("/api/updates/check", { method: "POST" });
+    renderUpdateInfo(u);
+    if (u.error) toast(u.error);
+    else toast(u.update_available ? `Найдена версия v${u.latest_version}!` : "Установлена последняя версия ✓");
+  } catch (e) { toast(e.message); }
+});
+document.getElementById("btn-save-gh-token").addEventListener("click", async () => {
+  const tok = document.getElementById("in-gh-token").value.trim();
+  if (!tok) return toast("Введите GitHub токен");
+  try {
+    const u = await api("/api/updates/token", { method: "POST", body: { token: tok } });
+    document.getElementById("in-gh-token").value = "";
+    renderUpdateInfo(u);
+    toast("GitHub токен сохранён в Credential Manager ✓");
+  } catch (e) { toast(e.message); }
+});
+document.getElementById("btn-clear-gh-token").addEventListener("click", async () => {
+  const u = await api("/api/updates/token", { method: "POST", body: { token: null } });
+  renderUpdateInfo(u);
+  toast("Токен удалён из Credential Manager");
 });
 
 // SSE real-time updates
@@ -1745,14 +1905,24 @@ function connectSSE() {
     }
   });
   es.addEventListener("auth_updated", () => refreshAuth());
+  es.addEventListener("update_status", ev => renderUpdateInfo(JSON.parse(ev.data)));
+  es.addEventListener("update_progress", ev => {
+    const d = JSON.parse(ev.data);
+    document.getElementById("upd-progress-wrap").style.display = "block";
+    const pct = d.total_bytes > 0 ? Math.min(100, Math.round((d.bytes_done / d.total_bytes) * 100)) : 0;
+    document.getElementById("upd-progress-bar").style.width = `${pct}%`;
+    document.getElementById("upd-progress-text").textContent =
+      `Скачивание обновления: ${fmtBytes(d.bytes_done)} / ${fmtBytes(d.total_bytes)} (${pct}%)`;
+  });
 }
 
 (async function boot() {
   try {
-    const s = await api("/api/settings");
+    const [s, u] = await Promise.all([api("/api/settings"), api("/api/updates/status")]);
     if (s.theme) state.theme = s.theme;
     if (s.ui_scale) state.uiScale = s.ui_scale;
     applyThemeAndScale();
+    renderUpdateInfo(u);
   } catch {}
   refreshAuth();
   refreshJobs();

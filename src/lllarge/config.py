@@ -21,6 +21,9 @@ class UserSettings(BaseModel):
     ignore_system_files: bool = True
     theme: str = Field(default="system", pattern="^(system|light|dark)$")
     ui_scale: int = Field(default=100, ge=90, le=150)
+    update_repo: str = Field(default="istoliarov/lllarge")
+    auto_check_updates: bool = True
+    auto_install_updates: bool = False
     allowed_extensions: list[str] = Field(
         default_factory=lambda: [
             ".heic",
@@ -48,6 +51,7 @@ class AppPaths:
         self.sessions_dir = self.root / "sessions"
         self.logs_dir = self.root / "logs"
         self.reports_dir = self.root / "reports"
+        self.updates_dir = self.root / "updates"
         self.db_path = self.root / "state.sqlite"
         self.settings_path = self.root / "settings.json"
 
@@ -56,6 +60,7 @@ class AppPaths:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.reports_dir.mkdir(parents=True, exist_ok=True)
+        self.updates_dir.mkdir(parents=True, exist_ok=True)
         return self
 
     def db_size_bytes(self) -> int:
