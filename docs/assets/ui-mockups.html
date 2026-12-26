@@ -1,0 +1,1562 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>lllarge — Интерактивный макет приложения (v3 · Ready for Review)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif);
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--foreground, #111827);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible, input:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--ring, var(--primary, #2563eb));
+    outline-offset: 2px;
+  }
+
+  .shell {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  /* ===== External Review Strip (strictly outside app chrome) ===== */
+  .review-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: var(--radius, 10px);
+    background: var(--secondary, #f3f4f6);
+    border: 1px dashed var(--border, #d1d5db);
+  }
+  .review-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .review-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #6b7280);
+    margin-right: 4px;
+  }
+  .pill-btn {
+    appearance: none;
+    border: 1px solid var(--border, #d1d5db);
+    background: var(--card, #ffffff);
+    color: var(--muted-foreground, #4b5563);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 3px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.14s, background 0.14s, color 0.14s;
+  }
+  .pill-btn:hover {
+    border-color: var(--primary, #2563eb);
+    color: var(--foreground, #111827);
+  }
+  .pill-btn.active {
+    background: var(--primary, #2563eb);
+    border-color: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+  }
+
+  /* ===== Pure Production App Window ===== */
+  .app-window {
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #d1d5db);
+    border-radius: var(--radius, 12px);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .app-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--secondary, #f3f4f6);
+    border-bottom: 1px solid var(--border, #e5e7eb);
+    flex-wrap: wrap;
+  }
+
+  .brand-lockup {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 13.5px;
+    letter-spacing: -0.02em;
+    color: var(--foreground, #111827);
+    white-space: nowrap;
+  }
+  .brand-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .primary-nav {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #e5e7eb);
+    padding: 3px;
+    border-radius: 8px;
+  }
+  .nav-item {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #6b7280);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s;
+  }
+  .nav-item:hover { color: var(--foreground, #111827); }
+  .nav-item.active {
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+    font-weight: 600;
+  }
+  .nav-count {
+    font-size: 10.5px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--secondary, #e5e7eb);
+    color: var(--foreground, #111827);
+    font-weight: 600;
+  }
+  .nav-item.active .nav-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: var(--primary-foreground, #ffffff);
+  }
+
+  .cloud-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #e5e7eb);
+    font-size: 11.5px;
+    color: var(--foreground, #111827);
+    white-space: nowrap;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .cloud-capsule:hover { border-color: var(--primary, #2563eb); }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success, #16a34a);
+    flex-shrink: 0;
+  }
+  .dot.info { background: var(--primary, #2563eb); }
+  .dot.warn { background: var(--warning, #d97706); }
+  .dot.err { background: var(--destructive, #dc2626); }
+
+  .app-main {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .page { display: none; flex-direction: column; gap: 14px; }
+  .page.active { display: flex; }
+
+  /* ===== Typography & Grid ===== */
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .page-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .page-sub {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--muted-foreground, #6b7280);
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 580px) {
+    .grid-2 { grid-template-columns: 1fr; }
+    .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  /* ===== Panels ===== */
+  .panel {
+    background: var(--secondary, #f9fafb);
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: var(--radius, 10px);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .panel-title {
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .row-between {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* ===== Buttons & Segmented ===== */
+  .btn {
+    appearance: none;
+    border: 1px solid var(--border, #d1d5db);
+    background: var(--card, #ffffff);
+    color: var(--foreground, #111827);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .btn:hover { border-color: var(--primary, #2563eb); }
+  .btn.primary {
+    background: var(--primary, #2563eb);
+    border-color: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+    font-weight: 600;
+  }
+  .btn.ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted-foreground, #6b7280);
+  }
+  .btn.ghost:hover {
+    background: var(--card, #ffffff);
+    border-color: var(--border, #d1d5db);
+    color: var(--foreground, #111827);
+  }
+  .btn.danger-outline {
+    border-color: var(--destructive, #dc2626);
+    color: var(--destructive, #dc2626);
+    background: var(--destructive-surface, rgba(220, 38, 38, 0.08));
+  }
+  .btn.sm { padding: 4px 9px; font-size: 11.5px; }
+
+  .seg {
+    display: inline-flex;
+    background: var(--secondary, #f3f4f6);
+    border: 1px solid var(--border, #d1d5db);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #6b7280);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button.active {
+    background: var(--card, #ffffff);
+    color: var(--foreground, #111827);
+    font-weight: 600;
+    box-shadow: 0 0 0 1px var(--border, #d1d5db);
+  }
+
+  .subtabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    border-bottom: 1px solid var(--border, #e5e7eb);
+    padding-bottom: 8px;
+  }
+  .subtab {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted-foreground, #6b7280);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .subtab:hover { color: var(--foreground, #111827); background: var(--card, #ffffff); }
+  .subtab.active {
+    background: var(--card, #ffffff);
+    border-color: var(--border, #d1d5db);
+    color: var(--foreground, #111827);
+    font-weight: 600;
+  }
+
+  /* ===== Badges ===== */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge.ok { background: var(--accent-surface, rgba(22, 163, 74, 0.12)); color: var(--success, #16a34a); }
+  .badge.info { background: var(--accent-surface, rgba(37, 99, 235, 0.12)); color: var(--info, #2563eb); }
+  .badge.warn { background: var(--warning-surface, rgba(217, 119, 6, 0.14)); color: var(--warning, #d97706); }
+  .badge.err { background: var(--destructive-surface, rgba(220, 38, 38, 0.12)); color: var(--destructive, #dc2626); }
+  .badge.muted { background: var(--secondary, #e5e7eb); color: var(--muted-foreground, #4b5563); }
+
+  /* ===== Job Cards ===== */
+  .job-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 580px) { .job-strip { grid-template-columns: 1fr; } }
+  .job-card {
+    text-align: left;
+    appearance: none;
+    font-family: inherit;
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: 9px;
+    padding: 10px 11px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    transition: border-color 0.12s;
+  }
+  .job-card:hover { border-color: var(--primary, #2563eb); }
+  .job-card.selected {
+    border-color: var(--primary, #2563eb);
+    background: var(--accent-surface, rgba(37, 99, 235, 0.05));
+  }
+  .job-card-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--foreground, #111827);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .job-card-meta {
+    font-size: 11px;
+    color: var(--muted-foreground, #6b7280);
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  /* ===== Calm Activity Strip (replaces loud green alert box) ===== */
+  .activity-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #e5e7eb);
+    font-size: 12px;
+  }
+  .activity-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .activity-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ===== Exception Alert Banners (only for Network / Auth issues) ===== */
+  .banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .banner.warn {
+    background: var(--warning-surface, rgba(217, 119, 6, 0.12));
+    border: 1px solid var(--warning, #d97706);
+  }
+  .banner.err {
+    background: var(--destructive-surface, rgba(220, 38, 38, 0.10));
+    border: 1px solid var(--destructive, #dc2626);
+  }
+
+  /* ===== Progress & Quota ===== */
+  .track {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #d1d5db);
+    overflow: hidden;
+  }
+  .track-fill { height: 100%; background: var(--primary, #2563eb); border-radius: 999px; transition: width 0.2s; }
+  .track-fill.ok { background: var(--success, #16a34a); }
+
+  .ratio-bar {
+    height: 9px;
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+    background: var(--border, #e5e7eb);
+  }
+  .ratio-a { background: var(--chart-1, var(--primary, #2563eb)); width: 49.7%; }
+  .ratio-b { background: var(--chart-3, var(--warning, #d97706)); width: 49.0%; }
+  .ratio-c { background: var(--chart-2, var(--success, #16a34a)); width: 1.3%; }
+
+  .mini-prog {
+    display: inline-block;
+    width: 44px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--secondary, #e5e7eb);
+    vertical-align: middle;
+    margin-left: 5px;
+    overflow: hidden;
+  }
+  .mini-prog > i { display: block; height: 100%; width: 34%; background: var(--primary, #2563eb); }
+
+  /* ===== Legend ===== */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--muted-foreground, #6b7280);
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+
+  /* ===== Tables ===== */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: 8px;
+    background: var(--card, #ffffff);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    min-width: 520px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border, #e5e7eb);
+    vertical-align: middle;
+  }
+  tr:last-child td { border-bottom: none; }
+  th {
+    background: var(--secondary, #f3f4f6);
+    color: var(--muted-foreground, #6b7280);
+    font-weight: 600;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .file-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .mono { font-family: var(--font-mono, monospace); font-size: 11.5px; }
+  .muted { color: var(--muted-foreground, #6b7280); }
+  .nowrap { white-space: nowrap; }
+
+  details.tech-details {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--muted-foreground, #6b7280);
+  }
+  details.tech-details summary {
+    cursor: pointer;
+    color: var(--primary, #2563eb);
+    font-weight: 500;
+    user-select: none;
+  }
+  .tech-code {
+    margin-top: 5px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--code-background, var(--secondary, #f3f4f6));
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    color: var(--foreground, #111827);
+  }
+
+  /* ===== Dropzone & Stepper ===== */
+  .dropzone {
+    border: 1.5px dashed var(--border, #cbd5e1);
+    background: var(--card, #ffffff);
+    border-radius: 10px;
+    padding: 13px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .dropzone:hover { border-color: var(--primary, #2563eb); }
+
+  .stepper {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 540px) { .stepper { grid-template-columns: 1fr; } }
+  .step-box {
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: 8px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .step-box.active { border-color: var(--primary, #2563eb); }
+  .step-box.done { border-color: var(--success, #16a34a); }
+
+  .kpi {
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: 8px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .kpi.accent {
+    border-color: var(--primary, #2563eb);
+    background: var(--accent-surface, rgba(37, 99, 235, 0.06));
+  }
+  .kpi-k { font-size: 11px; color: var(--muted-foreground, #6b7280); }
+  .kpi-v { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi-s { font-size: 11px; color: var(--muted-foreground, #6b7280); font-family: var(--font-mono, monospace); }
+
+  /* ===== Forms, OTP, Settings ===== */
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11.5px; font-weight: 500; color: var(--muted-foreground, #6b7280); }
+  .input-box {
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #d1d5db);
+    border-radius: 7px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    color: var(--foreground, #111827);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .otp-row { display: flex; gap: 6px; }
+  .otp-cell {
+    width: 34px;
+    height: 38px;
+    border-radius: 7px;
+    border: 1.5px solid var(--primary, #2563eb);
+    background: var(--card, #ffffff);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono, monospace);
+    font-size: 16px;
+    font-weight: 700;
+  }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border, #e5e7eb);
+  }
+  .setting-row:first-child { padding-top: 0; }
+  .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+  .switch {
+    width: 34px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--primary, #2563eb);
+    position: relative;
+    cursor: pointer;
+    border: none;
+    padding: 0;
+    flex-shrink: 0;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 16px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--primary-foreground, #ffffff);
+    transition: left 0.15s;
+  }
+  .switch.off { background: var(--border, #9ca3af); }
+  .switch.off::after { left: 2px; }
+
+  .confirm-box {
+    display: none;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--destructive-surface, rgba(220, 38, 38, 0.08));
+    border: 1px solid var(--destructive, #dc2626);
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .confirm-box.open { display: flex; }
+
+  /* ===== Download Browser ===== */
+  .browser-grid {
+    display: grid;
+    grid-template-columns: 175px minmax(0, 1fr);
+    gap: 10px;
+  }
+  @media (max-width: 580px) { .browser-grid { grid-template-columns: 1fr; } }
+  .tree-list {
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: 8px;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tree-item {
+    appearance: none;
+    border: none;
+    background: transparent;
+    text-align: left;
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--foreground, #111827);
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .tree-item:hover { background: var(--secondary, #f3f4f6); }
+  .tree-item.active {
+    background: var(--accent-surface, rgba(37, 99, 235, 0.12));
+    color: var(--primary, #2563eb);
+    font-weight: 600;
+  }
+
+  /* ===== Gallery Mode ===== */
+  .gallery-mode .app-topbar { display: none; }
+  .gallery-mode .app-window { background: transparent; border: none; border-radius: 0; }
+  .gallery-mode .app-main { padding: 0; gap: 16px; }
+  .gallery-mode .page {
+    display: flex !important;
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, #d1d5db);
+    border-radius: var(--radius, 12px);
+    padding: 16px;
+  }
+  .gallery-badge {
+    display: none;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--primary, #2563eb);
+  }
+  .gallery-mode .gallery-badge { display: inline-block; }
+</style>
+</head>
+<body>
+<div class="shell" id="shell-root">
+
+  <!-- Внешняя панель сценариев для ревью (не является частью интерфейса приложения) -->
+  <div class="review-strip" aria-label="Панель сценариев прототипа">
+    <div class="review-row" style="justify-content:space-between;">
+      <div class="review-row">
+        <span class="review-tag">Вид:</span>
+        <button class="pill-btn active" id="mode-interactive">Интерактивное окно</button>
+        <button class="pill-btn" id="mode-gallery">Все 4 раздела сразу</button>
+      </div>
+      <span class="muted" style="font-size:11px;">Кликабельный прототип v3 · Тёмная и светлая темы</span>
+    </div>
+    <div class="review-row">
+      <span class="review-tag">Сценарии:</span>
+      <button class="pill-btn active" data-preset="jobs-online">Очередь</button>
+      <button class="pill-btn" data-preset="jobs-offline">Обрыв сети</button>
+      <button class="pill-btn" data-preset="jobs-2fa">Истекла 2FA</button>
+      <button class="pill-btn" data-preset="new-scan">Анализ Dry Run</button>
+      <button class="pill-btn" data-preset="new-ready">Итог Dry Run</button>
+      <button class="pill-btn" data-preset="new-download">Скачивание</button>
+      <button class="pill-btn" data-preset="auth-login">Вход / 2FA</button>
+    </div>
+  </div>
+
+  <!-- Чистое окно приложения (только реальный UI без симуляторных кнопок) -->
+  <div class="app-window">
+
+    <header class="app-topbar">
+      <div class="brand-lockup">
+        <span class="brand-icon">LL</span>
+        <span>lllarge</span>
+      </div>
+
+      <nav class="primary-nav" aria-label="Основная навигация">
+        <button class="nav-item active" data-page="jobs">Задачи <span class="nav-count">1</span></button>
+        <button class="nav-item" data-page="new">Новая задача</button>
+        <button class="nav-item" data-page="account">Аккаунт</button>
+        <button class="nav-item" data-page="settings">Настройки</button>
+      </nav>
+
+      <button class="cloud-capsule" data-page-jump="account" title="Открыть статус аккаунта и квоту iCloud">
+        <i class="dot" id="topbar-dot"></i>
+        <span id="topbar-status">iCloud · 1,42 ТБ свободно</span>
+      </button>
+    </header>
+
+    <main class="app-main">
+
+      <!-- ==================== РАЗДЕЛ 1: ЗАДАЧИ ==================== -->
+      <section class="page active" data-page-panel="jobs">
+        <span class="gallery-badge">Экран 1 · Задачи, Очередь, Пропуски, Карантин и Отчёт</span>
+
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Задачи переноса</h1>
+            <p class="page-sub">Перезагрузка ПК или обрыв сети безопасны — состояние каждого файла сохранено локально.</p>
+          </div>
+          <button class="btn primary" data-page-jump="new">+ Новая задача</button>
+        </div>
+
+        <div class="job-strip" role="listbox" aria-label="Список задач">
+          <button class="job-card selected" data-job="j1">
+            <div class="row-between">
+              <span class="badge info">В работе · 42%</span>
+              <span class="muted mono" style="font-size:10.5px;">#a4f2</span>
+            </div>
+            <div class="job-card-title">iPhone_Archive → iCloud</div>
+            <div class="job-card-meta"><span>6 220 / 14 705</span><span>29,1 / 68,7 ГБ</span></div>
+          </button>
+
+          <button class="job-card" data-job="j2">
+            <div class="row-between">
+              <span class="badge warn">На паузе · 61%</span>
+              <span class="muted mono" style="font-size:10.5px;">#9c10</span>
+            </div>
+            <div class="job-card-title">iphone_2022_archive → iCloud</div>
+            <div class="job-card-meta"><span>5 104 / 8 360</span><span>Продолжить ▶</span></div>
+          </button>
+
+          <button class="job-card" data-job="j3">
+            <div class="row-between">
+              <span class="badge ok">Завершена ✓</span>
+              <span class="muted mono" style="font-size:10.5px;">#7e04</span>
+            </div>
+            <div class="job-card-title">iCloud → E:\Backup_2024</div>
+            <div class="job-card-meta"><span>1 240 файлов</span><span>14,8 ГБ</span></div>
+          </button>
+        </div>
+
+        <!-- Карточка выбранной задачи (чистая шапка без демо-переключателей) -->
+        <div class="panel">
+          <div class="row-between">
+            <div>
+              <strong style="font-size:13px;" id="job-title">C:\Photos\iPhone_Archive → iCloud Photos</strong>
+              <div class="muted" style="font-size:11.5px;" id="job-meta">Последовательно (1 поток) · Не давать ПК засыпать: <strong>ВКЛ</strong> · Доп. диск: <strong>0 МБ</strong></div>
+            </div>
+            <div class="row">
+              <button class="btn primary sm" id="btn-pause">Пауза</button>
+              <button class="btn ghost sm" id="btn-more-menu" title="Дополнительные действия (отмена задачи)">⋯</button>
+            </div>
+          </div>
+
+          <div class="confirm-box" id="cancel-confirm">
+            <span>Отменить задачу <strong id="cancel-id">#a4f2</strong>? Уже загруженные файлы останутся в iCloud и не будут отправляться повторно.</span>
+            <div class="row">
+              <button class="btn sm" id="btn-cancel-no">Оставить</button>
+              <button class="btn danger-outline sm" id="btn-cancel-yes">Да, отменить</button>
+            </div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:5px;">
+            <div class="row-between" style="font-size:12px;">
+              <span id="job-progress-left"><strong>42,3%</strong> · 6 220 из 14 705 элементов загружено</span>
+              <span class="mono muted" id="job-progress-right">29,10 / 68,74 ГБ · 8,4 МБ/с · осталось ~1ч 19м</span>
+            </div>
+            <div class="track"><div class="track-fill" id="job-progress-fill" style="width:42.3%;"></div></div>
+          </div>
+
+          <!-- Спокойная строка статуса в норме (без кричащей зелёной рамки) -->
+          <div class="activity-strip" id="banner-online">
+            <div class="activity-left">
+              <i class="dot info"></i>
+              <span class="activity-text" id="activity-label">Потоковая загрузка <strong class="mono">2024_02_20_IMG_0002.MOV</strong> (2,60 ГБ · 34%) — исходники Read-Only</span>
+            </div>
+            <span class="badge muted nowrap">RAM: 84 МБ</span>
+          </div>
+
+          <!-- Исключение 1: Обрыв сети -->
+          <div class="banner warn" id="banner-offline" style="display:none;">
+            <span><strong>Нет связи с iCloud.</strong> Прогресс сохранён. Автопроверка через <strong>12 сек</strong> (попытка #3) — загрузка продолжится сама.</span>
+            <button class="btn sm" id="btn-check-net">Проверить сейчас</button>
+          </div>
+
+          <!-- Исключение 2: Истекла сессия 2FA -->
+          <div class="banner err" id="banner-auth" style="display:none;">
+            <span><strong>Сессия Apple ID истекла — очередь безопасно на паузе.</strong> Введите 6-значный код 2FA, чтобы продолжить с файла #6 221.</span>
+            <button class="btn primary sm" id="btn-inline-2fa">Ввести код 2FA</button>
+          </div>
+
+          <!-- Подвкладки внутри задачи -->
+          <div class="subtabs" role="tablist">
+            <button class="subtab active" data-subtab="queue">Очередь <span class="badge muted">14 705</span></button>
+            <button class="subtab" data-subtab="skips">Пропуски <span class="badge muted">14 561</span></button>
+            <button class="subtab" data-subtab="quarantine">Карантин <span class="badge err" id="q-badge">2</span></button>
+            <button class="subtab" data-subtab="report">Отчёт</button>
+          </div>
+
+          <div data-subpanel="queue">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Файл / Live Photo</th>
+                    <th>Размер</th>
+                    <th>Статус</th>
+                    <th>Пояснение</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="file-cell mono">Camera Roll\2024_02_20_IMG_0002.MOV</span></td>
+                    <td class="mono nowrap">2,60 ГБ</td>
+                    <td class="nowrap"><span class="badge info">↑ 34%</span><span class="mini-prog"><i></i></span></td>
+                    <td class="muted">Потоковая передача с диска</td>
+                  </tr>
+                  <tr>
+                    <td><span class="file-cell"><span class="mono">Camera Roll\2024_01_15_IMG_0001</span><span class="badge muted">Live</span></span></td>
+                    <td class="mono nowrap">4,63 МБ</td>
+                    <td class="nowrap"><span class="badge ok">✓ Готово</span></td>
+                    <td class="muted">Оригинал и дата съёмки сохранены</td>
+                  </tr>
+                  <tr>
+                    <td><span class="file-cell mono">Camera Roll\2023_06_13_IMG_8928.MOV</span></td>
+                    <td class="mono nowrap">527,95 МБ</td>
+                    <td class="nowrap"><span class="badge muted">В очереди</span></td>
+                    <td class="muted">Ожидает очереди (#6 222)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div data-subpanel="skips" style="display:none;">
+            <div class="muted" style="font-size:12px; margin-bottom:8px;">
+              Пропускаются только <strong>100% побайтовые копии</strong> — каждый уникальный снимок загружается один раз.
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Пропущенная копия</th>
+                    <th>Причина</th>
+                    <th>Оригинал, который загружается / в iCloud</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">Videos\2024_02_20_IMG_0002.MOV</td>
+                    <td class="nowrap"><span class="badge warn">Копия в папке</span></td>
+                    <td class="mono">Camera Roll\2024_02_20_IMG_0002.MOV (2,60 ГБ)</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">Live Photos\2024_01_15_IMG_0001.HEIC</td>
+                    <td class="nowrap"><span class="badge warn">Копия в папке</span></td>
+                    <td class="mono">Camera Roll\2024_01_15_IMG_0001.HEIC (1,72 МБ)</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">Camera Roll\2024_03_10_IMG_0003.JPG</td>
+                    <td class="nowrap"><span class="badge ok">Уже в iCloud</span></td>
+                    <td class="muted">Совпадение в Медиатеке (08.04.2020 · 2,41 МБ)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div data-subpanel="quarantine" style="display:none;">
+            <div class="row-between" style="margin-bottom:8px;">
+              <span class="muted" style="font-size:12px;">Эти 2 файла отложены в карантин и не останавливают остальную очередь.</span>
+              <button class="btn primary sm" id="btn-retry-quar">Повторить все ошибки (2)</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Файл</th>
+                    <th>Размер</th>
+                    <th>Что случилось</th>
+                    <th>Действие</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">Camera Roll\2022_05_11_IMG_4410.HEIC</td>
+                    <td class="mono nowrap">2,10 МБ</td>
+                    <td>
+                      <div><strong>Повреждённый файл фотографии</strong> — iCloud отклонил загрузку.</div>
+                      <details class="tech-details">
+                        <summary>Технические детали</summary>
+                        <div class="tech-code">PermanentAssetError · Invalid HEIC box header · Попыток: 1</div>
+                      </details>
+                    </td>
+                    <td class="nowrap"><button class="btn sm">Показать файл</button></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">Camera Roll\2023_09_12_IMG_0134.MOV</td>
+                    <td class="mono nowrap">416,98 МБ</td>
+                    <td>
+                      <div><strong>Сервер Apple не ответил вовремя</strong> после 10 повторов.</div>
+                      <details class="tech-details">
+                        <summary>Технические детали</summary>
+                        <div class="tech-code">TransientNetworkError · HTTP 504 Gateway Timeout · Попытка #10 в 16:48</div>
+                      </details>
+                    </td>
+                    <td class="nowrap"><button class="btn sm">Повторить</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div data-subpanel="report" style="display:none;">
+            <div class="row-between">
+              <div class="row">
+                <span class="badge ok">Загружено: 6 220</span>
+                <span class="badge muted">Пропущено дублей: 14 561</span>
+                <span class="badge err">В карантине: 2</span>
+              </div>
+              <div class="row">
+                <button class="btn sm">Скачать отчёт CSV</button>
+                <button class="btn sm">Скачать отчёт JSON</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== РАЗДЕЛ 2: НОВАЯ ЗАДАЧА ==================== -->
+      <section class="page" data-page-panel="new">
+        <span class="gallery-badge">Экран 2 · Новая задача (Upload + Dry Run / Download-обозреватель)</span>
+
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Новая задача переноса</h1>
+            <p class="page-sub">Перед стартом утилита проверит дубликаты и свободное место в облаке и на диске.</p>
+          </div>
+          <div class="seg" id="new-dir-seg">
+            <button class="active" data-ndir="upload">ПК → iCloud (Загрузить)</button>
+            <button data-ndir="download">iCloud → ПК (Скачать)</button>
+          </div>
+        </div>
+
+        <!-- UPLOAD -->
+        <div id="flow-upload" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="dropzone">
+            <div>
+              <div style="font-weight:600;">C:\Photos\iPhone_Archive <span class="badge ok" style="margin-left:4px;">Read-Only</span></div>
+              <div class="muted" style="font-size:11.5px;">Перетащите папку или файлы сюда — исходники не изменяются.</div>
+            </div>
+            <div class="row">
+              <button class="btn sm">Папка…</button>
+              <button class="btn sm">Файлы…</button>
+            </div>
+          </div>
+
+          <!-- 3-шаговый анализ Dry Run -->
+          <div class="panel" id="dryrun-scanning" style="display:none;">
+            <div class="row-between">
+              <span class="panel-title">Предварительный анализ (файлы ещё не отправляются)…</span>
+              <button class="btn sm" id="btn-cancel-scan">Отмена</button>
+            </div>
+            <div class="stepper">
+              <div class="step-box done">
+                <span class="badge ok">1 · Готово</span>
+                <strong>Сканирование папки</strong>
+                <span class="muted" style="font-size:11px;">Найдено 29 266 файлов (138,31 ГБ)</span>
+              </div>
+              <div class="step-box active">
+                <span class="badge info">2 · 68%</span>
+                <strong>Поиск локальных дублей</strong>
+                <span class="muted" style="font-size:11px;">Хеширование совпадающих размеров…</span>
+              </div>
+              <div class="step-box">
+                <span class="badge muted">3 · Ожидает</span>
+                <strong>Сверка с iCloud Photos</strong>
+                <span class="muted" style="font-size:11px;">Проверка уже загруженных фото и квоты</span>
+              </div>
+            </div>
+            <div class="track"><div class="track-fill" style="width:62%;"></div></div>
+          </div>
+
+          <!-- Готовый Dry Run -->
+          <div class="panel" id="dryrun-ready">
+            <div class="panel-head">
+              <span class="panel-title">Результат анализа (Dry Run)</span>
+              <span class="badge ok">Места в iCloud достаточно: 68,7 ГБ из 1 420 ГБ свободно ✓</span>
+            </div>
+
+            <div class="grid-4">
+              <div class="kpi">
+                <span class="kpi-k">На диске в папке</span>
+                <span class="kpi-v">29 266</span>
+                <span class="kpi-s">138,31 ГБ</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-k">Копии между папками</span>
+                <span class="kpi-v">−14 141</span>
+                <span class="kpi-s">−67,72 ГБ</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-k">Уже есть в iCloud</span>
+                <span class="kpi-v">−420</span>
+                <span class="kpi-s">−1,85 ГБ</span>
+              </div>
+              <div class="kpi accent">
+                <span class="kpi-k">К загрузке</span>
+                <span class="kpi-v">14 705</span>
+                <span class="kpi-s">68,74 ГБ</span>
+              </div>
+            </div>
+
+            <div class="ratio-bar" aria-label="Доля уникальных файлов и дубликатов">
+              <div class="ratio-a"></div>
+              <div class="ratio-b"></div>
+              <div class="ratio-c"></div>
+            </div>
+            <div class="legend">
+              <span><i class="swatch" style="background:var(--chart-1, var(--primary, #2563eb));"></i> К загрузке: 49,7%</span>
+              <span><i class="swatch" style="background:var(--chart-3, var(--warning, #d97706));"></i> Копии между папками: 49,0%</span>
+              <span><i class="swatch" style="background:var(--chart-2, var(--success, #16a34a));"></i> Уже в iCloud: 1,3%</span>
+            </div>
+
+            <div class="row-between" style="font-size:11.5px;">
+              <span class="muted">Пар Live Photos: <strong>6 090</strong> · Макс. видео: <strong>2,60 ГБ</strong> · Доп. место на диске ПК: <strong>0 МБ</strong></span>
+              <div class="row">
+                <button class="btn sm" data-open-skips>Почему пропущено 14 561?</button>
+                <button class="btn primary" data-page-jump="jobs">Начать загрузку ▶</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- DOWNLOAD -->
+        <div id="flow-download" style="display:none; flex-direction:column; gap:12px;">
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Обозреватель iCloud Photos — выберите альбомы, годы или отдельные файлы</span>
+              <div class="input-box" style="padding:4px 9px; width:190px; font-size:11.5px;">
+                <span class="muted">Поиск по имени или дате…</span>
+              </div>
+            </div>
+
+            <div class="browser-grid">
+              <div class="tree-list" role="listbox" aria-label="Разделы iCloud Photos">
+                <button class="tree-item active"><span>Вся медиатека</span><span class="muted">18 420</span></button>
+                <button class="tree-item"><span>2024 год</span><span class="muted">3 110</span></button>
+                <button class="tree-item"><span>2023 год</span><span class="muted">5 840</span></button>
+                <button class="tree-item"><span>Альбом «Отпуск»</span><span class="muted">412</span></button>
+                <button class="tree-item"><span>Только видео</span><span class="muted">910</span></button>
+              </div>
+
+              <div class="table-wrap">
+                <table style="min-width:340px;">
+                  <thead>
+                    <tr>
+                      <th style="width:28px;">✓</th>
+                      <th>Медиафайл в iCloud</th>
+                      <th>Дата съёмки</th>
+                      <th>Размер</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><input type="checkbox" class="dl-cb" data-mb="2595.31" checked aria-label="Выбрать IMG_0002.MOV"></td>
+                      <td><span class="file-cell"><span class="mono">IMG_0002.MOV</span><span class="badge muted">4K</span></span></td>
+                      <td class="muted nowrap">27.08.2023</td>
+                      <td class="mono nowrap">2,60 ГБ</td>
+                    </tr>
+                    <tr>
+                      <td><input type="checkbox" class="dl-cb" data-mb="4.63" checked aria-label="Выбрать IMG_0004.HEIC"></td>
+                      <td><span class="file-cell"><span class="mono">IMG_0004.HEIC</span><span class="badge muted">Live</span></span></td>
+                      <td class="muted nowrap">31.03.2021</td>
+                      <td class="mono nowrap">4,63 МБ</td>
+                    </tr>
+                    <tr>
+                      <td><input type="checkbox" class="dl-cb" data-mb="527.95" aria-label="Выбрать IMG_8928.MOV"></td>
+                      <td><span class="file-cell mono">IMG_8928.MOV</span></td>
+                      <td class="muted nowrap">13.06.2023</td>
+                      <td class="mono nowrap">527,95 МБ</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="row-between" style="padding-top:4px;">
+              <div style="font-size:12px;">
+                <div>Папка назначения: <strong class="mono">E:\iCloud_Export\2024</strong> <button class="btn sm" style="margin-left:4px;">Изменить…</button></div>
+                <div class="muted" style="font-size:11.5px; margin-top:3px;" id="dl-summary">Выбрано: <strong>2 файла (2,54 ГБ)</strong> · Свободно на диске E:\ — <strong>412 ГБ ✓</strong> · Сохраняются оригиналы и даты</div>
+              </div>
+              <button class="btn primary" data-page-jump="jobs">Скачать выбранное ▶</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== РАЗДЕЛ 3: АККАУНТ ICLOUD ==================== -->
+      <section class="page" data-page-panel="account">
+        <span class="gallery-badge">Экран 3 · Аккаунт iCloud (Подключено / Вход + 2FA)</span>
+
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Аккаунт iCloud</h1>
+            <p class="page-sub">Прямое соединение с серверами Apple. Пароль не сохраняется на диске.</p>
+          </div>
+        </div>
+
+        <!-- Подключённый аккаунт -->
+        <div id="auth-view-connected" class="grid-2">
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">user@icloud.com</span>
+              <span class="badge ok">Сессия активна</span>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div class="row-between" style="font-size:12px;">
+                <span>Хранилище iCloud+ (2 ТБ)</span>
+                <strong class="mono">580 ГБ / 2 000 ГБ</strong>
+              </div>
+              <div class="track"><div class="track-fill ok" style="width:29%;"></div></div>
+              <div class="muted" style="font-size:11.5px;">Свободно <strong>1,42 ТБ</strong> — достаточно для переноса архива</div>
+            </div>
+            <div class="row" style="padding-top:4px;">
+              <button class="btn sm">Обновить сессию</button>
+              <button class="btn danger-outline sm" id="btn-logout-demo">Выйти</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Диагностика доступа</span>
+              <span class="badge ok">Готов</span>
+            </div>
+            <div class="setting-row"><span class="muted">Веб-доступ iCloud Photos</span><strong style="color:var(--success, #16a34a);">Активен ✓</strong></div>
+            <div class="setting-row"><span class="muted">Срок trust-токена Apple</span><strong>до 25.01.2027 (29 дн.)</strong></div>
+            <div class="setting-row"><span class="muted">Хранилище токена</span><strong>Windows Credential Manager</strong></div>
+          </div>
+        </div>
+
+        <!-- Форма входа -->
+        <div id="auth-view-login" class="panel" style="display:none; max-width:420px;">
+          <div class="panel-head">
+            <span class="panel-title">Вход в Apple ID</span>
+            <span class="badge muted">Только локально</span>
+          </div>
+          <div class="field">
+            <label>Apple ID (Email)</label>
+            <div class="input-box"><span class="mono">user@icloud.com</span></div>
+          </div>
+          <div class="field">
+            <label>Пароль <span class="muted">(используется один раз, не сохраняется)</span></label>
+            <div class="input-box"><span class="mono">••••••••••••••••</span></div>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="btn-go-2fa">Продолжить к 2FA →</button>
+          </div>
+        </div>
+
+        <!-- Ввод 2FA -->
+        <div id="auth-view-2fa" class="panel" style="display:none; max-width:420px;">
+          <div class="panel-head">
+            <span class="panel-title">Подтверждение входа (2FA)</span>
+            <span class="badge info">Код отправлен на iPhone</span>
+          </div>
+          <div class="muted" style="font-size:12px;">Введите 6-значный код с вашего доверенного устройства Apple.</div>
+          <div class="otp-row" aria-label="6-значный код 2FA">
+            <div class="otp-cell">4</div>
+            <div class="otp-cell">8</div>
+            <div class="otp-cell">2</div>
+            <div class="otp-cell">9</div>
+            <div class="otp-cell">1</div>
+            <div class="otp-cell">7</div>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="btn-finish-2fa">Подтвердить и продолжить</button>
+            <button class="btn sm">Отправить ещё раз</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== РАЗДЕЛ 4: НАСТРОЙКИ ==================== -->
+      <section class="page" data-page-panel="settings">
+        <span class="gallery-badge">Экран 4 · Настройки передачи, питания и контроля диска</span>
+
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Настройки</h1>
+            <p class="page-sub">Безопасные параметры по умолчанию для стабильной многочасовой работы на Windows.</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-title">Передача и питание ПК</div>
+
+            <div class="setting-row">
+              <div>
+                <div><strong>Не давать ПК засыпать</strong></div>
+                <div class="muted" style="font-size:11px;">Удерживает Windows от сна во время передачи</div>
+              </div>
+              <button class="switch" id="sw-sleep" aria-label="Не давать ПК засыпать"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div><strong>Потоков одновременно</strong></div>
+                <div class="muted" style="font-size:11px;">Рекомендуется 1 — минимум риска троттлинга Apple</div>
+              </div>
+              <div class="seg" id="conc-seg">
+                <button class="active">1</button>
+                <button>2</button>
+                <button>3</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div><strong>Лимит скорости</strong></div>
+                <div class="muted" style="font-size:11px;">Чтобы не занимать весь домашний канал</div>
+              </div>
+              <span class="badge muted">Без лимита</span>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div><strong>Пары Live Photos (HEIC + MOV)</strong></div>
+                <div class="muted" style="font-size:11px;">Способ склейки финализируется в Фазе 1 (POC-3)</div>
+              </div>
+              <span class="badge info">Парная загрузка</span>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Контроль диска (Remote Drive)</span>
+              <span class="badge ok">Всего 9,4 МБ</span>
+            </div>
+            <div class="setting-row"><span class="muted">Журнал состояния (<span class="mono">state.sqlite</span>)</span><strong class="mono">9,4 МБ</strong></div>
+            <div class="setting-row"><span class="muted">Временные копии загружаемых фото/видео</span><strong class="mono" style="color:var(--success, #16a34a);">0 Б</strong></div>
+            <div class="setting-row"><span class="muted">Дисковый кэш миниатюр</span><strong class="mono" style="color:var(--success, #16a34a);">0 Б (отключён)</strong></div>
+            <div class="setting-row"><span class="muted">Игнорировать мусор ОС</span><span class="mono muted nowrap">Thumbs.db, .DS_Store</span></div>
+            <div class="row" style="padding-top:4px;">
+              <button class="btn sm">Папка логов</button>
+              <button class="btn sm">Переиндексировать iCloud</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<script>
+  const shell = document.getElementById('shell-root');
+  const navItems = document.querySelectorAll('.nav-item');
+  const pages = document.querySelectorAll('.page');
+  const presetBtns = document.querySelectorAll('[data-preset]');
+
+  function markPreset(name) {
+    presetBtns.forEach(b => b.classList.toggle('active', b.dataset.preset === name));
+  }
+
+  function openPage(name) {
+    shell.classList.remove('gallery-mode');
+    document.getElementById('mode-interactive').classList.add('active');
+    document.getElementById('mode-gallery').classList.remove('active');
+    navItems.forEach(n => n.classList.toggle('active', n.dataset.page === name));
+    pages.forEach(p => p.classList.toggle('active', p.dataset.pagePanel === name));
+  }
+
+  navItems.forEach(n => n.addEventListener('click', () => openPage(n.dataset.page)));
+  document.querySelectorAll('[data-page-jump]').forEach(b => b.addEventListener('click', () => openPage(b.dataset.pageJump)));
+
+  document.getElementById('mode-interactive').addEventListener('click', () => {
+    shell.classList.remove('gallery-mode');
+    document.getElementById('mode-interactive').classList.add('active');
+    document.getElementById('mode-gallery').classList.remove('active');
+  });
+  document.getElementById('mode-gallery').addEventListener('click', () => {
+    shell.classList.add('gallery-mode');
+    document.getElementById('mode-gallery').classList.add('active');
+    document.getElementById('mode-interactive').classList.remove('active');
+  });
+
+  // Подвкладки Задачи
+  const subtabs = document.querySelectorAll('.subtab');
+  const subpanels = document.querySelectorAll('[data-subpanel]');
+  function openSubtab(key) {
+    subtabs.forEach(t => t.classList.toggle('active', t.dataset.subtab === key));
+    subpanels.forEach(p => p.style.display = (p.dataset.subpanel === key) ? 'block' : 'none');
+  }
+  subtabs.forEach(t => t.addEventListener('click', () => openSubtab(t.dataset.subtab)));
+  document.querySelectorAll('[data-open-skips]').forEach(b => b.addEventListener('click', () => {
+    openPage('jobs');
+    openSubtab('skips');
+  }));
+
+  // Состояния сети / 2FA
+  function setJobState(st) {
+    document.getElementById('banner-online').style.display = st === 'online' ? 'flex' : 'none';
+    document.getElementById('banner-offline').style.display = st === 'offline' ? 'flex' : 'none';
+    document.getElementById('banner-auth').style.display = st === 'auth' ? 'flex' : 'none';
+    const dot = document.getElementById('topbar-dot');
+    const txt = document.getElementById('topbar-status');
+    dot.className = 'dot' + (st === 'offline' ? ' warn' : st === 'auth' ? ' err' : '');
+    txt.textContent = st === 'offline' ? 'Нет сети · автоповтор' : st === 'auth' ? 'Требуется 2FA' : 'iCloud · 1,42 ТБ свободно';
+  }
+  document.getElementById('btn-check-net').addEventListener('click', () => { setJobState('online'); markPreset('jobs-online'); });
+  document.getElementById('btn-inline-2fa').addEventListener('click', () => { openPage('account'); setAuthState('2fa'); });
+
+  // Переключение выбранной задачи из 3 карточек
+  const jobsData = {
+    j1: {
+      id: '#a4f2',
+      title: 'C:\\Photos\\iPhone_Archive → iCloud Photos',
+      meta: 'Последовательно (1 поток) · Не давать ПК засыпать: <strong>ВКЛ</strong> · Доп. диск: <strong>0 МБ</strong>',
+      left: '<strong>42,3%</strong> · 6 220 из 14 705 элементов загружено',
+      right: '29,10 / 68,74 ГБ · 8,4 МБ/с · осталось ~1ч 19м',
+      pct: '42.3%',
+      btn: 'Пауза',
+      activity: 'Потоковая загрузка <strong class="mono">2024_02_20_IMG_0002.MOV</strong> (2,60 ГБ · 34%) — исходники Read-Only'
+    },
+    j2: {
+      id: '#9c10',
+      title: 'D:\\iphone_2022_archive → iCloud Photos',
+      meta: 'На паузе после перезагрузки ПК · Состояние сохранено в SQLite · Доп. диск: <strong>0 МБ</strong>',
+      left: '<strong>61,1%</strong> · 5 104 из 8 360 элементов загружено',
+      right: '24,80 / 40,60 ГБ · на паузе',
+      pct: '61.1%',
+      btn: 'Продолжить ▶',
+      activity: 'Задача на паузе. Нажмите <strong>«Продолжить ▶»</strong>, чтобы возобновить с файла #5 105'
+    },
+    j3: {
+      id: '#7e04',
+      title: 'iCloud Photos → E:\\Backup_2024',
+      meta: 'Скачивание завершено · Оригиналы, EXIF и даты mtime восстановлены · Ошибок: <strong>0</strong>',
+      left: '<strong>100%</strong> · 1 240 из 1 240 файлов скачано',
+      right: '14,82 / 14,82 ГБ · завершено вчера',
+      pct: '100%',
+      btn: 'Открыть папку',
+      activity: 'Все 1 240 оригиналов успешно сохранены и проверены в <strong class="mono">E:\\Backup_2024</strong>'
+    }
+  };
+  document.querySelectorAll('.job-card').forEach(c => c.addEventListener('click', () => {
+    document.querySelectorAll('.job-card').forEach(x => x.classList.remove('selected'));
+    c.classList.add('selected');
+    const d = jobsData[c.dataset.job];
+    document.getElementById('job-title').textContent = d.title;
+    document.getElementById('job-meta').innerHTML = d.meta;
+    document.getElementById('job-progress-left').innerHTML = d.left;
+    document.getElementById('job-progress-right').textContent = d.right;
+    document.getElementById('job-progress-fill').style.width = d.pct;
+    document.getElementById('btn-pause').textContent = d.btn;
+    document.getElementById('cancel-id').textContent = d.id;
+    document.getElementById('activity-label').innerHTML = d.activity;
+    document.getElementById('cancel-confirm').classList.remove('open');
+  }));
+
+  // Пауза и безопасная отмена
+  document.getElementById('btn-pause').addEventListener('click', function() {
+    if (this.textContent === 'Пауза') this.textContent = 'Продолжить ▶';
+    else if (this.textContent === 'Продолжить ▶') this.textContent = 'Пауза';
+  });
+  document.getElementById('btn-more-menu').addEventListener('click', () => document.getElementById('cancel-confirm').classList.toggle('open'));
+  document.getElementById('btn-cancel-no').addEventListener('click', () => document.getElementById('cancel-confirm').classList.remove('open'));
+  document.getElementById('btn-cancel-yes').addEventListener('click', () => document.getElementById('cancel-confirm').classList.remove('open'));
+
+  // Карантин
+  let qRetried = false;
+  document.getElementById('btn-retry-quar').addEventListener('click', function() {
+    qRetried = !qRetried;
+    this.textContent = qRetried ? 'Возвращено в очередь ✓' : 'Повторить все ошибки (2)';
+    document.getElementById('q-badge').textContent = qRetried ? '0' : '2';
+  });
+
+  // Новая задача: Upload / Download и Dry Run фазы
+  function setNewDir(dir) {
+    document.querySelectorAll('#new-dir-seg button').forEach(b => b.classList.toggle('active', b.dataset.ndir === dir));
+    document.getElementById('flow-upload').style.display = dir === 'upload' ? 'flex' : 'none';
+    document.getElementById('flow-download').style.display = dir === 'download' ? 'flex' : 'none';
+  }
+  document.querySelectorAll('#new-dir-seg button').forEach(b => b.addEventListener('click', () => setNewDir(b.dataset.ndir)));
+
+  function setDryPhase(ph) {
+    document.getElementById('dryrun-scanning').style.display = ph === 'scanning' ? 'flex' : 'none';
+    document.getElementById('dryrun-ready').style.display = ph === 'ready' ? 'flex' : 'none';
+  }
+  document.getElementById('btn-cancel-scan').addEventListener('click', () => setDryPhase('ready'));
+
+  // Живой пересчёт выбранных файлов на скачивание
+  function updateDlSummary() {
+    const cbs = Array.from(document.querySelectorAll('.dl-cb')).filter(c => c.checked);
+    const totalMb = cbs.reduce((acc, c) => acc + parseFloat(c.dataset.mb), 0);
+    const gb = (totalMb / 1024).toFixed(2).replace('.', ',');
+    document.getElementById('dl-summary').innerHTML =
+      `Выбрано: <strong>${cbs.length} файл(ов) (${gb} ГБ)</strong> · Свободно на диске E:\\ — <strong>412 ГБ ✓</strong> · Сохраняются оригиналы и даты`;
+  }
+  document.querySelectorAll('.dl-cb').forEach(c => c.addEventListener('change', updateDlSummary));
+
+  // Аккаунт: Подключено / Вход / 2FA
+  function setAuthState(st) {
+    document.getElementById('auth-view-connected').style.display = st === 'connected' ? 'grid' : 'none';
+    document.getElementById('auth-view-login').style.display = st === 'login' ? 'flex' : 'none';
+    document.getElementById('auth-view-2fa').style.display = st === '2fa' ? 'flex' : 'none';
+  }
+  document.getElementById('btn-logout-demo').addEventListener('click', () => setAuthState('login'));
+  document.getElementById('btn-go-2fa').addEventListener('click', () => setAuthState('2fa'));
+  document.getElementById('btn-finish-2fa').addEventListener('click', () => { setAuthState('connected'); setJobState('online'); });
+
+  // Настройки
+  document.getElementById('sw-sleep').addEventListener('click', function() { this.classList.toggle('off'); });
+  document.querySelectorAll('#conc-seg button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#conc-seg button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+  }));
+  document.querySelectorAll('.tree-item').forEach(t => t.addEventListener('click', () => {
+    document.querySelectorAll('.tree-item').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+  }));
+
+  // Пресеты внешней панели ревью
+  presetBtns.forEach(btn => btn.addEventListener('click', () => {
+    const p = btn.dataset.preset;
+    markPreset(p);
+    if (p === 'jobs-online') { openPage('jobs'); setJobState('online'); openSubtab('queue'); }
+    if (p === 'jobs-offline') { openPage('jobs'); setJobState('offline'); openSubtab('queue'); }
+    if (p === 'jobs-2fa') { openPage('jobs'); setJobState('auth'); openSubtab('queue'); }
+    if (p === 'new-scan') { openPage('new'); setNewDir('upload'); setDryPhase('scanning'); }
+    if (p === 'new-ready') { openPage('new'); setNewDir('upload'); setDryPhase('ready'); }
+    if (p === 'new-download') { openPage('new'); setNewDir('download'); }
+    if (p === 'auth-login') { openPage('account'); setAuthState('login'); }
+  }));
+</script>
+</body>
+</html>

@@ -1,0 +1,145 @@
+"""Domain models shared across DB, scanner, engine, backends, and FastAPI."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Direction = Literal["upload", "download"]
+ServiceName = Literal["icloud_photos", "icloud_drive", "mock"]
+JobStatus = Literal[
+    "draft",
+    "scanning",
+    "ready",
+    "running",
+    "paused",
+    "paused_auth",
+    "completed",
+    "cancelled",
+]
+ItemKind = Literal["file", "live_photo_pair"]
+ItemStatus = Literal[
+    "discovered",
+    "queued",
+    "in_progress",
+    "verifying",
+    "retry_wait",
+    "completed",
+    "skipped",
+    "failed",
+]
+
+
+class StorageQuota(BaseModel):
+    total_bytes: int = 0
+    used_bytes: int = 0
+    available_bytes: int = 0
+    over_quota: bool = False
+    almost_full: bool = False
+
+
+class AuthState(BaseModel):
+    authenticated: bool = False
+    requires_2fa: bool = False
+    account_hint: str | None = None
+    web_access_ok: bool | None = None
+    session_expires_at: str | None = None
+    quota: StorageQuota | None = None
+    backend_name: str = "icloud_photos"
+
+
+class RemoteAsset(BaseModel):
+    remote_asset_id: str
+    filename: str
+    size_bytes: int
+    checksum: str | None = None
+    created_at: str | None = None
+    media_type: str = "photo"  # photo | video | live_photo | file
+    album: str | None = None
+    is_live_photo: bool = False
+
+
+class JobRecord(BaseModel):
+    id: str
+    direction: Direction
+    service: ServiceName
+    source_root: str
+    target_root: str
+    status: JobStatus
+    config_json: str = "{}"
+    created_at: str
+    updated_at: str
+    total_items: int = 0
+    queued_items: int = 0
+    completed_items: int = 0
+    skipped_items: int = 0
+    failed_items: int = 0
+    total_bytes: int = 0
+    transfer_bytes: int = 0
+    transferred_bytes: int = 0
+
+
+class ItemRecord(BaseModel):
+    id: int
+    job_id: str
+    item_kind: ItemKind
+    primary_path: str
+    companion_path: str | None = None
+    filename: str
+    total_size_bytes: int
+    sha256: str | None = None
+    companion_sha256: str | None = None
+    content_identifier: str | None = None
+    captured_at: str | None = None
+    status: ItemStatus
+    skip_reason: str | None = None
+    duplicate_of_path: str | None = None
+    retry_count: int = 0
+    next_retry_at: str | None = None
+    remote_asset_id: str | None = None
+    last_error_code: str | None = None
+    last_error_user_message: str | None = None
+    last_error_message: str | None = None
+    updated_at: str
+
+
+class AttemptRecord(BaseModel):
+    id: int
+    item_id: int
+    attempt_no: int
+    started_at: str
+    finished_at: str | None = None
+    http_status: int | None = None
+    error_class: str | None = None
+    bytes_transferred: int = 0
+    detail: str | None = None
+
+
+class DryRunSummary(BaseModel):
+    job_id: str
+    direction: Direction
+    source_root: str
+    target_root: str
+    discovered_files: int
+    discovered_bytes: int
+    in_batch_duplicate_count: int = 0
+    in_batch_duplicate_bytes: int = 0
+    local_db_duplicate_count: int = 0
+    local_db_duplicate_bytes: int = 0
+    remote_duplicate_count: int = 0
+    remote_duplicate_bytes: int = 0
+    to_transfer_count: int
+    to_transfer_bytes: int
+    live_photo_pairs: int = 0
+    max_file_bytes: int = 0
+    quota_available_bytes: int | None = None
+    quota_sufficient: bool = True
+    warnings: list[str] = Field(default_factory=list)
+
+
+class PaginatedItems(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: list[ItemRecord]

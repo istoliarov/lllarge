@@ -1,0 +1,312 @@
+"""Deterministic mock backend with fault injection for comprehensive testing."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from lllarge.backends.base import ProgressCallback, UploadResult
+from lllarge.errors import (
+    AuthExpiredError,
+    PermanentAssetError,
+    RateLimitError,
+    TransientNetworkError,
+)
+from lllarge.models import AuthState, RemoteAsset, ServiceName, StorageQuota
+from lllarge.platform.paths import to_os_path
+
+MOCK_CHUNK_SIZE = 64 * 1024
+
+
+@dataclass
+class FaultRule:
+    """Inject a specific failure for the first N attempts matching a filename/asset_id."""
+
+    # 'transient' | 'rate_limit' | 'auth_expired' | 'permanent' | 'partial_download'
+    error_type: str
+    times: int = 1
+    retry_after: float = 0.01
+    http_status: int | None = None
+    message: str = "Injected fault"
+    partial_bytes: int = 16
+    triggered: int = field(default=0, init=False)
+
+
+class MockFaultInjectionBackend:
+    """
+    In-memory streaming backend supporting realistic fault injection:
+      - streaming read (verifies zero temp files & chunked reading)
+      - Range-resumable partial downloads
+      - transient network drops, HTTP 429 Retry-After, PAUSED_AUTH 2FA expiry, permanent quarantine
+    """
+
+    service_name: ServiceName = "mock"
+
+    def __init__(
+        self,
+        *,
+        authenticated: bool = True,
+        require_2fa_on_login: bool = True,
+        quota_total: int = 2_000_000_000_000,
+        quota_used: int = 580_000_000_000,
+        transfer_delay: float = 0.0,
+    ) -> None:
+        self._authenticated = authenticated
+        self._requires_2fa = False
+        self._require_2fa_on_login = require_2fa_on_login
+        self._account_hint = "user@icloud.com" if authenticated else None
+        self._quota_total = quota_total
+        self._quota_used = quota_used
+        self.transfer_delay = transfer_delay
+        self.healthy = True
+
+        self.remote_assets: dict[str, RemoteAsset] = {}
+        self.remote_payloads: dict[str, bytes] = {}
+        self.uploaded_pairs: list[tuple[str, str, str | None]] = []
+        self.faults: dict[str, FaultRule] = {}  # keyed by filename or remote_asset_id
+        self.upload_calls: list[str] = []
+        self.download_calls: list[tuple[str, int]] = []  # (asset_id, resume_offset)
+        self.max_chunk_seen: int = 0
+
+    def seed_remote_asset(
+        self,
+        *,
+        asset_id: str,
+        filename: str,
+        payload: bytes,
+        created_at: str = "2023-08-27T11:57:00Z",
+        media_type: str = "photo",
+        album: str | None = None,
+        is_live_photo: bool = False,
+    ) -> RemoteAsset:
+        checksum = hashlib.sha256(payload).hexdigest()
+        asset = RemoteAsset(
+            remote_asset_id=asset_id,
+            filename=filename,
+            size_bytes=len(payload),
+            checksum=checksum,
+            created_at=created_at,
+            media_type=media_type,
+            album=album,
+            is_live_photo=is_live_photo,
+        )
+        self.remote_assets[asset_id] = asset
+        self.remote_payloads[asset_id] = payload
+        return asset
+
+    def add_fault(self, key: str, rule: FaultRule) -> None:
+        self.faults[key] = rule
+
+    def _maybe_trigger_fault(self, key: str) -> FaultRule | None:
+        rule = self.faults.get(key)
+        if rule is None or rule.triggered >= rule.times:
+            return None
+        rule.triggered += 1
+        if rule.error_type == "transient":
+            raise TransientNetworkError(
+                rule.message, http_status=rule.http_status or 504
+            )
+        if rule.error_type == "rate_limit":
+            raise RateLimitError(
+                rule.message,
+                retry_after=rule.retry_after,
+                http_status=rule.http_status or 429,
+            )
+        if rule.error_type == "auth_expired":
+            self._authenticated = False
+            self._requires_2fa = True
+            raise AuthExpiredError(rule.message, http_status=401)
+        if rule.error_type == "permanent":
+            raise PermanentAssetError(rule.message, http_status=rule.http_status or 400)
+        return rule
+
+    async def get_auth_state(self) -> AuthState:
+        quota = (
+            StorageQuota(
+                total_bytes=self._quota_total,
+                used_bytes=self._quota_used,
+                available_bytes=max(0, self._quota_total - self._quota_used),
+                over_quota=self._quota_used >= self._quota_total,
+                almost_full=self._quota_used >= int(self._quota_total * 0.9),
+            )
+            if self._authenticated
+            else None
+        )
+        return AuthState(
+            authenticated=self._authenticated,
+            requires_2fa=self._requires_2fa,
+            account_hint=self._account_hint,
+            web_access_ok=True if self._authenticated else None,
+            session_expires_at="2027-01-25T00:00:00Z" if self._authenticated else None,
+            quota=quota,
+            backend_name=self.service_name,
+        )
+
+    async def login(self, apple_id: str, password: str) -> AuthState:
+        if not apple_id or not password:
+            raise AuthExpiredError("Неверный Apple ID или пароль.", http_status=401)
+        self._account_hint = apple_id
+        if self._require_2fa_on_login:
+            self._authenticated = False
+            self._requires_2fa = True
+        else:
+            self._authenticated = True
+            self._requires_2fa = False
+        return await self.get_auth_state()
+
+    async def submit_2fa_code(self, code: str) -> AuthState:
+        if len(code.strip()) != 6 or not code.strip().isdigit():
+            raise AuthExpiredError("Код 2FA должен состоять из 6 цифр.", http_status=401)
+        self._authenticated = True
+        self._requires_2fa = False
+        return await self.get_auth_state()
+
+    async def logout(self) -> None:
+        self._authenticated = False
+        self._requires_2fa = False
+        self._account_hint = None
+
+    async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
+        if not self._authenticated:
+            raise AuthExpiredError("Требуется авторизация iCloud.")
+        for asset in list(self.remote_assets.values()):
+            yield asset
+
+    async def upload_file(
+        self,
+        source_path: Path,
+        *,
+        on_progress: ProgressCallback | None = None,
+    ) -> UploadResult:
+        if not self._authenticated:
+            raise AuthExpiredError("Сессия истекла.")
+        self.upload_calls.append(source_path.name)
+        self._maybe_trigger_fault(source_path.name)
+
+        os_path = to_os_path(source_path)
+        total = os_path.stat().st_size
+        hasher = hashlib.sha256()
+        sent = 0
+        payload_buf = bytearray()
+
+        with open(os_path, "rb") as fh:
+            while chunk := fh.read(MOCK_CHUNK_SIZE):
+                self.max_chunk_seen = max(self.max_chunk_seen, len(chunk))
+                hasher.update(chunk)
+                # Keep small test payloads for download verification
+                if total <= 5 * 1024 * 1024:
+                    payload_buf.extend(chunk)
+                sent += len(chunk)
+                if on_progress:
+                    on_progress(sent, total)
+                if self.transfer_delay > 0:
+                    await asyncio.sleep(self.transfer_delay)
+
+        checksum = hasher.hexdigest()
+        asset_id = f"mock-{uuid.uuid4().hex[:10]}"
+        self._quota_used += total
+        asset = RemoteAsset(
+            remote_asset_id=asset_id,
+            filename=source_path.name,
+            size_bytes=total,
+            checksum=checksum,
+            media_type="video" if source_path.suffix.lower() in {".mov", ".mp4"} else "photo",
+        )
+        self.remote_assets[asset_id] = asset
+        if total <= 5 * 1024 * 1024:
+            self.remote_payloads[asset_id] = bytes(payload_buf)
+        return UploadResult(
+            remote_asset_id=asset_id,
+            verified=True,
+            remote_checksum=checksum,
+            remote_size_bytes=total,
+        )
+
+    async def upload_live_photo_pair(
+        self,
+        still_path: Path,
+        video_path: Path,
+        *,
+        content_identifier: str | None = None,
+        on_progress: ProgressCallback | None = None,
+    ) -> UploadResult:
+        if not self._authenticated:
+            raise AuthExpiredError("Сессия истекла.")
+        self._maybe_trigger_fault(still_path.name)
+
+        s_size = to_os_path(still_path).stat().st_size
+        v_size = to_os_path(video_path).stat().st_size
+        combined_total = s_size + v_size
+
+        def _p1(done: int, _: int) -> None:
+            if on_progress:
+                on_progress(done, combined_total)
+
+        def _p2(done: int, _: int) -> None:
+            if on_progress:
+                on_progress(s_size + done, combined_total)
+
+        res_still = await self.upload_file(still_path, on_progress=_p1)
+        await self.upload_file(video_path, on_progress=_p2)
+        self.uploaded_pairs.append((still_path.name, video_path.name, content_identifier))
+        return UploadResult(
+            remote_asset_id=res_still.remote_asset_id,
+            verified=True,
+            remote_checksum=res_still.remote_checksum,
+            remote_size_bytes=combined_total,
+        )
+
+    async def download_asset(
+        self,
+        remote_asset_id: str,
+        part_target_path: Path,
+        *,
+        resume_offset: int = 0,
+        on_progress: ProgressCallback | None = None,
+    ) -> int:
+        if not self._authenticated:
+            raise AuthExpiredError("Сессия истекла.")
+        self.download_calls.append((remote_asset_id, resume_offset))
+        rule = self._maybe_trigger_fault(remote_asset_id)
+
+        payload = self.remote_payloads.get(remote_asset_id)
+        if payload is None:
+            raise PermanentAssetError(f"Asset not found: {remote_asset_id}", http_status=404)
+
+        total = len(payload)
+        part_target_path.parent.mkdir(parents=True, exist_ok=True)
+        mode = "ab" if resume_offset > 0 and part_target_path.exists() else "wb"
+        written = resume_offset if mode == "ab" else 0
+        remaining = payload[written:]
+
+        # Simulate interrupted stream after partial_bytes to verify Range resume
+        if rule and rule.error_type == "partial_download":
+            cut = min(rule.partial_bytes, len(remaining))
+            with open(part_target_path, mode) as fh:
+                fh.write(remaining[:cut])
+            written += cut
+            if on_progress:
+                on_progress(written, total)
+            raise TransientNetworkError("Connection reset mid-download", http_status=502)
+
+        with open(part_target_path, mode) as fh:
+            for offset in range(0, len(remaining), MOCK_CHUNK_SIZE):
+                chunk = remaining[offset : offset + MOCK_CHUNK_SIZE]
+                fh.write(chunk)
+                written += len(chunk)
+                if on_progress:
+                    on_progress(written, total)
+                if self.transfer_delay > 0:
+                    await asyncio.sleep(self.transfer_delay)
+
+        return written
+
+    async def verify_asset(self, remote_asset_id: str) -> RemoteAsset | None:
+        return self.remote_assets.get(remote_asset_id)
+
+    async def health_check(self) -> bool:
+        return self.healthy

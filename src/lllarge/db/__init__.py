@@ -1,0 +1,1 @@
+"""SQLite WAL state persistence."""

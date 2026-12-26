@@ -1,0 +1,106 @@
+"""Application configuration, cross-platform paths, and bounded logging."""
+
+from __future__ import annotations
+
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from platformdirs import user_data_dir
+from pydantic import BaseModel, Field
+
+
+class UserSettings(BaseModel):
+    """Persisted user preferences."""
+
+    concurrency: int = Field(default=1, ge=1, le=3)
+    speed_limit_mbps: float | None = Field(default=None, ge=0.5, le=1000.0)
+    prevent_sleep: bool = True
+    live_photo_mode: str = Field(default="pair", pattern="^(pair|still_only|separate)$")
+    ignore_system_files: bool = True
+    allowed_extensions: list[str] = Field(
+        default_factory=lambda: [
+            ".heic",
+            ".heif",
+            ".jpg",
+            ".jpeg",
+            ".png",
+            ".gif",
+            ".webp",
+            ".dng",
+            ".raw",
+            ".mov",
+            ".mp4",
+            ".m4v",
+            ".aae",
+        ]
+    )
+
+
+class AppPaths:
+    """Isolated local working directory — never writes inside user photo folders."""
+
+    def __init__(self, root: Path | None = None) -> None:
+        self.root = (root or Path(user_data_dir("lllarge", appauthor=False))).resolve()
+        self.sessions_dir = self.root / "sessions"
+        self.logs_dir = self.root / "logs"
+        self.reports_dir = self.root / "reports"
+        self.db_path = self.root / "state.sqlite"
+        self.settings_path = self.root / "settings.json"
+
+    def ensure(self) -> AppPaths:
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.sessions_dir.mkdir(parents=True, exist_ok=True)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        return self
+
+    def db_size_bytes(self) -> int:
+        total = 0
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(f"{self.db_path}{suffix}")
+            if p.exists():
+                total += p.stat().st_size
+        return total
+
+
+def load_settings(paths: AppPaths) -> UserSettings:
+    paths.ensure()
+    if not paths.settings_path.exists():
+        return UserSettings()
+    try:
+        raw = json.loads(paths.settings_path.read_text(encoding="utf-8"))
+        return UserSettings.model_validate(raw)
+    except Exception:
+        return UserSettings()
+
+
+def save_settings(paths: AppPaths, settings: UserSettings) -> UserSettings:
+    paths.ensure()
+    tmp = paths.settings_path.with_suffix(".json.tmp")
+    tmp.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+    tmp.replace(paths.settings_path)
+    return settings
+
+
+def configure_logging(paths: AppPaths, level: int = logging.INFO) -> Path:
+    """Set up size-capped rotating log files (max ~15 MB total)."""
+    paths.ensure()
+    log_file = paths.logs_dir / "lllarge.log"
+    root_logger = logging.getLogger("lllarge")
+    root_logger.setLevel(level)
+    if not any(isinstance(h, RotatingFileHandler) for h in root_logger.handlers):
+        handler = RotatingFileHandler(
+            log_file,
+            maxBytes=5 * 1024 * 1024,
+            backupCount=2,
+            encoding="utf-8",
+        )
+        formatter = logging.Formatter(
+            "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            datefmt="%Y-%m-%dT%H:%M:%S",
+        )
+        handler.setFormatter(formatter)
+        root_logger.addHandler(handler)
+    return log_file

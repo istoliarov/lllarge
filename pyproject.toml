@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lllarge"
+version = "0.1.0"
+description = "Resilient cross-platform utility for bulk & single-file upload/download with iCloud Photos"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "httpx>=0.28,<1.0",
+    "platformdirs>=4.3,<5.0",
+    "pydantic>=2.10,<3.0",
+    "pyicloud>=1.0",
+    "uvicorn>=0.32,<1.0",
+]
+
+[project.scripts]
+lllarge = "lllarge.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lllarge"]
+
+[dependency-groups]
+docs = [
+    "mkdocs>=1.6,<2.0",
+    "mkdocs-material>=9.5",
+    "pymdown-extensions>=10.0",
+]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "pytest-cov>=6.0",
+    "ruff>=0.9",
+]
+build = [
+    "pyinstaller>=6.11",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

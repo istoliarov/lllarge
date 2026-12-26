@@ -1,0 +1,960 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>lllarge — Перенос медиаархивов iCloud Photos</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --card: #ffffff;
+    --secondary: #f3f4f6;
+    --fg: #111827;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --primary: #2563eb;
+    --primary-fg: #ffffff;
+    --ok: #16a34a;
+    --ok-bg: rgba(22, 163, 74, 0.12);
+    --info: #2563eb;
+    --info-bg: rgba(37, 99, 235, 0.12);
+    --warn: #d97706;
+    --warn-bg: rgba(217, 119, 6, 0.12);
+    --err: #dc2626;
+    --err-bg: rgba(220, 38, 38, 0.11);
+    --radius: 10px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0d12;
+      --card: #13161e;
+      --secondary: #1b202b;
+      --fg: #f3f4f6;
+      --muted: #9ca3af;
+      --border: #262c3a;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --ok: #22c55e;
+      --ok-bg: rgba(34, 197, 94, 0.14);
+      --info: #60a5fa;
+      --info-bg: rgba(96, 165, 250, 0.15);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.15);
+      --err: #f87171;
+      --err-bg: rgba(248, 113, 113, 0.14);
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100%;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font-sans); font-size: 13.5px; line-height: 1.45;
+  }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--primary); outline-offset: 2px;
+  }
+  .container { max-width: 1040px; margin: 0 auto; padding: 18px 16px 32px; }
+  .app-window {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 10px; padding: 10px 18px;
+    background: var(--secondary); border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+  .brand-mark {
+    width: 26px; height: 26px; border-radius: 7px;
+    background: var(--primary); color: var(--primary-fg);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  }
+  .nav {
+    display: flex; gap: 2px; background: var(--card);
+    border: 1px solid var(--border); padding: 3px; border-radius: 9px;
+  }
+  .nav button {
+    appearance: none; border: none; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12.5px; font-weight: 500;
+    padding: 5px 12px; border-radius: 6px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .nav button:hover { color: var(--fg); }
+  .nav button.active { background: var(--primary); color: var(--primary-fg); font-weight: 600; }
+  .capsule {
+    appearance: none; border: 1px solid var(--border); background: var(--card);
+    color: var(--fg); font: inherit; font-size: 12px;
+    padding: 5px 11px; border-radius: 999px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; }
+  .dot.warn { background: var(--warn); }
+  .dot.err { background: var(--err); }
+  .dot.info { background: var(--info); }
+
+  main { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+  .page { display: none; flex-direction: column; gap: 14px; }
+  .page.active { display: flex; }
+
+  .head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+  h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+  .sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 720px) {
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .panel {
+    background: var(--secondary); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 14px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+
+  .btn {
+    appearance: none; border: 1px solid var(--border); background: var(--card);
+    color: var(--fg); font: inherit; font-size: 12.5px; font-weight: 500;
+    padding: 6px 12px; border-radius: 7px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--primary); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); font-weight: 600; }
+  .btn.danger { background: var(--err-bg); border-color: var(--err); color: var(--err); }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+
+  .seg {
+    display: inline-flex; background: var(--secondary); border: 1px solid var(--border);
+    border-radius: 8px; padding: 2px; gap: 2px;
+  }
+  .seg button {
+    appearance: none; border: none; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12px; font-weight: 500; padding: 5px 10px;
+    border-radius: 6px; cursor: pointer;
+  }
+  .seg button.active { background: var(--card); color: var(--fg); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+    border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.info { background: var(--info-bg); color: var(--info); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .badge.err { background: var(--err-bg); color: var(--err); }
+  .badge.muted { background: var(--card); border: 1px solid var(--border); color: var(--muted); }
+
+  .job-card {
+    text-align: left; appearance: none; font: inherit;
+    background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+    padding: 11px; cursor: pointer; display: flex; flex-direction: column; gap: 5px;
+    color: var(--fg);
+  }
+  .job-card.selected { border-color: var(--primary); background: var(--info-bg); }
+  .job-title { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .track { height: 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); overflow: hidden; }
+  .fill { height: 100%; background: var(--primary); transition: width 0.2s; }
+  .fill.ok { background: var(--ok); }
+
+  .activity {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--border);
+    font-size: 12.5px;
+  }
+  .banner {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+    padding: 10px 12px; border-radius: 8px; font-size: 12.5px;
+  }
+  .banner.warn { background: var(--warn-bg); border: 1px solid var(--warn); }
+  .banner.err { background: var(--err-bg); border: 1px solid var(--err); }
+
+  .subtabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  .subtabs button {
+    appearance: none; border: 1px solid transparent; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 7px; cursor: pointer;
+  }
+  .subtabs button.active { background: var(--card); border-color: var(--border); color: var(--fg); font-weight: 600; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 540px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  tr:last-child td { border-bottom: none; }
+  th { background: var(--secondary); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
+  .kpi.accent { border-color: var(--primary); background: var(--info-bg); }
+  .kpi-k { font-size: 11px; color: var(--muted); }
+  .kpi-v { font-size: 16px; font-weight: 700; }
+  .kpi-s { font-size: 11.5px; color: var(--muted); font-family: var(--font-mono); }
+
+  input[type="text"], input[type="password"], input[type="email"], input[type="number"], select {
+    width: 100%; padding: 7px 10px; border-radius: 7px;
+    border: 1px solid var(--border); background: var(--card); color: var(--fg);
+    font: inherit; font-size: 13px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 12px; color: var(--muted); font-weight: 500; }
+
+  .mono { font-family: var(--font-mono); font-size: 12px; }
+  .muted { color: var(--muted); }
+  .nowrap { white-space: nowrap; }
+
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .setting-row:first-child { padding-top: 0; }
+  .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+  .browser-grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 10px; }
+  @media (max-width: 700px) { .browser-grid { grid-template-columns: 1fr; } }
+  .tree { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .tree button {
+    appearance: none; border: none; background: transparent; color: var(--fg);
+    font: inherit; font-size: 12px; padding: 6px 8px; border-radius: 6px;
+    cursor: pointer; display: flex; justify-content: space-between; text-align: left;
+  }
+  .tree button.active { background: var(--info-bg); color: var(--primary); font-weight: 600; }
+
+  .confirm-box {
+    display: none; padding: 10px 12px; border-radius: 8px;
+    background: var(--err-bg); border: 1px solid var(--err);
+    justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+  }
+  .confirm-box.open { display: flex; }
+
+  details.tech summary { cursor: pointer; color: var(--primary); font-size: 11.5px; margin-top: 4px; }
+  .tech-box { margin-top: 4px; padding: 6px 8px; border-radius: 6px; background: var(--secondary); font-family: var(--font-mono); font-size: 11px; }
+  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--fg); color: var(--card); padding: 9px 14px; border-radius: 8px; font-size: 12.5px; display: none; z-index: 99; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="app-window">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">LL</span><span>lllarge</span></div>
+      <nav class="nav">
+        <button class="active" data-page="jobs">Задачи</button>
+        <button data-page="new">Новая задача</button>
+        <button data-page="account">Аккаунт</button>
+        <button data-page="settings">Настройки</button>
+      </nav>
+      <button class="capsule" id="top-capsule" data-jump="account">
+        <i class="dot warn" id="top-dot"></i>
+        <span id="top-status">Проверка iCloud…</span>
+      </button>
+    </header>
+
+    <main>
+      <!-- ==================== 1. ЗАДАЧИ ==================== -->
+      <section class="page active" data-panel="jobs">
+        <div class="head">
+          <div>
+            <h1>Задачи переноса</h1>
+            <p class="sub">Состояние каждого файла сохраняется в SQLite — обрыв сети и перезагрузка безопасны.</p>
+          </div>
+          <button class="btn primary" data-jump="new">+ Новая задача</button>
+        </div>
+
+        <div class="grid-3" id="jobs-list"></div>
+
+        <div class="panel" id="job-detail-panel" style="display:none;">
+          <div class="between">
+            <div>
+              <strong id="jd-title"></strong>
+              <div class="muted" style="font-size:12px;" id="jd-meta"></div>
+            </div>
+            <div class="row">
+              <button class="btn primary sm" id="jd-toggle-btn">Пауза</button>
+              <button class="btn sm" id="jd-more-btn" title="Дополнительные действия">⋯</button>
+            </div>
+          </div>
+
+          <div class="confirm-box" id="jd-cancel-box">
+            <span>Отменить задачу? Уже загруженные файлы останутся в iCloud и не будут отправляться повторно.</span>
+            <div class="row">
+              <button class="btn sm" id="jd-cancel-no">Оставить</button>
+              <button class="btn danger sm" id="jd-cancel-yes">Да, отменить</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="between" style="font-size:12.5px; margin-bottom:5px;">
+              <span id="jd-prog-left"></span>
+              <span class="mono muted" id="jd-prog-right"></span>
+            </div>
+            <div class="track"><div class="fill" id="jd-prog-fill" style="width:0%;"></div></div>
+          </div>
+
+          <div class="activity" id="jd-activity">
+            <span id="jd-activity-text">Готово к запуску</span>
+            <span class="badge muted">Read-Only · 0 МБ доп. диска</span>
+          </div>
+
+          <div class="banner warn" id="jd-offline-banner" style="display:none;">
+            <span id="jd-offline-text">Потеряна связь с iCloud. Автоповтор…</span>
+          </div>
+
+          <div class="banner err" id="jd-auth-banner" style="display:none;">
+            <span><strong>Сессия Apple ID истекла — очередь на паузе.</strong> Подтвердите 2FA для продолжения.</span>
+            <button class="btn primary sm" data-jump="account">Ввести код 2FA</button>
+          </div>
+
+          <div class="subtabs" id="jd-subtabs">
+            <button class="active" data-sub="queue">Очередь</button>
+            <button data-sub="skips">Пропуски (дубли)</button>
+            <button data-sub="quarantine">Карантин ошибок</button>
+            <button data-sub="report">Отчёт</button>
+          </div>
+
+          <div id="jd-sub-content">
+            <div class="between" style="margin-bottom:8px;">
+              <input type="text" id="jd-search" placeholder="Поиск по имени файла…" style="max-width:260px;">
+              <div class="row" id="jd-sub-actions"></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr id="jd-thead"></tr></thead>
+                <tbody id="jd-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" id="jobs-empty" style="display:none; text-align:center; padding:28px;">
+          <strong>Пока нет задач переноса</strong>
+          <p class="muted">Создайте первую задачу, чтобы загрузить папку с iPhone в iCloud или скачать материалы на ПК.</p>
+          <div><button class="btn primary" data-jump="new">+ Создать первую задачу</button></div>
+        </div>
+      </section>
+
+      <!-- ==================== 2. НОВАЯ ЗАДАЧА ==================== -->
+      <section class="page" data-panel="new">
+        <div class="head">
+          <div>
+            <h1>Новая задача переноса</h1>
+            <p class="sub">Перед передачей утилита проверит дубликаты и свободное место.</p>
+          </div>
+          <div class="seg" id="dir-seg">
+            <button class="active" data-dir="upload">ПК → iCloud (Загрузить)</button>
+            <button data-dir="download">iCloud → ПК (Скачать)</button>
+          </div>
+        </div>
+
+        <!-- UPLOAD -->
+        <div id="new-upload" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="panel">
+            <div class="field">
+              <label>Папка или файлы на компьютере (строго Read-Only — ничего не удаляется и не копируется)</label>
+              <div class="row">
+                <input type="text" id="up-path" placeholder="Например: C:\Photos\iPhone_Archive" style="flex:1;">
+                <button class="btn" id="btn-pick-folder">Папка…</button>
+                <button class="btn" id="btn-pick-files">Файлы…</button>
+              </div>
+            </div>
+            <div class="between">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">
+                <input type="checkbox" id="up-check-remote" checked> Сверять дубликаты с iCloud Photos
+              </label>
+              <button class="btn primary" id="btn-run-dryrun">Проанализировать (Dry Run)</button>
+            </div>
+          </div>
+
+          <div class="panel" id="dryrun-progress" style="display:none;">
+            <strong id="dr-step-label">Идёт анализ…</strong>
+            <div class="track"><div class="fill" id="dr-step-fill" style="width:15%;"></div></div>
+            <div class="muted" id="dr-step-detail" style="font-size:12px;"></div>
+          </div>
+
+          <div class="panel" id="dryrun-result" style="display:none;">
+            <div class="between">
+              <strong>Результат анализа (Dry Run)</strong>
+              <span class="badge ok" id="dr-quota-badge"></span>
+            </div>
+            <div class="grid-4" id="dr-kpis"></div>
+            <div class="between">
+              <span class="muted" style="font-size:12px;" id="dr-extra"></span>
+              <button class="btn primary" id="btn-start-from-dryrun">Начать загрузку ▶</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- DOWNLOAD -->
+        <div id="new-download" style="display:none; flex-direction:column; gap:12px;">
+          <div class="panel">
+            <div class="between">
+              <strong>Обозреватель медиатеки iCloud Photos</strong>
+              <div class="row">
+                <input type="text" id="dl-search" placeholder="Поиск по имени…" style="width:180px;">
+                <button class="btn sm" id="btn-sync-remote">Обновить каталог iCloud</button>
+              </div>
+            </div>
+            <div class="browser-grid">
+              <div class="tree" id="dl-facets"></div>
+              <div class="table-wrap">
+                <table style="min-width:340px;">
+                  <thead>
+                    <tr><th style="width:28px;">✓</th><th>Файл</th><th>Дата</th><th>Размер</th></tr>
+                  </thead>
+                  <tbody id="dl-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="field">
+              <label>Папка назначения на компьютере</label>
+              <div class="row">
+                <input type="text" id="dl-target" placeholder="Например: E:\iCloud_Export" style="flex:1;">
+                <button class="btn" id="btn-pick-dl-dir">Обзор…</button>
+              </div>
+            </div>
+            <div class="between">
+              <span class="muted" style="font-size:12px;" id="dl-info">Выберите отдельные файлы галочками или скачайте весь текущий раздел.</span>
+              <button class="btn primary" id="btn-start-download">Подготовить и скачать ▶</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 3. АККАУНТ ==================== -->
+      <section class="page" data-panel="account">
+        <div class="head">
+          <div>
+            <h1>Аккаунт iCloud</h1>
+            <p class="sub">Прямое соединение с Apple. Пароль никогда не сохраняется на диске.</p>
+          </div>
+        </div>
+
+        <div id="acc-connected" class="grid-2" style="display:none;">
+          <div class="panel">
+            <div class="between"><strong id="acc-email"></strong><span class="badge ok">Сессия активна</span></div>
+            <div id="acc-quota-block"></div>
+            <div class="row">
+              <button class="btn sm" id="btn-refresh-auth">Обновить статус</button>
+              <button class="btn danger sm" id="btn-logout">Выйти</button>
+            </div>
+          </div>
+          <div class="panel">
+            <strong>Диагностика доступа</strong>
+            <div class="setting-row"><span class="muted">Веб-доступ iCloud Photos</span><strong id="acc-web-ok"></strong></div>
+            <div class="setting-row"><span class="muted">Срок trust-токена</span><strong id="acc-expires"></strong></div>
+            <div class="setting-row"><span class="muted">Адаптер</span><strong class="mono" id="acc-backend"></strong></div>
+          </div>
+        </div>
+
+        <div id="acc-login" class="panel" style="max-width:440px; display:none;">
+          <strong>Вход в Apple ID</strong>
+          <div class="field"><label>Apple ID (Email)</label><input type="email" id="in-email" placeholder="user@icloud.com"></div>
+          <div class="field"><label>Пароль (не сохраняется)</label><input type="password" id="in-pass" placeholder="••••••••"></div>
+          <div class="row"><button class="btn primary" id="btn-login">Войти в iCloud</button></div>
+        </div>
+
+        <div id="acc-2fa" class="panel" style="max-width:440px; display:none;">
+          <strong>Двухфакторная проверка (2FA)</strong>
+          <p class="muted" style="margin:0; font-size:12.5px;">Введите 6-значный код с вашего доверенного устройства Apple.</p>
+          <div class="field"><label>Код 2FA</label><input type="text" id="in-2fa" maxlength="6" placeholder="123456" class="mono"></div>
+          <div class="row"><button class="btn primary" id="btn-2fa">Подтвердить код</button></div>
+        </div>
+      </section>
+
+      <!-- ==================== 4. НАСТРОЙКИ ==================== -->
+      <section class="page" data-panel="settings">
+        <div class="head">
+          <div>
+            <h1>Настройки</h1>
+            <p class="sub">Безопасные параметры передачи и контроль служебного места на диске.</p>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="panel">
+            <strong>Передача и питание</strong>
+            <div class="setting-row">
+              <div><strong>Не давать ПК засыпать</strong><div class="muted" style="font-size:11.5px;">Во время активной очереди</div></div>
+              <input type="checkbox" id="set-sleep">
+            </div>
+            <div class="setting-row">
+              <div><strong>Потоков одновременно</strong><div class="muted" style="font-size:11.5px;">Рекомендуется 1 для стабильности Apple API</div></div>
+              <select id="set-conc" style="width:90px;"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+            </div>
+            <div class="setting-row">
+              <div><strong>Лимит скорости (МБ/с)</strong><div class="muted" style="font-size:11.5px;">Пусто = без лимита</div></div>
+              <input type="number" id="set-speed" min="0.5" step="0.5" placeholder="Нет" style="width:100px;">
+            </div>
+            <div class="setting-row">
+              <div><strong>Пары Live Photos</strong><div class="muted" style="font-size:11.5px;">Обработка HEIC + MOV</div></div>
+              <select id="set-live" style="width:155px;">
+                <option value="pair">Парная загрузка</option>
+                <option value="still_only">Только фото</option>
+                <option value="separate">Как отдельные файлы</option>
+              </select>
+            </div>
+            <div class="row"><button class="btn primary sm" id="btn-save-settings">Сохранить настройки</button></div>
+          </div>
+
+          <div class="panel">
+            <div class="between"><strong>Контроль диска (Remote Drive)</strong><span class="badge ok" id="diag-db-badge"></span></div>
+            <div class="setting-row"><span class="muted">БД состояния (state.sqlite)</span><strong class="mono" id="diag-db"></strong></div>
+            <div class="setting-row"><span class="muted">Временные копии при загрузке</span><strong class="mono" style="color:var(--ok);">0 Б</strong></div>
+            <div class="setting-row"><span class="muted">Дисковый кэш миниатюр</span><strong class="mono" style="color:var(--ok);">0 Б (выкл.)</strong></div>
+            <div class="setting-row"><span class="muted">Папка логов</span><span class="mono muted" id="diag-logs" style="font-size:11px;"></span></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const TOKEN = "__LLLARGE_SESSION_TOKEN__";
+const state = {
+  jobs: [],
+  selectedJobId: null,
+  subtab: "queue",
+  lastDryRunJobId: null,
+  dlFilter: { album: null, year: null, media_type: null },
+  selectedRemoteIds: new Set(),
+};
+
+function fmtBytes(b) {
+  if (!b) return "0 Б";
+  const u = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+  let i = 0, v = b;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return v.toFixed(i >= 3 ? 2 : 1).replace(".", ",") + " " + u[i];
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 3200);
+}
+
+async function api(path, opts = {}) {
+  const headers = { "X-LLLarge-Token": TOKEN, ...(opts.headers || {}) };
+  if (opts.body && typeof opts.body !== "string") {
+    headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(opts.body);
+  }
+  const r = await fetch(path, { ...opts, headers });
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try { const d = await r.json(); msg = d.detail || msg; } catch {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+
+function openPage(name) {
+  document.querySelectorAll(".nav button").forEach(b => b.classList.toggle("active", b.dataset.page === name));
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.dataset.panel === name));
+  if (name === "jobs") refreshJobs();
+  if (name === "account") refreshAuth();
+  if (name === "settings") refreshSettings();
+}
+document.querySelectorAll(".nav button").forEach(b => b.addEventListener("click", () => openPage(b.dataset.page)));
+document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => openPage(b.dataset.jump)));
+
+async function refreshAuth() {
+  const a = await api("/api/auth/status");
+  const dot = document.getElementById("top-dot");
+  const txt = document.getElementById("top-status");
+  if (a.authenticated) {
+    dot.className = "dot";
+    txt.textContent = a.quota ? `iCloud · ${fmtBytes(a.quota.available_bytes)} свободно` : "iCloud подключён";
+    document.getElementById("acc-connected").style.display = "grid";
+    document.getElementById("acc-login").style.display = "none";
+    document.getElementById("acc-2fa").style.display = "none";
+    document.getElementById("acc-email").textContent = a.account_hint || "Apple ID";
+    document.getElementById("acc-web-ok").textContent = a.web_access_ok ? "Активен ✓" : "Не подтверждён";
+    document.getElementById("acc-expires").textContent = a.session_expires_at ? a.session_expires_at.slice(0, 10) : "—";
+    document.getElementById("acc-backend").textContent = a.backend_name;
+    if (a.quota && a.quota.total_bytes > 0) {
+      const pct = Math.min(100, Math.round((a.quota.used_bytes / a.quota.total_bytes) * 100));
+      document.getElementById("acc-quota-block").innerHTML = `
+        <div class="between" style="font-size:12px;"><span>Хранилище iCloud</span><strong class="mono">${fmtBytes(a.quota.used_bytes)} / ${fmtBytes(a.quota.total_bytes)}</strong></div>
+        <div class="track" style="margin:5px 0;"><div class="fill ok" style="width:${pct}%;"></div></div>
+        <div class="muted" style="font-size:11.5px;">Свободно ${fmtBytes(a.quota.available_bytes)}</div>`;
+    }
+  } else if (a.requires_2fa) {
+    dot.className = "dot warn";
+    txt.textContent = "Требуется 2FA";
+    document.getElementById("acc-connected").style.display = "none";
+    document.getElementById("acc-login").style.display = "none";
+    document.getElementById("acc-2fa").style.display = "flex";
+  } else {
+    dot.className = "dot err";
+    txt.textContent = "Не выполнен вход";
+    document.getElementById("acc-connected").style.display = "none";
+    document.getElementById("acc-login").style.display = "flex";
+    document.getElementById("acc-2fa").style.display = "none";
+  }
+}
+
+document.getElementById("btn-login").addEventListener("click", async () => {
+  try {
+    await api("/api/auth/login", { method: "POST", body: {
+      apple_id: document.getElementById("in-email").value.trim(),
+      password: document.getElementById("in-pass").value,
+    }});
+    document.getElementById("in-pass").value = "";
+    await refreshAuth();
+    toast("Запрос авторизации выполнен");
+  } catch (e) { toast(e.message); }
+});
+
+document.getElementById("btn-2fa").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/auth/2fa", { method: "POST", body: { code: document.getElementById("in-2fa").value.trim() }});
+    document.getElementById("in-2fa").value = "";
+    await refreshAuth();
+    toast(res.resumed_jobs.length ? "2FA подтверждён, задачи продолжены" : "Вход выполнен ✓");
+  } catch (e) { toast(e.message); }
+});
+
+document.getElementById("btn-logout").addEventListener("click", async () => {
+  await api("/api/auth/logout", { method: "POST" });
+  await refreshAuth();
+  toast("Сессия завершена");
+});
+document.getElementById("btn-refresh-auth").addEventListener("click", refreshAuth);
+
+function statusBadge(st) {
+  const map = {
+    running: ["info", "В работе"],
+    paused: ["warn", "На паузе"],
+    paused_auth: ["err", "Нужен 2FA"],
+    completed: ["ok", "Завершена ✓"],
+    ready: ["muted", "Готова"],
+    cancelled: ["muted", "Отменена"],
+    scanning: ["info", "Анализ…"],
+  };
+  const [cls, label] = map[st] || ["muted", st];
+  return `<span class="badge ${cls}">${label}</span>`;
+}
+
+async function refreshJobs() {
+  const data = await api("/api/jobs");
+  state.jobs = data.jobs;
+  const list = document.getElementById("jobs-list");
+  if (!state.jobs.length) {
+    list.innerHTML = "";
+    document.getElementById("job-detail-panel").style.display = "none";
+    document.getElementById("jobs-empty").style.display = "flex";
+    return;
+  }
+  document.getElementById("jobs-empty").style.display = "none";
+  if (!state.selectedJobId || !state.jobs.some(j => j.id === state.selectedJobId)) {
+    state.selectedJobId = state.jobs[0].id;
+  }
+  list.innerHTML = state.jobs.slice(0, 6).map(j => {
+    const targetCnt = Math.max(1, j.total_items - j.skipped_items);
+    const pct = Math.min(100, Math.round((j.completed_items / targetCnt) * 100));
+    return `<button class="job-card ${j.id === state.selectedJobId ? "selected" : ""}" data-jid="${j.id}">
+      <div class="between">${statusBadge(j.status)}<span class="mono muted">#${j.id}</span></div>
+      <div class="job-title">${j.direction === "upload" ? "↑" : "↓"} ${j.source_root}</div>
+      <div class="between muted" style="font-size:11.5px;"><span>${j.completed_items} / ${j.total_items - j.skipped_items} (${pct}%)</span><span>${fmtBytes(j.transfer_bytes)}</span></div>
+    </button>`;
+  }).join("");
+  list.querySelectorAll("[data-jid]").forEach(el => el.addEventListener("click", () => {
+    state.selectedJobId = el.dataset.jid;
+    refreshJobs();
+  }));
+  renderSelectedJob();
+}
+
+async function renderSelectedJob() {
+  const j = state.jobs.find(x => x.id === state.selectedJobId);
+  if (!j) return;
+  document.getElementById("job-detail-panel").style.display = "flex";
+  document.getElementById("jd-title").textContent = `${j.source_root} → ${j.target_root}`;
+  document.getElementById("jd-meta").textContent = `Задача #${j.id} · Статус: ${j.status} · Пропущено дублей: ${j.skipped_items} · Карантин: ${j.failed_items}`;
+
+  const toTransfer = Math.max(0, j.total_items - j.skipped_items);
+  const pct = toTransfer > 0 ? Math.min(100, (j.completed_items / toTransfer) * 100) : 100;
+  document.getElementById("jd-prog-left").innerHTML = `<strong>${pct.toFixed(1)}%</strong> · ${j.completed_items} из ${toTransfer}`;
+  document.getElementById("jd-prog-right").textContent = `${fmtBytes(j.transferred_bytes)} / ${fmtBytes(j.transfer_bytes)}`;
+  document.getElementById("jd-prog-fill").style.width = `${pct}%`;
+
+  const btn = document.getElementById("jd-toggle-btn");
+  btn.textContent = j.status === "running" ? "Пауза" : (j.status === "completed" ? "Завершена ✓" : "Запустить ▶");
+  btn.disabled = j.status === "completed" || j.status === "cancelled";
+
+  const rt = j.runtime || {};
+  document.getElementById("jd-offline-banner").style.display = rt.network_state === "offline" ? "flex" : "none";
+  document.getElementById("jd-auth-banner").style.display = j.status === "paused_auth" ? "flex" : "none";
+  document.getElementById("jd-activity-text").textContent = rt.current_file
+    ? `Передача: ${rt.current_file} (${fmtBytes(rt.current_file_bytes || 0)} / ${fmtBytes(rt.current_file_total || 0)})`
+    : (j.status === "completed" ? "Передача успешно завершена" : "Ожидание запуска или на паузе");
+
+  await renderJobItems();
+}
+
+async function renderJobItems() {
+  const jid = state.selectedJobId;
+  if (!jid) return;
+  const actions = document.getElementById("jd-sub-actions");
+  const thead = document.getElementById("jd-thead");
+  const tbody = document.getElementById("jd-tbody");
+
+  if (state.subtab === "report") {
+    actions.innerHTML = "";
+    thead.innerHTML = "<th>Формат</th><th>Описание</th><th>Скачать</th>";
+    tbody.innerHTML = `
+      <tr><td><strong>CSV</strong></td><td class="muted">Таблица всех файлов, статусов, пропусков и ошибок для Excel</td><td><a class="btn sm" href="/api/jobs/${jid}/report?format=csv&token=${TOKEN}">Скачать CSV</a></td></tr>
+      <tr><td><strong>JSON</strong></td><td class="muted">Полный структурированный отчёт по задаче</td><td><a class="btn sm" href="/api/jobs/${jid}/report?format=json&token=${TOKEN}">Скачать JSON</a></td></tr>`;
+    return;
+  }
+
+  actions.innerHTML = state.subtab === "quarantine"
+    ? `<button class="btn primary sm" id="btn-retry-all-q">Повторить все ошибки</button>` : "";
+  if (state.subtab === "quarantine") {
+    document.getElementById("btn-retry-all-q").addEventListener("click", async () => {
+      const res = await api(`/api/jobs/${jid}/retry-failed`, { method: "POST", body: {} });
+      toast(`Возвращено в очередь: ${res.requeued}`);
+      refreshJobs();
+    });
+  }
+
+  const search = encodeURIComponent(document.getElementById("jd-search").value.trim());
+  const data = await api(`/api/jobs/${jid}/items?tab=${state.subtab}&search=${search}&limit=50`);
+
+  if (state.subtab === "skips") {
+    thead.innerHTML = "<th>Пропущенный файл</th><th>Причина</th><th>Оригинал</th>";
+    tbody.innerHTML = data.items.map(it => `<tr>
+      <td class="mono">${it.primary_path}</td>
+      <td><span class="badge warn">${it.skip_reason || "duplicate"}</span></td>
+      <td class="mono muted">${it.duplicate_of_path || "—"}</td>
+    </tr>`).join("") || `<tr><td colspan="3" class="muted">Пропусков нет</td></tr>`;
+  } else if (state.subtab === "quarantine") {
+    thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Что случилось</th><th>Действие</th>";
+    tbody.innerHTML = data.items.map(it => `<tr>
+      <td class="mono">${it.filename}</td>
+      <td class="mono nowrap">${fmtBytes(it.total_size_bytes)}</td>
+      <td><div><strong>${it.last_error_user_message || "Ошибка передачи"}</strong></div>
+        <details class="tech"><summary>Технические детали</summary><div class="tech-box">${it.last_error_message || it.last_error_code || ""}</div></details>
+      </td>
+      <td class="nowrap"><button class="btn sm" data-reveal="${it.primary_path}">Показать</button></td>
+    </tr>`).join("") || `<tr><td colspan="4" class="muted">Ошибок в карантине нет ✓</td></tr>`;
+    tbody.querySelectorAll("[data-reveal]").forEach(b => b.addEventListener("click", () => {
+      api("/api/fs/reveal", { method: "POST", body: { path: b.dataset.reveal } });
+    }));
+  } else {
+    thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Статус</th><th>Детали</th>";
+    tbody.innerHTML = data.items.map(it => `<tr>
+      <td class="mono">${it.filename} ${it.item_kind === "live_photo_pair" ? '<span class="badge muted">Live</span>' : ""}</td>
+      <td class="mono nowrap">${fmtBytes(it.total_size_bytes)}</td>
+      <td class="nowrap"><span class="badge ${it.status === "completed" ? "ok" : it.status === "failed" ? "err" : "info"}">${it.status}</span></td>
+      <td class="muted">${it.remote_asset_id || (it.captured_at ? it.captured_at.slice(0, 10) : "—")}</td>
+    </tr>`).join("") || `<tr><td colspan="4" class="muted">Очередь пуста</td></tr>`;
+  }
+}
+
+document.querySelectorAll("#jd-subtabs button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("#jd-subtabs button").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  state.subtab = b.dataset.sub;
+  renderJobItems();
+}));
+document.getElementById("jd-search").addEventListener("input", renderJobItems);
+
+document.getElementById("jd-toggle-btn").addEventListener("click", async () => {
+  const j = state.jobs.find(x => x.id === state.selectedJobId);
+  if (!j) return;
+  await api(`/api/jobs/${j.id}/${j.status === "running" ? "pause" : "start"}`, { method: "POST" });
+  refreshJobs();
+});
+document.getElementById("jd-more-btn").addEventListener("click", () => document.getElementById("jd-cancel-box").classList.toggle("open"));
+document.getElementById("jd-cancel-no").addEventListener("click", () => document.getElementById("jd-cancel-box").classList.remove("open"));
+document.getElementById("jd-cancel-yes").addEventListener("click", async () => {
+  if (!state.selectedJobId) return;
+  await api(`/api/jobs/${state.selectedJobId}/cancel`, { method: "POST" });
+  document.getElementById("jd-cancel-box").classList.remove("open");
+  refreshJobs();
+});
+
+// New Job: Upload / Download
+document.querySelectorAll("#dir-seg button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("#dir-seg button").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  const isUp = b.dataset.dir === "upload";
+  document.getElementById("new-upload").style.display = isUp ? "flex" : "none";
+  document.getElementById("new-download").style.display = isUp ? "none" : "flex";
+  if (!isUp) refreshRemoteBrowser();
+}));
+
+document.getElementById("btn-pick-folder").addEventListener("click", async () => {
+  const res = await api("/api/fs/pick", { method: "POST", body: { mode: "folder" } });
+  if (res.paths.length) document.getElementById("up-path").value = res.paths[0];
+});
+document.getElementById("btn-pick-files").addEventListener("click", async () => {
+  const res = await api("/api/fs/pick", { method: "POST", body: { mode: "files" } });
+  if (res.paths.length) document.getElementById("up-path").value = res.paths.join(";");
+});
+document.getElementById("btn-pick-dl-dir").addEventListener("click", async () => {
+  const res = await api("/api/fs/pick", { method: "POST", body: { mode: "folder" } });
+  if (res.paths.length) document.getElementById("dl-target").value = res.paths[0];
+});
+
+document.getElementById("btn-run-dryrun").addEventListener("click", async () => {
+  const raw = document.getElementById("up-path").value.trim();
+  if (!raw) return toast("Укажите путь к папке или файлам");
+  const paths = raw.split(";").map(s => s.trim()).filter(Boolean);
+  document.getElementById("dryrun-progress").style.display = "flex";
+  document.getElementById("dryrun-result").style.display = "none";
+  try {
+    const s = await api("/api/jobs/dry-run/upload", {
+      method: "POST",
+      body: { paths, check_remote: document.getElementById("up-check-remote").checked },
+    });
+    state.lastDryRunJobId = s.job_id;
+    document.getElementById("dryrun-progress").style.display = "none";
+    document.getElementById("dryrun-result").style.display = "flex";
+    const qb = document.getElementById("dr-quota-badge");
+    qb.className = "badge " + (s.quota_sufficient ? "ok" : "err");
+    qb.textContent = s.quota_available_bytes != null
+      ? (s.quota_sufficient ? `Квота iCloud: ок (${fmtBytes(s.quota_available_bytes)} свободно)` : "Недостаточно места в iCloud!")
+      : "Квота не проверялась";
+    document.getElementById("dr-kpis").innerHTML = `
+      <div class="kpi"><span class="kpi-k">Найдено на диске</span><span class="kpi-v">${s.discovered_files}</span><span class="kpi-s">${fmtBytes(s.discovered_bytes)}</span></div>
+      <div class="kpi"><span class="kpi-k">Копии в папке</span><span class="kpi-v">−${s.in_batch_duplicate_count}</span><span class="kpi-s">−${fmtBytes(s.in_batch_duplicate_bytes)}</span></div>
+      <div class="kpi"><span class="kpi-k">Уже в iCloud / БД</span><span class="kpi-v">−${s.remote_duplicate_count + s.local_db_duplicate_count}</span><span class="kpi-s">−${fmtBytes(s.remote_duplicate_bytes + s.local_db_duplicate_bytes)}</span></div>
+      <div class="kpi accent"><span class="kpi-k">К загрузке</span><span class="kpi-v">${s.to_transfer_count}</span><span class="kpi-s">${fmtBytes(s.to_transfer_bytes)}</span></div>`;
+    document.getElementById("dr-extra").textContent = `Пар Live Photos: ${s.live_photo_pairs} · Макс. файл: ${fmtBytes(s.max_file_bytes)} · Доп. диск ПК: 0 МБ`;
+  } catch (e) {
+    document.getElementById("dryrun-progress").style.display = "none";
+    toast(e.message);
+  }
+});
+
+document.getElementById("btn-start-from-dryrun").addEventListener("click", async () => {
+  if (!state.lastDryRunJobId) return;
+  await api(`/api/jobs/${state.lastDryRunJobId}/start`, { method: "POST" });
+  state.selectedJobId = state.lastDryRunJobId;
+  openPage("jobs");
+});
+
+async function refreshRemoteBrowser() {
+  const q = new URLSearchParams();
+  if (state.dlFilter.album) q.set("album", state.dlFilter.album);
+  if (state.dlFilter.year) q.set("year", state.dlFilter.year);
+  if (state.dlFilter.media_type) q.set("media_type", state.dlFilter.media_type);
+  const s = document.getElementById("dl-search").value.trim();
+  if (s) q.set("search", s);
+  const data = await api(`/api/remote/browse?${q.toString()}`);
+  const f = data.facets;
+  const facetsEl = document.getElementById("dl-facets");
+  facetsEl.innerHTML = [
+    `<button class="${!state.dlFilter.album && !state.dlFilter.year && !state.dlFilter.media_type ? "active" : ""}" data-f="all"><span>Вся медиатека</span><span class="muted">${f.total}</span></button>`,
+    `<button class="${state.dlFilter.media_type === "video" ? "active" : ""}" data-f="video"><span>Только видео</span><span class="muted">${f.videos}</span></button>`,
+    ...f.years.map(y => `<button class="${state.dlFilter.year === y.year ? "active" : ""}" data-f="year:${y.year}"><span>${y.year} год</span><span class="muted">${y.count}</span></button>`),
+    ...f.albums.map(a => `<button class="${state.dlFilter.album === a.album ? "active" : ""}" data-f="album:${a.album}"><span>${a.album}</span><span class="muted">${a.count}</span></button>`),
+  ].join("");
+  facetsEl.querySelectorAll("[data-f]").forEach(b => b.addEventListener("click", () => {
+    const v = b.dataset.f;
+    state.dlFilter = { album: null, year: null, media_type: null };
+    if (v === "video") state.dlFilter.media_type = "video";
+    else if (v.startsWith("year:")) state.dlFilter.year = v.slice(5);
+    else if (v.startsWith("album:")) state.dlFilter.album = v.slice(6);
+    refreshRemoteBrowser();
+  }));
+  const tb = document.getElementById("dl-tbody");
+  tb.innerHTML = data.items.map(it => `<tr>
+    <td><input type="checkbox" class="dl-pick" data-rid="${it.remote_asset_id}" ${state.selectedRemoteIds.has(it.remote_asset_id) ? "checked" : ""}></td>
+    <td class="mono">${it.filename}</td>
+    <td class="muted nowrap">${it.created_at ? it.created_at.slice(0, 10) : "—"}</td>
+    <td class="mono nowrap">${fmtBytes(it.size_bytes)}</td>
+  </tr>`).join("") || `<tr><td colspan="4" class="muted">Каталог пуст — нажмите «Обновить каталог iCloud»</td></tr>`;
+  tb.querySelectorAll(".dl-pick").forEach(cb => cb.addEventListener("change", () => {
+    if (cb.checked) state.selectedRemoteIds.add(cb.dataset.rid);
+    else state.selectedRemoteIds.delete(cb.dataset.rid);
+  }));
+}
+document.getElementById("dl-search").addEventListener("input", refreshRemoteBrowser);
+document.getElementById("btn-sync-remote").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/remote/sync-index", { method: "POST" });
+    toast(`Проиндексировано объектов: ${r.indexed}`);
+    refreshRemoteBrowser();
+  } catch (e) { toast(e.message); }
+});
+document.getElementById("btn-start-download").addEventListener("click", async () => {
+  const target = document.getElementById("dl-target").value.trim();
+  if (!target) return toast("Укажите папку назначения на компьютере");
+  try {
+    const summary = await api("/api/jobs/dry-run/download", {
+      method: "POST",
+      body: {
+        target_dir: target,
+        remote_asset_ids: state.selectedRemoteIds.size ? Array.from(state.selectedRemoteIds) : null,
+        ...state.dlFilter,
+      },
+    });
+    if (!summary.quota_sufficient) return toast(summary.warnings.join(" "));
+    await api(`/api/jobs/${summary.job_id}/start`, { method: "POST" });
+    state.selectedJobId = summary.job_id;
+    openPage("jobs");
+  } catch (e) { toast(e.message); }
+});
+
+// Settings
+async function refreshSettings() {
+  const [s, h] = await Promise.all([api("/api/settings"), api("/api/health")]);
+  document.getElementById("set-sleep").checked = s.prevent_sleep;
+  document.getElementById("set-conc").value = String(s.concurrency);
+  document.getElementById("set-speed").value = s.speed_limit_mbps ?? "";
+  document.getElementById("set-live").value = s.live_photo_mode;
+  document.getElementById("diag-db").textContent = fmtBytes(h.db_size_bytes);
+  document.getElementById("diag-db-badge").textContent = `Всего ${fmtBytes(h.db_size_bytes)}`;
+  document.getElementById("diag-logs").textContent = h.logs_dir;
+}
+document.getElementById("btn-save-settings").addEventListener("click", async () => {
+  const speedRaw = document.getElementById("set-speed").value.trim();
+  await api("/api/settings", {
+    method: "PUT",
+    body: {
+      concurrency: parseInt(document.getElementById("set-conc").value, 10),
+      speed_limit_mbps: speedRaw ? parseFloat(speedRaw) : null,
+      prevent_sleep: document.getElementById("set-sleep").checked,
+      live_photo_mode: document.getElementById("set-live").value,
+    },
+  });
+  toast("Настройки сохранены");
+});
+
+// SSE real-time updates
+function connectSSE() {
+  const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+  es.addEventListener("dry_run_progress", ev => {
+    const d = JSON.parse(ev.data);
+    document.getElementById("dr-step-label").textContent = `Шаг ${d.step}/3 · ${d.label}`;
+    document.getElementById("dr-step-fill").style.width = `${d.percent}%`;
+    document.getElementById("dr-step-detail").textContent = d.detail;
+  });
+  ["job_status", "item_completed", "item_failed", "network_offline", "network_online", "auth_expired"].forEach(name => {
+    es.addEventListener(name, () => refreshJobs());
+  });
+  es.addEventListener("item_progress", ev => {
+    const d = JSON.parse(ev.data);
+    if (d.job_id === state.selectedJobId) {
+      document.getElementById("jd-activity-text").textContent =
+        `Передача: ${d.filename} (${fmtBytes(d.bytes_done)} / ${fmtBytes(d.total_bytes)})`;
+    }
+  });
+  es.addEventListener("auth_updated", () => refreshAuth());
+}
+
+refreshAuth();
+refreshJobs();
+connectSSE();
+</script>
+</body>
+</html>

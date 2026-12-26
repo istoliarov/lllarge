@@ -1,0 +1,82 @@
+site_name: lllarge — документация проекта
+site_description: Надёжная кроссплатформенная утилита для массовой и поштучной загрузки/скачивания больших медиаархивов в iCloud и из iCloud
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  language: ru
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-7
+        name: Переключить на тёмную тему
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: light blue
+      toggle:
+        icon: material/brightness-4
+        name: Переключить на светлую тему
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+nav:
+  - Обзор: index.md
+  - Груминг:
+      - grooming/index.md
+      - Вопросы и решения: grooming/discovery.md
+      - Дорожная карта: grooming/roadmap.md
+  - Требования:
+      - requirements/functional.md
+      - requirements/non-functional.md
+  - Исследование iCloud:
+      - Ограничения и протоколы: research/icloud-constraints.md
+      - Анализ реального архива: research/sample-archive-analysis.md
+      - План PoC (Фаза 1): research/phase1-poc-plan.md
+  - Архитектура:
+      - Обзор архитектуры: architecture/overview.md
+      - База состояния (SQLite): architecture/state-database.md
+      - Контракт CloudBackend: architecture/backend-contract.md
+      - Спецификация UI и API: architecture/ui-specification.md
+      - Решения (ADR):
+          - adr/index.md
+          - Шаблон ADR: adr/0000-template.md
+          - ADR-0001 Целевые сервисы iCloud: adr/0001-target-icloud-services.md
+          - ADR-0002 Транспорт и отказоустойчивость: adr/0002-transport-and-reliability.md
+          - ADR-0003 Стек и UI: adr/0003-tech-stack-and-ui.md
+          - ADR-0004 Метаданные, дедупликация и безопасность: adr/0004-metadata-dedup-and-safety.md

@@ -1,0 +1,168 @@
+"""Tests for SQLite WAL StateStore: crash recovery, dedup matching, pagination, reports."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+
+from lllarge.db.store import StateStore
+from lllarge.models import RemoteAsset
+
+
+def test_wal_mode_and_crash_recovery(store: StateStore) -> None:
+    mode = store._conn.execute("PRAGMA journal_mode;").fetchone()[0]
+    assert str(mode).lower() == "wal"
+
+    job = store.create_job(
+        direction="upload",
+        service="mock",
+        source_root="D:\\photos",
+        target_root="mock",
+        status="running",
+    )
+    store.add_items_bulk(
+        [
+            {
+                "job_id": job.id,
+                "primary_path": "D:\\photos\\a.heic",
+                "filename": "a.heic",
+                "total_size_bytes": 100,
+                "status": "in_progress",
+            },
+            {
+                "job_id": job.id,
+                "primary_path": "D:\\photos\\b.heic",
+                "filename": "b.heic",
+                "total_size_bytes": 200,
+                "status": "verifying",
+            },
+            {
+                "job_id": job.id,
+                "primary_path": "D:\\photos\\c.heic",
+                "filename": "c.heic",
+                "total_size_bytes": 300,
+                "status": "completed",
+            },
+        ]
+    )
+
+    reset_cnt = store.recover_interrupted_jobs()
+    assert reset_cnt == 2
+
+    recovered_job = store.get_job(job.id)
+    assert recovered_job is not None
+    assert recovered_job.status == "paused"
+    assert recovered_job.completed_items == 1
+    assert recovered_job.queued_items == 2
+
+
+def test_remote_index_safe_dedup_matching_and_facets(store: StateStore) -> None:
+    store.upsert_remote_assets(
+        "icloud_photos",
+        [
+            RemoteAsset(
+                remote_asset_id="r1",
+                filename="IMG_0001.JPG",
+                size_bytes=5000,
+                checksum="abc123",
+                created_at="2023-05-10T14:00:00Z",
+                media_type="photo",
+                album="Trip",
+            ),
+            RemoteAsset(
+                remote_asset_id="r2",
+                filename="VID_0002.MOV",
+                size_bytes=90000,
+                checksum="def456",
+                created_at="2024-01-20T10:00:00Z",
+                media_type="video",
+                album="Trip",
+            ),
+        ],
+    )
+
+    # Exact checksum match
+    m1 = store.find_remote_match(
+        "icloud_photos", filename="other.jpg", size_bytes=1, checksum="abc123"
+    )
+    assert m1 is not None and m1.remote_asset_id == "r1"
+
+    # Safe filename+size+same day match
+    m2 = store.find_remote_match(
+        "icloud_photos",
+        filename="img_0001.jpg",
+        size_bytes=5000,
+        captured_at="2023-05-10T18:00:00Z",
+    )
+    assert m2 is not None and m2.remote_asset_id == "r1"
+
+    # Different capture day with same name/size must NOT falsely skip!
+    m3 = store.find_remote_match(
+        "icloud_photos",
+        filename="IMG_0001.JPG",
+        size_bytes=5000,
+        captured_at="2021-01-01T12:00:00Z",
+    )
+    assert m3 is None
+
+    facets = store.get_remote_facets("icloud_photos")
+    assert facets["total"] == 2
+    assert facets["videos"] == 1
+    assert len(facets["years"]) == 2
+    assert facets["albums"] == [{"album": "Trip", "count": 2}]
+
+    cnt, vids = store.browse_remote_index("icloud_photos", media_type="video")
+    assert cnt == 1 and vids[0].remote_asset_id == "r2"
+
+
+def test_hash_cache_and_report_export(store: StateStore, tmp_path: Path) -> None:
+    store.put_cached_hash("c:/a.jpg", 123, 999, "hash_v1")
+    assert store.get_cached_hash("c:/a.jpg", 123, 999) == "hash_v1"
+    assert store.get_cached_hash("c:/a.jpg", 123, 1000) is None
+
+    job = store.create_job(
+        direction="upload",
+        service="mock",
+        source_root=str(tmp_path),
+        target_root="mock",
+        status="completed",
+    )
+    store.add_items_bulk(
+        [
+            {
+                "job_id": job.id,
+                "primary_path": str(tmp_path / "ok.heic"),
+                "filename": "ok.heic",
+                "total_size_bytes": 1000,
+                "status": "completed",
+                "remote_asset_id": "rem-1",
+            },
+            {
+                "job_id": job.id,
+                "primary_path": str(tmp_path / "bad.heic"),
+                "filename": "bad.heic",
+                "total_size_bytes": 500,
+                "status": "failed",
+                "last_error_code": "PermanentAssetError",
+                "last_error_user_message": "Повреждённый файл",
+                "last_error_message": "Invalid HEIC",
+            },
+        ]
+    )
+
+    csv_text = store.export_job_report(job.id, fmt="csv")
+    rows = list(csv.DictReader(io.StringIO(csv_text)))
+    assert len(rows) == 2
+    assert rows[1]["status"] == "failed"
+
+    json_data = json.loads(store.export_job_report(job.id, fmt="json"))
+    assert json_data["job"]["completed_items"] == 1
+    assert json_data["job"]["failed_items"] == 1
+
+    # Requeue failed items
+    requeued = store.requeue_failed_items(job.id)
+    assert requeued == 1
+    q = store.list_items(job.id, tab="quarantine")
+    assert q.total == 0

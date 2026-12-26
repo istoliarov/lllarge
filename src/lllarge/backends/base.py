@@ -1,0 +1,64 @@
+"""Abstract CloudBackend protocol separating transfer engine from Apple protocols."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from lllarge.models import AuthState, RemoteAsset, ServiceName
+
+ProgressCallback = Callable[[int, int], None]  # (bytes_done, total_bytes)
+
+
+@dataclass(slots=True)
+class UploadResult:
+    remote_asset_id: str
+    verified: bool = True
+    remote_checksum: str | None = None
+    remote_size_bytes: int | None = None
+    is_duplicate: bool = False
+
+
+class CloudBackend(Protocol):
+    service_name: ServiceName
+
+    async def get_auth_state(self) -> AuthState: ...
+
+    async def login(self, apple_id: str, password: str) -> AuthState: ...
+
+    async def submit_2fa_code(self, code: str) -> AuthState: ...
+
+    async def logout(self) -> None: ...
+
+    def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]: ...
+
+    async def upload_file(
+        self,
+        source_path: Path,
+        *,
+        on_progress: ProgressCallback | None = None,
+    ) -> UploadResult: ...
+
+    async def upload_live_photo_pair(
+        self,
+        still_path: Path,
+        video_path: Path,
+        *,
+        content_identifier: str | None = None,
+        on_progress: ProgressCallback | None = None,
+    ) -> UploadResult: ...
+
+    async def download_asset(
+        self,
+        remote_asset_id: str,
+        part_target_path: Path,
+        *,
+        resume_offset: int = 0,
+        on_progress: ProgressCallback | None = None,
+    ) -> int: ...
+
+    async def verify_asset(self, remote_asset_id: str) -> RemoteAsset | None: ...
+
+    async def health_check(self) -> bool: ...

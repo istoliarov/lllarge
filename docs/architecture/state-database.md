@@ -1,0 +1,217 @@
+# Локальная база состояния (SQLite)
+
+## Зачем вообще нужна БД — простыми словами
+
+!!! info "Главное: БД **не хранит** ваши фото и видео"
+    В SQLite записываются **только короткие текстовые строчки-заметки** (путь к файлу, размер, контрольная сумма, статус «загружен / ошибка / ждёт»). Сами фото и видео остаются лежать на месте, без копирования.
+
+Зачем без неё нельзя при загрузке 15 000+ файлов:
+
+1. **Не потерять прогресс при выключении ПК или сбое.** Если на 8 432-м файле пропал свет или перезагрузился Windows, после запуска утилита сразу знает, какие 8 431 файл уже точно в iCloud, и продолжает ровно с 8 432-го.
+2. **Не пересчитывать 138 ГБ заново при каждом запуске.** Чтобы находить дубликаты (как те 14 141 копий между `Camera Roll` и `Videos`), нужно знать хэш файла (`SHA-256`). БД запоминает хэш, и при следующем запуске проверка идёт мгновенно.
+3. **Не перечитывать всю медиатеку iCloud каждый раз.** Получение списка из десятков тысяч фото из облака Apple занимает несколько минут. БД сохраняет лёгкий «каталог» облака локально, чтобы сверка дубликатов работала быстро.
+4. **Надёжность вместо хрупкого JSON-файла.** Обычный текстовый/JSON-файл легко повредить, если электричество пропадёт в момент записи, и его тяжело обновлять 30 000 раз. SQLite в режиме `WAL` (Write-Ahead Logging) — это один компактный файл на диске, который защищён транзакциями и встроен в Python (никаких отдельных серверов БД ставить не нужно).
+
+### Сколько места занимает БД?
+
+| Объём архива | Примерный размер `state.sqlite` |
+| :--- | :--- |
+| 15 000 файлов *(как в `iPhone_Archive`)* | **~5 – 12 МБ** |
+| 100 000 файлов | **~30 – 60 МБ** |
+
+Это меньше одного короткого видео с iPhone — требование «нулевого лишнего расхода диска» полностью соблюдается.
+
+---
+
+## Схема связей (ER-диаграмма)
+
+```mermaid
+erDiagram
+    JOBS ||--o{ ITEMS : contains
+    ITEMS ||--o{ ATTEMPTS : has
+    REMOTE_INDEX }o--o| ITEMS : matches
+    FILE_HASH_CACHE }o--o| ITEMS : speeds_up
+
+    JOBS {
+        text id PK
+        text direction
+        text service
+        text source_root
+        text target_root
+        text status
+        text config_json
+        text created_at
+        text updated_at
+    }
+
+    ITEMS {
+        integer id PK
+        text job_id FK
+        text item_kind
+        text primary_path
+        text companion_path
+        integer total_size_bytes
+        text sha256
+        text content_identifier
+        text status
+        text skip_reason
+        integer retry_count
+        text next_retry_at
+        text remote_asset_id
+        text last_error_code
+        text last_error_message
+    }
+
+    ATTEMPTS {
+        integer id PK
+        integer item_id FK
+        integer attempt_no
+        text started_at
+        text finished_at
+        integer http_status
+        text error_class
+        integer bytes_transferred
+        text detail
+    }
+
+    REMOTE_INDEX {
+        text service PK
+        text remote_asset_id PK
+        text filename
+        integer size_bytes
+        text checksum
+        text created_at
+        text media_type
+        text indexed_at
+    }
+
+    FILE_HASH_CACHE {
+        text normalized_path PK
+        integer size_bytes
+        integer mtime_ns
+        text sha256
+        text cached_at
+    }
+```
+
+---
+
+## Описание таблиц
+
+### 1. `jobs` — задачи переноса
+
+Хранит высокоуровневые задачи (например: «Загрузка `C:\Photos\iPhone_Archive` → iCloud Photos» или «Скачивание альбома → `E:\Backup`»).
+
+```sql
+CREATE TABLE jobs (
+    id              TEXT PRIMARY KEY,          -- UUID задачи
+    direction       TEXT NOT NULL,             -- 'upload' | 'download'
+    service         TEXT NOT NULL,             -- 'icloud_photos' | 'icloud_drive'
+    source_root     TEXT NOT NULL,             -- исходная папка/файл или remote scope
+    target_root     TEXT NOT NULL,             -- целевой сервис или локальная папка
+    status          TEXT NOT NULL,             -- 'draft' | 'scanning' | 'ready' | 'running' | 'paused' | 'paused_auth' | 'completed' | 'cancelled'
+    config_json     TEXT NOT NULL,             -- concurrency, live_photo_mode, filters
+    created_at      TEXT NOT NULL,             -- ISO-8601 UTC
+    updated_at      TEXT NOT NULL
+);
+```
+
+### 2. `items` — единицы передачи (файл или пара Live Photo)
+
+Главная рабочая таблица очереди. Для обычного фото/видео `companion_path` пустой (`NULL`); для пары Live Photo `primary_path` указывает на `.HEIC`/`.JPG`, а `companion_path` — на парный `.MOV` с тем же `content_identifier`.
+
+```sql
+CREATE TABLE items (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id              TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    item_kind           TEXT NOT NULL,         -- 'file' | 'live_photo_pair'
+    primary_path        TEXT NOT NULL,         -- нормализованный путь (NFC) или remote path
+    companion_path      TEXT,                  -- путь к .MOV для Live Photo (если есть)
+    filename            TEXT NOT NULL,
+    total_size_bytes    INTEGER NOT NULL,
+    sha256              TEXT,                  -- потоковый хэш primary-файла
+    companion_sha256    TEXT,                  -- хэш .MOV части Live Photo (если есть)
+    content_identifier  TEXT,                  -- Apple Live Photo UUID (если найден)
+    captured_at         TEXT,                  -- дата съёмки из EXIF/QuickTime (ISO-8601)
+    status              TEXT NOT NULL,         -- 'discovered' | 'queued' | 'in_progress' | 'verifying' | 'retry_wait' | 'completed' | 'skipped' | 'failed'
+    skip_reason         TEXT,                  -- 'in_batch_duplicate' | 'already_uploaded_local' | 'already_in_icloud' | 'filtered'
+    retry_count         INTEGER NOT NULL DEFAULT 0,
+    next_retry_at       TEXT,                  -- время следующей автопопытки (UTC)
+    remote_asset_id     TEXT,                  -- ID объекта в iCloud после загрузки / для скачивания
+    last_error_code     TEXT,
+    last_error_message  TEXT,
+    updated_at          TEXT NOT NULL
+);
+
+CREATE INDEX idx_items_job_status ON items(job_id, status);
+CREATE INDEX idx_items_job_sha256 ON items(job_id, sha256);
+CREATE INDEX idx_items_retry ON items(job_id, status, next_retry_at);
+```
+
+### 3. `attempts` — журнал сетевых попыток
+
+Помогает диагностировать нестабильную сеть и троттлинг Apple (`421`/`429`), отображается в деталях проблемного файла в UI. Старые записи автоматически очищаются по политике хранения (например, хранить последние 50 000 записей).
+
+```sql
+CREATE TABLE attempts (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id             INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    attempt_no          INTEGER NOT NULL,
+    started_at          TEXT NOT NULL,
+    finished_at         TEXT,
+    http_status         INTEGER,
+    error_class         TEXT,                  -- 'none' | 'transient_network' | 'rate_limit' | 'auth_expired' | 'permanent'
+    bytes_transferred   INTEGER NOT NULL DEFAULT 0,
+    detail              TEXT
+);
+
+CREATE INDEX idx_attempts_item ON attempts(item_id);
+```
+
+### 4. `remote_index` — локальный кэш каталога iCloud
+
+Лёгкая копия метаданных объектов, которые уже есть в iCloud, для **Уровня 3 дедупликации** и быстрого просмотра облака перед скачиванием.
+
+```sql
+CREATE TABLE remote_index (
+    service             TEXT NOT NULL,         -- 'icloud_photos' | 'icloud_drive'
+    remote_asset_id     TEXT NOT NULL,
+    filename            TEXT NOT NULL,
+    size_bytes          INTEGER NOT NULL,
+    checksum            TEXT,                  -- серверный checksum / fingerprint Apple (если доступен)
+    created_at          TEXT,                  -- дата съёмки / создания (ISO-8601)
+    media_type          TEXT,                  -- 'photo' | 'video' | 'live_photo' | 'file'
+    indexed_at          TEXT NOT NULL,
+    PRIMARY KEY (service, remote_asset_id)
+);
+
+CREATE INDEX idx_remote_match ON remote_index(service, size_bytes, filename);
+CREATE INDEX idx_remote_checksum ON remote_index(service, checksum);
+```
+
+### 5. `file_hash_cache` — кэш локальных хэшей
+
+Ускоряет повторное сканирование больших папок: если `normalized_path`, `size_bytes` и `mtime_ns` не изменились, `SHA-256` берётся из кэша без повторного чтения гигабайтов с диска.
+
+```sql
+CREATE TABLE file_hash_cache (
+    normalized_path     TEXT PRIMARY KEY,
+    size_bytes          INTEGER NOT NULL,
+    mtime_ns            INTEGER NOT NULL,
+    sha256              TEXT NOT NULL,
+    cached_at           TEXT NOT NULL
+);
+```
+
+## Настройки надёжности SQLite
+
+При открытии БД принудительно выставляются параметры:
+
+```sql
+PRAGMA journal_mode = WAL;          -- устойчивость к крашу + чтение UI во время записи воркера
+PRAGMA synchronous = NORMAL;        -- безопасный баланс скорости и сохранности в WAL-режиме
+PRAGMA foreign_keys = ON;           -- целостность связей
+PRAGMA busy_timeout = 5000;         -- защита от кратковременной блокировки между UI и воркером
+```
+
+При старте после аварийного завершения любые строки со статусом `in_progress` автоматически переводятся обратно в `queued`, чтобы передача безопасно продолжилась.

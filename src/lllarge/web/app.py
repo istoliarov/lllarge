@@ -1,0 +1,477 @@
+"""Local FastAPI server (127.0.0.1) bridging the Web UI with TransferEngine and StateStore."""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi.responses import HTMLResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from lllarge import __version__
+from lllarge.backends.base import CloudBackend
+from lllarge.config import AppPaths, UserSettings, load_settings, save_settings
+from lllarge.db.store import StateStore
+from lllarge.engine.events import EventBus
+from lllarge.engine.runner import TransferEngine
+from lllarge.errors import AuthExpiredError, LLLargeError, format_error
+from lllarge.models import AuthState, DryRunSummary, JobRecord, PaginatedItems
+from lllarge.platform.paths import reveal_in_file_manager
+from lllarge.scanner.discovery import run_download_dry_run, run_upload_dry_run
+
+
+def _resolve_static_dir() -> Path:
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass) / "lllarge" / "web" / "static"
+        if candidate.exists():
+            return candidate
+    return Path(__file__).parent / "static"
+
+
+STATIC_DIR = _resolve_static_dir()
+
+
+class LoginRequest(BaseModel):
+    apple_id: str
+    password: str
+
+
+class TwoFactorRequest(BaseModel):
+    code: str
+
+
+class UploadDryRunRequest(BaseModel):
+    paths: list[str] = Field(min_length=1)
+    check_remote: bool = True
+
+
+class DownloadDryRunRequest(BaseModel):
+    target_dir: str
+    remote_asset_ids: list[str] | None = None
+    album: str | None = None
+    year: str | None = None
+    media_type: str | None = None
+
+
+class RetryFailedRequest(BaseModel):
+    item_ids: list[int] | None = None
+
+
+class RevealPathRequest(BaseModel):
+    path: str
+
+
+class PickPathRequest(BaseModel):
+    mode: str = Field(default="folder", pattern="^(folder|files)$")
+
+
+class AppContext:
+    """Holds live runtime dependencies for the local FastAPI instance."""
+
+    def __init__(
+        self,
+        *,
+        paths: AppPaths,
+        store: StateStore,
+        backend: CloudBackend,
+        events: EventBus,
+        engine: TransferEngine,
+        settings: UserSettings,
+        session_token: str,
+    ) -> None:
+        self.paths = paths
+        self.store = store
+        self.backend = backend
+        self.events = events
+        self.engine = engine
+        self.settings = settings
+        self.session_token = session_token
+
+
+def _native_pick_dialog(mode: str) -> list[str]:
+    """Open OS-native folder/file picker via tkinter (runs in worker thread)."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            if mode == "files":
+                chosen = filedialog.askopenfilenames(title="Выберите фото и видео")
+                return list(chosen) if chosen else []
+            folder = filedialog.askdirectory(title="Выберите папку")
+            return [folder] if folder else []
+        finally:
+            root.destroy()
+    except Exception:
+        return []
+
+
+def create_app(
+    *,
+    paths: AppPaths,
+    backend: CloudBackend,
+    store: StateStore | None = None,
+    session_token: str | None = None,
+    engine_kwargs: dict[str, Any] | None = None,
+) -> FastAPI:
+    """Build configured FastAPI application with token guard and lifecycle management."""
+    paths.ensure()
+    db = store or StateStore(paths.db_path)
+    db.recover_interrupted_jobs()
+    settings = load_settings(paths)
+    events = EventBus()
+    engine = TransferEngine(
+        store=db,
+        backend=backend,
+        events=events,
+        settings=settings,
+        **(engine_kwargs or {}),
+    )
+    token = session_token or secrets.token_urlsafe(24)
+
+    ctx = AppContext(
+        paths=paths,
+        store=db,
+        backend=backend,
+        events=events,
+        engine=engine,
+        settings=settings,
+        session_token=token,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        await ctx.engine.shutdown()
+        if store is None:
+            ctx.store.close()
+
+    app = FastAPI(title="lllarge", version=__version__, lifespan=lifespan)
+    app.state.ctx = ctx
+
+    def verify_token(
+        x_lllarge_token: str | None = Header(default=None),
+        token_q: str | None = Query(default=None, alias="token"),
+    ) -> None:
+        provided = x_lllarge_token or token_q
+        if not provided or not secrets.compare_digest(provided, ctx.session_token):
+            raise HTTPException(status_code=401, detail="Invalid local session token")
+
+    # ------------------------------------------------------------------
+    # Static UI entry
+    # ------------------------------------------------------------------
+    @app.get("/", response_class=HTMLResponse)
+    async def serve_ui() -> HTMLResponse:
+        html_path = STATIC_DIR / "index.html"
+        content = html_path.read_text(encoding="utf-8")
+        injected = content.replace("__LLLARGE_SESSION_TOKEN__", ctx.session_token)
+        return HTMLResponse(content=injected)
+
+    # ------------------------------------------------------------------
+    # Health & Diagnostics
+    # ------------------------------------------------------------------
+    @app.get("/api/health", dependencies=[Depends(verify_token)])
+    async def health() -> dict[str, Any]:
+        return {
+            "version": __version__,
+            "platform": sys.platform,
+            "backend": ctx.backend.service_name,
+            "db_path": str(ctx.paths.db_path),
+            "db_size_bytes": ctx.paths.db_size_bytes(),
+            "logs_dir": str(ctx.paths.logs_dir),
+            "temp_upload_bytes": 0,
+            "thumbnail_cache_bytes": 0,
+        }
+
+    # ------------------------------------------------------------------
+    # Auth & iCloud Session
+    # ------------------------------------------------------------------
+    @app.get("/api/auth/status", response_model=AuthState, dependencies=[Depends(verify_token)])
+    async def auth_status() -> AuthState:
+        return await ctx.backend.get_auth_state()
+
+    @app.post("/api/auth/login", response_model=AuthState, dependencies=[Depends(verify_token)])
+    async def auth_login(req: LoginRequest) -> AuthState:
+        try:
+            state = await ctx.backend.login(req.apple_id, req.password)
+            ctx.events.publish("auth_updated", state.model_dump())
+            return state
+        except AuthExpiredError as exc:
+            raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
+        except LLLargeError as exc:
+            raise HTTPException(status_code=400, detail=format_error(exc).user_message) from exc
+
+    @app.post("/api/auth/2fa", dependencies=[Depends(verify_token)])
+    async def auth_2fa(req: TwoFactorRequest) -> dict[str, Any]:
+        try:
+            state = await ctx.backend.submit_2fa_code(req.code)
+        except AuthExpiredError as exc:
+            raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
+        resumed = await ctx.engine.resume_paused_auth_jobs() if state.authenticated else []
+        ctx.events.publish("auth_updated", state.model_dump())
+        return {"auth": state.model_dump(), "resumed_jobs": resumed}
+
+    @app.post("/api/auth/logout", dependencies=[Depends(verify_token)])
+    async def auth_logout() -> dict[str, str]:
+        await ctx.backend.logout()
+        ctx.events.publish("auth_updated", {"authenticated": False})
+        return {"status": "logged_out"}
+
+    # ------------------------------------------------------------------
+    # Remote iCloud Index & Download Browser
+    # ------------------------------------------------------------------
+    @app.post("/api/remote/sync-index", dependencies=[Depends(verify_token)])
+    async def sync_remote_index() -> dict[str, Any]:
+        batch = []
+        total = 0
+        try:
+            async for asset in ctx.backend.iter_remote_assets():
+                batch.append(asset)
+                if len(batch) >= 200:
+                    total += ctx.store.upsert_remote_assets(ctx.backend.service_name, batch)
+                    batch.clear()
+            if batch:
+                total += ctx.store.upsert_remote_assets(ctx.backend.service_name, batch)
+        except AuthExpiredError as exc:
+            raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
+        except LLLargeError as exc:
+            raise HTTPException(status_code=503, detail=format_error(exc).user_message) from exc
+
+        facets = ctx.store.get_remote_facets(ctx.backend.service_name)
+        ctx.events.publish("remote_index_synced", {"indexed": total})
+        return {"indexed": total, "facets": facets}
+
+    @app.get("/api/remote/browse", dependencies=[Depends(verify_token)])
+    async def browse_remote(
+        album: str | None = None,
+        year: str | None = None,
+        media_type: str | None = None,
+        search: str | None = None,
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, Any]:
+        total, items = ctx.store.browse_remote_index(
+            ctx.backend.service_name,
+            album=album,
+            year=year,
+            media_type=media_type,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+        facets = ctx.store.get_remote_facets(ctx.backend.service_name)
+        return {
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "facets": facets,
+            "items": [i.model_dump() for i in items],
+        }
+
+    # ------------------------------------------------------------------
+    # Local Filesystem Helpers
+    # ------------------------------------------------------------------
+    @app.post("/api/fs/pick", dependencies=[Depends(verify_token)])
+    async def fs_pick(req: PickPathRequest) -> dict[str, list[str]]:
+        chosen = await asyncio.to_thread(_native_pick_dialog, req.mode)
+        return {"paths": chosen}
+
+    @app.post("/api/fs/reveal", dependencies=[Depends(verify_token)])
+    async def fs_reveal(req: RevealPathRequest) -> dict[str, bool]:
+        ok = await asyncio.to_thread(reveal_in_file_manager, req.path)
+        return {"ok": ok}
+
+    # ------------------------------------------------------------------
+    # Jobs & Dry Run
+    # ------------------------------------------------------------------
+    @app.get("/api/jobs", dependencies=[Depends(verify_token)])
+    async def list_jobs() -> dict[str, Any]:
+        jobs = ctx.store.list_jobs()
+        return {
+            "jobs": [
+                {
+                    **j.model_dump(),
+                    "runtime": ctx.engine.get_runtime_stats(j.id),
+                }
+                for j in jobs
+            ]
+        }
+
+    @app.get("/api/jobs/{job_id}", dependencies=[Depends(verify_token)])
+    async def get_job(job_id: str) -> dict[str, Any]:
+        job = ctx.store.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Задача не найдена")
+        return {**job.model_dump(), "runtime": ctx.engine.get_runtime_stats(job_id)}
+
+    @app.post(
+        "/api/jobs/dry-run/upload",
+        response_model=DryRunSummary,
+        dependencies=[Depends(verify_token)],
+    )
+    async def dry_run_upload(req: UploadDryRunRequest) -> DryRunSummary:
+        source_paths = [Path(p) for p in req.paths]
+        missing = [str(p) for p in source_paths if not p.exists()]
+        if missing:
+            raise HTTPException(
+                status_code=400, detail=f"Путь не найден: {', '.join(missing)}"
+            )
+
+        auth = await ctx.backend.get_auth_state()
+        quota_avail = auth.quota.available_bytes if auth.quota else None
+
+        def _on_progress(step: int, label: str, pct: float, detail: str) -> None:
+            ctx.events.publish(
+                "dry_run_progress",
+                {"step": step, "label": label, "percent": pct, "detail": detail},
+            )
+
+        _, summary = await asyncio.to_thread(
+            run_upload_dry_run,
+            store=ctx.store,
+            sources=source_paths,
+            service=ctx.backend.service_name,
+            settings=ctx.settings,
+            quota_available_bytes=quota_avail,
+            check_remote=req.check_remote,
+            on_progress=_on_progress,
+        )
+        return summary
+
+    @app.post(
+        "/api/jobs/dry-run/download",
+        response_model=DryRunSummary,
+        dependencies=[Depends(verify_token)],
+    )
+    async def dry_run_download(req: DownloadDryRunRequest) -> DryRunSummary:
+        target = Path(req.target_dir)
+        _, summary = await asyncio.to_thread(
+            run_download_dry_run,
+            store=ctx.store,
+            service=ctx.backend.service_name,
+            target_dir=target,
+            settings=ctx.settings,
+            remote_asset_ids=req.remote_asset_ids,
+            album=req.album,
+            year=req.year,
+            media_type=req.media_type,
+        )
+        return summary
+
+    @app.post(
+        "/api/jobs/{job_id}/start",
+        response_model=JobRecord,
+        dependencies=[Depends(verify_token)],
+    )
+    async def start_job(job_id: str) -> JobRecord:
+        if ctx.store.get_job(job_id) is None:
+            raise HTTPException(status_code=404, detail="Задача не найдена")
+        await ctx.engine.start_job(job_id)
+        job = ctx.store.get_job(job_id)
+        assert job is not None
+        return job
+
+    @app.post(
+        "/api/jobs/{job_id}/pause",
+        response_model=JobRecord,
+        dependencies=[Depends(verify_token)],
+    )
+    async def pause_job(job_id: str) -> JobRecord:
+        if ctx.store.get_job(job_id) is None:
+            raise HTTPException(status_code=404, detail="Задача не найдена")
+        await ctx.engine.pause_job(job_id)
+        job = ctx.store.get_job(job_id)
+        assert job is not None
+        return job
+
+    @app.post(
+        "/api/jobs/{job_id}/cancel",
+        response_model=JobRecord,
+        dependencies=[Depends(verify_token)],
+    )
+    async def cancel_job(job_id: str) -> JobRecord:
+        if ctx.store.get_job(job_id) is None:
+            raise HTTPException(status_code=404, detail="Задача не найдена")
+        await ctx.engine.cancel_job(job_id)
+        job = ctx.store.get_job(job_id)
+        assert job is not None
+        return job
+
+    @app.post("/api/jobs/{job_id}/retry-failed", dependencies=[Depends(verify_token)])
+    async def retry_failed(job_id: str, req: RetryFailedRequest | None = None) -> dict[str, int]:
+        if ctx.store.get_job(job_id) is None:
+            raise HTTPException(status_code=404, detail="Задача не найдена")
+        ids = req.item_ids if req else None
+        requeued = await ctx.engine.retry_failed(job_id, ids)
+        return {"requeued": requeued}
+
+    @app.get(
+        "/api/jobs/{job_id}/items",
+        response_model=PaginatedItems,
+        dependencies=[Depends(verify_token)],
+    )
+    async def list_job_items(
+        job_id: str,
+        tab: str | None = Query(default=None, pattern="^(queue|skips|quarantine)$"),
+        search: str | None = None,
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> PaginatedItems:
+        if ctx.store.get_job(job_id) is None:
+            raise HTTPException(status_code=404, detail="Задача не найдена")
+        return ctx.store.list_items(
+            job_id,
+            tab=tab,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.get("/api/jobs/{job_id}/report", dependencies=[Depends(verify_token)])
+    async def export_report(
+        job_id: str,
+        fmt: str = Query(default="json", alias="format", pattern="^(json|csv)$"),
+    ) -> Response:
+        try:
+            body = ctx.store.export_job_report(job_id, fmt=fmt)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Задача не найдена") from exc
+        media = "text/csv; charset=utf-8" if fmt == "csv" else "application/json; charset=utf-8"
+        headers = {"Content-Disposition": f'attachment; filename="lllarge-report-{job_id}.{fmt}"'}
+        return Response(content=body, media_type=media, headers=headers)
+
+    # ------------------------------------------------------------------
+    # Settings
+    # ------------------------------------------------------------------
+    @app.get("/api/settings", response_model=UserSettings, dependencies=[Depends(verify_token)])
+    async def get_settings() -> UserSettings:
+        return ctx.settings
+
+    @app.put("/api/settings", response_model=UserSettings, dependencies=[Depends(verify_token)])
+    async def put_settings(updated: UserSettings) -> UserSettings:
+        ctx.settings = save_settings(ctx.paths, updated)
+        ctx.engine.update_settings(ctx.settings)
+        return ctx.settings
+
+    # ------------------------------------------------------------------
+    # Real-time SSE Stream
+    # ------------------------------------------------------------------
+    @app.get("/api/events", dependencies=[Depends(verify_token)])
+    async def sse_events() -> StreamingResponse:
+        async def _stream():
+            yield 'event: connected\ndata: {"ok": true}\n\n'
+            async for chunk in ctx.events.subscribe():
+                yield chunk
+
+        return StreamingResponse(_stream(), media_type="text/event-stream")
+
+    return app

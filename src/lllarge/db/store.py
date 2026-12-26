@@ -1,0 +1,836 @@
+"""Crash-safe SQLite (WAL) StateStore for jobs, items, attempts, remote index, and hash cache."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import sqlite3
+import threading
+import uuid
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from lllarge.models import (
+    AttemptRecord,
+    Direction,
+    ItemRecord,
+    ItemStatus,
+    JobRecord,
+    JobStatus,
+    PaginatedItems,
+    RemoteAsset,
+    ServiceName,
+)
+
+
+def utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id              TEXT PRIMARY KEY,
+    direction       TEXT NOT NULL,
+    service         TEXT NOT NULL,
+    source_root     TEXT NOT NULL,
+    target_root     TEXT NOT NULL,
+    status          TEXT NOT NULL,
+    config_json     TEXT NOT NULL DEFAULT '{}',
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS items (
+    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id                  TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    item_kind               TEXT NOT NULL,
+    primary_path            TEXT NOT NULL,
+    companion_path          TEXT,
+    filename                TEXT NOT NULL,
+    total_size_bytes        INTEGER NOT NULL,
+    sha256                  TEXT,
+    companion_sha256        TEXT,
+    content_identifier      TEXT,
+    captured_at             TEXT,
+    status                  TEXT NOT NULL,
+    skip_reason             TEXT,
+    duplicate_of_path       TEXT,
+    retry_count             INTEGER NOT NULL DEFAULT 0,
+    next_retry_at           TEXT,
+    remote_asset_id         TEXT,
+    last_error_code         TEXT,
+    last_error_user_message TEXT,
+    last_error_message      TEXT,
+    updated_at              TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_items_job_status ON items(job_id, status);
+CREATE INDEX IF NOT EXISTS idx_items_job_sha256 ON items(job_id, sha256);
+CREATE INDEX IF NOT EXISTS idx_items_retry ON items(job_id, status, next_retry_at);
+CREATE INDEX IF NOT EXISTS idx_items_completed_sha ON items(status, sha256);
+
+CREATE TABLE IF NOT EXISTS attempts (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id             INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    attempt_no          INTEGER NOT NULL,
+    started_at          TEXT NOT NULL,
+    finished_at         TEXT,
+    http_status         INTEGER,
+    error_class         TEXT,
+    bytes_transferred   INTEGER NOT NULL DEFAULT 0,
+    detail              TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_attempts_item ON attempts(item_id);
+
+CREATE TABLE IF NOT EXISTS remote_index (
+    service             TEXT NOT NULL,
+    remote_asset_id     TEXT NOT NULL,
+    filename            TEXT NOT NULL,
+    size_bytes          INTEGER NOT NULL,
+    checksum            TEXT,
+    created_at          TEXT,
+    media_type          TEXT NOT NULL DEFAULT 'photo',
+    album               TEXT,
+    is_live_photo       INTEGER NOT NULL DEFAULT 0,
+    indexed_at          TEXT NOT NULL,
+    PRIMARY KEY (service, remote_asset_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_remote_match ON remote_index(service, size_bytes, filename);
+CREATE INDEX IF NOT EXISTS idx_remote_checksum ON remote_index(service, checksum);
+
+CREATE TABLE IF NOT EXISTS file_hash_cache (
+    normalized_path     TEXT PRIMARY KEY,
+    size_bytes          INTEGER NOT NULL,
+    mtime_ns            INTEGER NOT NULL,
+    sha256              TEXT NOT NULL,
+    cached_at           TEXT NOT NULL
+);
+"""
+
+
+class StateStore:
+    """Thread-safe SQLite WAL repository for all persistent lllarge state."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+            timeout=10.0,
+        )
+        self._conn.row_factory = sqlite3.Row
+        self._configure()
+        self._init_schema()
+
+    def _configure(self) -> None:
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode = WAL;")
+            self._conn.execute("PRAGMA synchronous = NORMAL;")
+            self._conn.execute("PRAGMA foreign_keys = ON;")
+            self._conn.execute("PRAGMA busy_timeout = 5000;")
+
+    def _init_schema(self) -> None:
+        with self._lock, self._conn:
+            self._conn.executescript(SCHEMA_SQL)
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    @contextmanager
+    def transaction(self):
+        with self._lock:
+            with self._conn:
+                yield self._conn
+
+    # ------------------------------------------------------------------
+    # Crash recovery
+    # ------------------------------------------------------------------
+    def recover_interrupted_jobs(self) -> int:
+        """Reset any in_progress/verifying items back to queued and running jobs to paused."""
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            cur = conn.execute(
+                """
+                UPDATE items
+                SET status = 'queued', updated_at = ?
+                WHERE status IN ('in_progress', 'verifying')
+                """,
+                (now,),
+            )
+            conn.execute(
+                """
+                UPDATE jobs
+                SET status = 'paused', updated_at = ?
+                WHERE status = 'running'
+                """,
+                (now,),
+            )
+            return int(cur.rowcount)
+
+    # ------------------------------------------------------------------
+    # Jobs
+    # ------------------------------------------------------------------
+    def create_job(
+        self,
+        *,
+        direction: Direction,
+        service: ServiceName,
+        source_root: str,
+        target_root: str,
+        status: JobStatus = "draft",
+        config: dict[str, Any] | None = None,
+        job_id: str | None = None,
+    ) -> JobRecord:
+        jid = job_id or uuid.uuid4().hex[:8]
+        now = utc_now_iso()
+        cfg = json.dumps(config or {}, ensure_ascii=False)
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO jobs (
+                    id, direction, service, source_root, target_root,
+                    status, config_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (jid, direction, service, source_root, target_root, status, cfg, now, now),
+            )
+        return self.get_job(jid)  # type: ignore[return-value]
+
+    def update_job_status(self, job_id: str, status: JobStatus) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?",
+                (status, utc_now_iso(), job_id),
+            )
+
+    def _hydrate_job(self, row: sqlite3.Row, conn: sqlite3.Connection) -> JobRecord:
+        stats = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_items,
+                SUM(
+                    CASE WHEN status IN ('queued','in_progress','verifying','retry_wait')
+                    THEN 1 ELSE 0 END
+                ) AS queued_items,
+                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_items,
+                SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped_items,
+                SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_items,
+                COALESCE(SUM(total_size_bytes), 0) AS total_bytes,
+                COALESCE(
+                    SUM(CASE WHEN status != 'skipped' THEN total_size_bytes ELSE 0 END), 0
+                ) AS transfer_bytes,
+                COALESCE(
+                    SUM(CASE WHEN status = 'completed' THEN total_size_bytes ELSE 0 END), 0
+                ) AS transferred_bytes
+            FROM items
+            WHERE job_id = ?
+            """,
+            (row["id"],),
+        ).fetchone()
+        return JobRecord(
+            id=row["id"],
+            direction=row["direction"],
+            service=row["service"],
+            source_root=row["source_root"],
+            target_root=row["target_root"],
+            status=row["status"],
+            config_json=row["config_json"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            total_items=int(stats["total_items"] or 0),
+            queued_items=int(stats["queued_items"] or 0),
+            completed_items=int(stats["completed_items"] or 0),
+            skipped_items=int(stats["skipped_items"] or 0),
+            failed_items=int(stats["failed_items"] or 0),
+            total_bytes=int(stats["total_bytes"] or 0),
+            transfer_bytes=int(stats["transfer_bytes"] or 0),
+            transferred_bytes=int(stats["transferred_bytes"] or 0),
+        )
+
+    def get_job(self, job_id: str) -> JobRecord | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if row is None:
+                return None
+            return self._hydrate_job(row, self._conn)
+
+    def list_jobs(self, limit: int = 50) -> list[JobRecord]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [self._hydrate_job(r, self._conn) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Items
+    # ------------------------------------------------------------------
+    def add_items_bulk(self, items: list[dict[str, Any]]) -> int:
+        if not items:
+            return 0
+        now = utc_now_iso()
+        rows = [
+            (
+                it["job_id"],
+                it.get("item_kind", "file"),
+                it["primary_path"],
+                it.get("companion_path"),
+                it["filename"],
+                int(it["total_size_bytes"]),
+                it.get("sha256"),
+                it.get("companion_sha256"),
+                it.get("content_identifier"),
+                it.get("captured_at"),
+                it.get("status", "queued"),
+                it.get("skip_reason"),
+                it.get("duplicate_of_path"),
+                int(it.get("retry_count", 0)),
+                it.get("next_retry_at"),
+                it.get("remote_asset_id"),
+                it.get("last_error_code"),
+                it.get("last_error_user_message"),
+                it.get("last_error_message"),
+                now,
+            )
+            for it in items
+        ]
+        with self.transaction() as conn:
+            conn.executemany(
+                """
+                INSERT INTO items (
+                    job_id, item_kind, primary_path, companion_path, filename,
+                    total_size_bytes, sha256, companion_sha256, content_identifier,
+                    captured_at, status, skip_reason, duplicate_of_path,
+                    retry_count, next_retry_at, remote_asset_id,
+                    last_error_code, last_error_user_message, last_error_message,
+                    updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def _row_to_item(self, row: sqlite3.Row) -> ItemRecord:
+        return ItemRecord(**dict(row))
+
+    def get_item(self, item_id: int) -> ItemRecord | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+            return self._row_to_item(row) if row else None
+
+    def get_next_runnable_item(self, job_id: str) -> ItemRecord | None:
+        """Pick next queued or due retry_wait item deterministically."""
+        now = utc_now_iso()
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT * FROM items
+                WHERE job_id = ?
+                  AND (
+                    status = 'queued'
+                    OR (status = 'retry_wait' AND (next_retry_at IS NULL OR next_retry_at <= ?))
+                  )
+                ORDER BY
+                  CASE status WHEN 'queued' THEN 0 ELSE 1 END,
+                  id ASC
+                LIMIT 1
+                """,
+                (job_id, now),
+            ).fetchone()
+            return self._row_to_item(row) if row else None
+
+    def get_soonest_retry_time(self, job_id: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT MIN(next_retry_at) AS soonest
+                FROM items
+                WHERE job_id = ? AND status = 'retry_wait' AND next_retry_at IS NOT NULL
+                """,
+                (job_id,),
+            ).fetchone()
+            return row["soonest"] if row and row["soonest"] else None
+
+    def update_item_status(
+        self,
+        item_id: int,
+        status: ItemStatus,
+        *,
+        retry_count: int | None = None,
+        next_retry_at: str | None = None,
+        remote_asset_id: str | None = None,
+        error_code: str | None = None,
+        error_user_message: str | None = None,
+        error_message: str | None = None,
+        clear_error: bool = False,
+    ) -> None:
+        sets = ["status = ?", "updated_at = ?"]
+        vals: list[Any] = [status, utc_now_iso()]
+        if retry_count is not None:
+            sets.append("retry_count = ?")
+            vals.append(retry_count)
+        if next_retry_at is not None or clear_error:
+            sets.append("next_retry_at = ?")
+            vals.append(None if clear_error else next_retry_at)
+        if remote_asset_id is not None:
+            sets.append("remote_asset_id = ?")
+            vals.append(remote_asset_id)
+        if clear_error:
+            sets.extend(
+                [
+                    "last_error_code = NULL",
+                    "last_error_user_message = NULL",
+                    "last_error_message = NULL",
+                ]
+            )
+        else:
+            if error_code is not None:
+                sets.append("last_error_code = ?")
+                vals.append(error_code)
+            if error_user_message is not None:
+                sets.append("last_error_user_message = ?")
+                vals.append(error_user_message)
+            if error_message is not None:
+                sets.append("last_error_message = ?")
+                vals.append(error_message)
+        vals.append(item_id)
+        with self.transaction() as conn:
+            conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id = ?", vals)
+
+    def requeue_failed_items(self, job_id: str, item_ids: list[int] | None = None) -> int:
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            if item_ids:
+                placeholders = ",".join("?" for _ in item_ids)
+                cur = conn.execute(
+                    f"""
+                    UPDATE items
+                    SET status = 'queued', retry_count = 0, next_retry_at = NULL,
+                        last_error_code = NULL, last_error_user_message = NULL,
+                        last_error_message = NULL, updated_at = ?
+                    WHERE job_id = ? AND status = 'failed' AND id IN ({placeholders})
+                    """,
+                    [now, job_id, *item_ids],
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE items
+                    SET status = 'queued', retry_count = 0, next_retry_at = NULL,
+                        last_error_code = NULL, last_error_user_message = NULL,
+                        last_error_message = NULL, updated_at = ?
+                    WHERE job_id = ? AND status = 'failed'
+                    """,
+                    (now, job_id),
+                )
+            return int(cur.rowcount)
+
+    def list_items(
+        self,
+        job_id: str,
+        *,
+        tab: str | None = None,
+        status: ItemStatus | None = None,
+        search: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> PaginatedItems:
+        where = ["job_id = ?"]
+        params: list[Any] = [job_id]
+
+        if status:
+            where.append("status = ?")
+            params.append(status)
+        elif tab == "queue":
+            where.append("status IN ('queued','in_progress','verifying','retry_wait','completed')")
+        elif tab == "skips":
+            where.append("status = 'skipped'")
+        elif tab == "quarantine":
+            where.append("status = 'failed'")
+
+        if search:
+            where.append("(filename LIKE ? OR primary_path LIKE ?)")
+            like = f"%{search}%"
+            params.extend([like, like])
+
+        where_sql = " AND ".join(where)
+        with self._lock:
+            total_row = self._conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM items WHERE {where_sql}", params
+            ).fetchone()
+            rows = self._conn.execute(
+                f"""
+                SELECT * FROM items
+                WHERE {where_sql}
+                ORDER BY
+                  CASE status
+                    WHEN 'in_progress' THEN 0
+                    WHEN 'verifying' THEN 1
+                    WHEN 'retry_wait' THEN 2
+                    WHEN 'failed' THEN 3
+                    WHEN 'queued' THEN 4
+                    ELSE 5
+                  END,
+                  id ASC
+                LIMIT ? OFFSET ?
+                """,
+                [*params, limit, offset],
+            ).fetchall()
+        return PaginatedItems(
+            total=int(total_row["cnt"]),
+            limit=limit,
+            offset=offset,
+            items=[self._row_to_item(r) for r in rows],
+        )
+
+    def has_completed_sha256(self, sha256: str, *, service: str | None = None) -> str | None:
+        """Return primary_path if this content hash was already uploaded in any completed item."""
+        with self._lock:
+            if service:
+                row = self._conn.execute(
+                    """
+                    SELECT i.primary_path
+                    FROM items i
+                    JOIN jobs j ON j.id = i.job_id
+                    WHERE i.status = 'completed'
+                      AND i.sha256 = ?
+                      AND j.direction = 'upload'
+                      AND j.service = ?
+                    LIMIT 1
+                    """,
+                    (sha256, service),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    """
+                    SELECT primary_path FROM items
+                    WHERE status = 'completed' AND sha256 = ?
+                    LIMIT 1
+                    """,
+                    (sha256,),
+                ).fetchone()
+            return str(row["primary_path"]) if row else None
+
+    # ------------------------------------------------------------------
+    # Attempts
+    # ------------------------------------------------------------------
+    def record_attempt(
+        self,
+        *,
+        item_id: int,
+        attempt_no: int,
+        started_at: str,
+        finished_at: str,
+        http_status: int | None,
+        error_class: str,
+        bytes_transferred: int,
+        detail: str | None = None,
+    ) -> int:
+        with self.transaction() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO attempts (
+                    item_id, attempt_no, started_at, finished_at,
+                    http_status, error_class, bytes_transferred, detail
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    attempt_no,
+                    started_at,
+                    finished_at,
+                    http_status,
+                    error_class,
+                    bytes_transferred,
+                    detail,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_attempts(self, item_id: int) -> list[AttemptRecord]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM attempts WHERE item_id = ? ORDER BY attempt_no ASC",
+                (item_id,),
+            ).fetchall()
+            return [AttemptRecord(**dict(r)) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Remote Index (Level 3 dedup + Download Browser)
+    # ------------------------------------------------------------------
+    def upsert_remote_assets(self, service: str, assets: list[RemoteAsset]) -> int:
+        if not assets:
+            return 0
+        now = utc_now_iso()
+        rows = [
+            (
+                service,
+                a.remote_asset_id,
+                a.filename,
+                int(a.size_bytes),
+                a.checksum,
+                a.created_at,
+                a.media_type,
+                a.album,
+                1 if a.is_live_photo else 0,
+                now,
+            )
+            for a in assets
+        ]
+        with self.transaction() as conn:
+            conn.executemany(
+                """
+                INSERT INTO remote_index (
+                    service, remote_asset_id, filename, size_bytes, checksum,
+                    created_at, media_type, album, is_live_photo, indexed_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(service, remote_asset_id) DO UPDATE SET
+                    filename = excluded.filename,
+                    size_bytes = excluded.size_bytes,
+                    checksum = excluded.checksum,
+                    created_at = excluded.created_at,
+                    media_type = excluded.media_type,
+                    album = excluded.album,
+                    is_live_photo = excluded.is_live_photo,
+                    indexed_at = excluded.indexed_at
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def clear_remote_index(self, service: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM remote_index WHERE service = ?", (service,))
+
+    def find_remote_match(
+        self,
+        service: str,
+        *,
+        filename: str,
+        size_bytes: int,
+        checksum: str | None = None,
+        captured_at: str | None = None,
+    ) -> RemoteAsset | None:
+        """Safe Level-3 dedup match: exact checksum, or size + filename (+ date if present)."""
+        with self._lock:
+            if checksum:
+                row = self._conn.execute(
+                    """
+                    SELECT * FROM remote_index
+                    WHERE service = ? AND checksum = ?
+                    LIMIT 1
+                    """,
+                    (service, checksum),
+                ).fetchone()
+                if row:
+                    return self._row_to_remote(row)
+
+            rows = self._conn.execute(
+                """
+                SELECT * FROM remote_index
+                WHERE service = ? AND size_bytes = ? AND LOWER(filename) = LOWER(?)
+                """,
+                (service, size_bytes, filename),
+            ).fetchall()
+            if not rows:
+                return None
+            if captured_at:
+                target_day = captured_at[:10]
+                for r in rows:
+                    if r["created_at"] and str(r["created_at"])[:10] == target_day:
+                        return self._row_to_remote(r)
+                # If remote has a different date, do NOT silently skip
+                if all(r["created_at"] for r in rows):
+                    return None
+            return self._row_to_remote(rows[0])
+
+    def _row_to_remote(self, row: sqlite3.Row) -> RemoteAsset:
+        return RemoteAsset(
+            remote_asset_id=row["remote_asset_id"],
+            filename=row["filename"],
+            size_bytes=int(row["size_bytes"]),
+            checksum=row["checksum"],
+            created_at=row["created_at"],
+            media_type=row["media_type"],
+            album=row["album"],
+            is_live_photo=bool(row["is_live_photo"]),
+        )
+
+    def browse_remote_index(
+        self,
+        service: str,
+        *,
+        album: str | None = None,
+        year: str | None = None,
+        media_type: str | None = None,
+        search: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[int, list[RemoteAsset]]:
+        where = ["service = ?"]
+        params: list[Any] = [service]
+        if album:
+            where.append("album = ?")
+            params.append(album)
+        if year:
+            where.append("created_at LIKE ?")
+            params.append(f"{year}%")
+        if media_type:
+            where.append("media_type = ?")
+            params.append(media_type)
+        if search:
+            where.append("filename LIKE ?")
+            params.append(f"%{search}%")
+        where_sql = " AND ".join(where)
+        with self._lock:
+            cnt = self._conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM remote_index WHERE {where_sql}", params
+            ).fetchone()["cnt"]
+            rows = self._conn.execute(
+                f"""
+                SELECT * FROM remote_index
+                WHERE {where_sql}
+                ORDER BY created_at DESC, filename ASC
+                LIMIT ? OFFSET ?
+                """,
+                [*params, limit, offset],
+            ).fetchall()
+        return int(cnt), [self._row_to_remote(r) for r in rows]
+
+    def get_remote_facets(self, service: str) -> dict[str, Any]:
+        """Return album, year, and media_type counts for the Download Browser sidebar."""
+        with self._lock:
+            total = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM remote_index WHERE service = ?", (service,)
+            ).fetchone()["c"]
+            years = self._conn.execute(
+                """
+                SELECT SUBSTR(created_at, 1, 4) AS y, COUNT(*) AS c
+                FROM remote_index
+                WHERE service = ? AND created_at IS NOT NULL AND LENGTH(created_at) >= 4
+                GROUP BY y ORDER BY y DESC
+                """,
+                (service,),
+            ).fetchall()
+            albums = self._conn.execute(
+                """
+                SELECT album, COUNT(*) AS c
+                FROM remote_index
+                WHERE service = ? AND album IS NOT NULL AND album != ''
+                GROUP BY album ORDER BY c DESC
+                """,
+                (service,),
+            ).fetchall()
+            videos = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM remote_index WHERE service = ? AND media_type = 'video'",
+                (service,),
+            ).fetchone()["c"]
+        return {
+            "total": int(total),
+            "videos": int(videos),
+            "years": [{"year": r["y"], "count": int(r["c"])} for r in years],
+            "albums": [{"album": r["album"], "count": int(r["c"])} for r in albums],
+        }
+
+    # ------------------------------------------------------------------
+    # Local SHA-256 cache
+    # ------------------------------------------------------------------
+    def get_cached_hash(self, normalized_path: str, size_bytes: int, mtime_ns: int) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT sha256 FROM file_hash_cache
+                WHERE normalized_path = ? AND size_bytes = ? AND mtime_ns = ?
+                """,
+                (normalized_path, size_bytes, mtime_ns),
+            ).fetchone()
+            return str(row["sha256"]) if row else None
+
+    def put_cached_hash(
+        self, normalized_path: str, size_bytes: int, mtime_ns: int, sha256: str
+    ) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO file_hash_cache (
+                    normalized_path, size_bytes, mtime_ns, sha256, cached_at
+                )
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(normalized_path) DO UPDATE SET
+                    size_bytes = excluded.size_bytes,
+                    mtime_ns = excluded.mtime_ns,
+                    sha256 = excluded.sha256,
+                    cached_at = excluded.cached_at
+                """,
+                (normalized_path, size_bytes, mtime_ns, sha256, utc_now_iso()),
+            )
+
+    # ------------------------------------------------------------------
+    # Report Export (CSV & JSON)
+    # ------------------------------------------------------------------
+    def export_job_report(self, job_id: str, fmt: str = "json") -> str:
+        job = self.get_job(job_id)
+        if job is None:
+            raise KeyError(f"Job not found: {job_id}")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM items WHERE job_id = ? ORDER BY id ASC", (job_id,)
+            ).fetchall()
+        items = [self._row_to_item(r) for r in rows]
+
+        if fmt == "csv":
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(
+                [
+                    "id",
+                    "item_kind",
+                    "filename",
+                    "primary_path",
+                    "companion_path",
+                    "total_size_bytes",
+                    "status",
+                    "skip_reason",
+                    "duplicate_of_path",
+                    "remote_asset_id",
+                    "retry_count",
+                    "error_user_message",
+                    "error_detail",
+                ]
+            )
+            for it in items:
+                writer.writerow(
+                    [
+                        it.id,
+                        it.item_kind,
+                        it.filename,
+                        it.primary_path,
+                        it.companion_path or "",
+                        it.total_size_bytes,
+                        it.status,
+                        it.skip_reason or "",
+                        it.duplicate_of_path or "",
+                        it.remote_asset_id or "",
+                        it.retry_count,
+                        it.last_error_user_message or "",
+                        it.last_error_message or "",
+                    ]
+                )
+            return buf.getvalue()
+
+        payload = {
+            "job": job.model_dump(),
+            "items": [it.model_dump() for it in items],
+        }
+        return json.dumps(payload, ensure_ascii=False, indent=2)
