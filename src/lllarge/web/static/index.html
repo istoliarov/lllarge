@@ -856,7 +856,15 @@
 
   /* Download Media Browser */
   .browser-grid { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 1rem; }
-  @media (max-width: 800px) { .browser-grid { grid-template-columns: 1fr; } }
+  .browser-grid > * { max-height: clamp(13rem, 36vh, 30rem); overflow: auto; }
+  .browser-grid th { position: sticky; top: 0; }
+  .browser-grid table { min-width: 0; }
+  .browser-grid td:nth-child(2), .m3-tree button { overflow-wrap: anywhere; }
+  @media (max-width: 800px) {
+    .browser-grid { grid-template-columns: minmax(0, 1fr); }
+    .browser-grid th, .browser-grid td { padding: 0.6rem 0.35rem; }
+    #dir-seg button { padding-inline: 0.65rem; white-space: normal; }
+  }
   .m3-tree {
     background: var(--md-sys-color-surface-container-low);
     border-radius: var(--md-sys-shape-md);
@@ -1027,7 +1035,7 @@
 
       <!-- ==================== 1. ЗАДАЧИ ==================== -->
       <section class="page active" data-panel="jobs">
-        <div class="grid-3" id="jobs-list"></div>
+        <div class="grid-3" id="jobs-list" style="max-height:24rem;overflow:auto;"></div>
 
         <div class="m3-card" id="job-detail-panel" style="display:none;">
           <div class="between">
@@ -1089,6 +1097,7 @@
                 <tbody id="jd-tbody"></tbody>
               </table>
             </div>
+            <div class="row" id="jd-pages"></div>
           </div>
         </div>
 
@@ -1126,7 +1135,7 @@
             <div class="between">
               <label class="row" style="cursor:pointer;">
                 <input type="checkbox" id="up-check-remote" checked style="width:1.15rem;height:1.15rem;">
-                <span>Сверять дубликаты с iCloud Photos</span>
+                <span>Сверять SHA-256 с сохранённым каталогом iCloud, если хеш доступен</span>
               </label>
               <button class="m3-btn filled" id="btn-run-dryrun">Проанализировать (Dry Run)</button>
             </div>
@@ -1164,7 +1173,7 @@
             <div class="browser-grid">
               <div class="m3-tree" id="dl-facets"></div>
               <div class="table-wrap">
-                <table style="min-width:22rem;">
+                <table>
                   <thead>
                     <tr><th style="width:2.5rem;">✓</th><th>Файл</th><th>Дата</th><th>Размер</th></tr>
                   </thead>
@@ -1173,6 +1182,7 @@
               </div>
             </div>
             <div class="m3-field">
+              <div class="row" id="dl-pages"></div>
               <label for="dl-target">Папка назначения на компьютере</label>
               <div class="row">
                 <input type="text" id="dl-target" placeholder="Например: C:\Photos\iCloud_Export" style="flex:1; min-width:14rem;">
@@ -1243,13 +1253,13 @@
               <select id="set-conc" style="width:6.5rem;"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
             </div>
             <div class="setting-row">
-              <div><strong>Лимит скорости (МБ/с)</strong><div class="muted" style="font-size:0.82rem;">Пусто = без ограничения</div></div>
-              <input type="number" id="set-speed" min="0.5" step="0.5" placeholder="Нет" style="width:7.5rem;">
+              <div><strong>Общий лимит скорости (МиБ/с)</strong><div class="muted" style="font-size:0.82rem;">На все передачи вместе. Оставьте пустым для работы без ограничения.</div></div>
+              <input type="number" id="set-speed" min="0.5" max="1000" step="any" placeholder="Нет" style="width:7.5rem;">
             </div>
             <div class="setting-row">
-              <div><strong>Пары Live Photos</strong><div class="muted" style="font-size:0.82rem;">Обработка HEIC + MOV</div></div>
+              <div><strong>Пары Live Photos</strong><div class="muted" style="font-size:0.82rem;">При скачивании сохраняются фото и MOV. «Только фото» действует в обе стороны. При отправке iCloud может показать два отдельных файла.</div></div>
               <select id="set-live" style="width:12rem;">
-                <option value="pair">Парная загрузка</option>
+                <option value="pair">Вместе в очереди</option>
                 <option value="still_only">Только фото</option>
                 <option value="separate">Отдельными файлами</option>
               </select>
@@ -1353,6 +1363,8 @@ const state = {
   subtab: "queue",
   lastDryRunJobId: null,
   dlFilter: { album: null, year: null, media_type: null },
+  dlOffset: 0,
+  itemOffset: 0,
   selectedRemoteIds: new Set(),
   theme: localStorage.getItem("lllarge_theme") || "system",
   uiScale: parseInt(localStorage.getItem("lllarge_scale") || "100", 10),
@@ -1407,6 +1419,28 @@ function fmtBytes(b) {
   let i = 0, v = b;
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return v.toFixed(i >= 3 ? 2 : 1).replace(".", ",") + " " + u[i];
+}
+
+function escapeHtml(value) {
+  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function renderPages(id, {offset, limit, total}, go) {
+  const el = document.getElementById(id);
+  el.replaceChildren();
+  if (total <= limit && !offset) return;
+  function button(label, next, disabled) {
+    const b = document.createElement("button");
+    b.className = "m3-btn tonal sm";
+    b.textContent = label;
+    b.disabled = disabled;
+    b.addEventListener("click", () => go(next));
+    el.append(b);
+  }
+  button("Назад", Math.max(0, offset - limit), !offset);
+  el.append(`${Math.min(offset + 1, total)}–${Math.min(total, offset + limit)} из ${total}`);
+  button("Далее", offset + limit, offset + limit >= total);
 }
 
 function toast(msg) {
@@ -1479,7 +1513,8 @@ async function refreshAuth() {
   if (a.authenticated) {
     dot.className = "status-dot";
     ddot.className = "status-dot";
-    txt.textContent = a.quota ? `iCloud · ${fmtBytes(a.quota.available_bytes)}` : "iCloud подключён";
+    txt.textContent = a.backend_name === "mock" ? "Деморежим" :
+      (a.quota ? `iCloud · ${fmtBytes(a.quota.available_bytes)}` : "iCloud подключён");
     document.getElementById("acc-connected").style.display = "grid";
     document.getElementById("acc-login").style.display = "none";
     document.getElementById("acc-2fa").style.display = "none";
@@ -1547,7 +1582,8 @@ document.getElementById("btn-logout").addEventListener("click", async () => {
 });
 document.getElementById("btn-refresh-auth").addEventListener("click", refreshAuth);
 
-function statusChip(st) {
+function statusChip(st, failed) {
+  if (st === "completed" && failed) return `<span class="m3-chip err">Ошибок: ${failed}</span>`;
   const map = {
     running: ["info", "В работе"],
     paused: ["warn", "На паузе"],
@@ -1561,8 +1597,25 @@ function statusChip(st) {
   return `<span class="m3-chip ${cls}">${label}</span>`;
 }
 
+let jobsRequest = 0;
+function selectJob(id) {
+  ++jobsRequest;
+  ++itemRequest;
+  state.selectedJobId = id;
+  state.itemOffset = 0;
+  state.subtab = "queue";
+  document.querySelectorAll("#jd-subtabs button").forEach(b => b.classList.toggle("active", b.dataset.sub === "queue"));
+  document.getElementById("jd-search").value = "";
+  document.getElementById("job-detail-panel").style.display = "none";
+  document.getElementById("jd-activity-text").textContent = "Загрузка очереди…";
+  document.getElementById("jd-cancel-box").classList.remove("open");
+  document.getElementById("jd-tbody").replaceChildren();
+  document.getElementById("jd-pages").replaceChildren();
+}
 async function refreshJobs() {
+  const request = ++jobsRequest;
   const data = await api("/api/jobs");
+  if (request !== jobsRequest) return;
   state.jobs = data.jobs;
   document.getElementById("nav-jobs-count").textContent = String(state.jobs.length);
   const list = document.getElementById("jobs-list");
@@ -1574,19 +1627,19 @@ async function refreshJobs() {
   }
   document.getElementById("jobs-empty").style.display = "none";
   if (!state.selectedJobId || !state.jobs.some(j => j.id === state.selectedJobId)) {
-    state.selectedJobId = state.jobs[0].id;
+    selectJob(state.jobs[0].id);
   }
-  list.innerHTML = state.jobs.slice(0, 6).map(j => {
-    const targetCnt = Math.max(1, j.total_items - j.skipped_items);
-    const pct = Math.min(100, Math.round((j.completed_items / targetCnt) * 100));
+  list.innerHTML = state.jobs.map(j => {
+    const targetCnt = j.total_items - j.skipped_items;
+    const pct = targetCnt ? Math.min(100, Math.round((j.completed_items / targetCnt) * 100)) : 100;
     return `<button class="job-card ${j.id === state.selectedJobId ? "selected" : ""}" data-jid="${j.id}">
-      <div class="between">${statusChip(j.status)}<span class="mono muted">#${j.id}</span></div>
-      <div class="job-title">${j.direction === "upload" ? "↑" : "↓"} ${j.source_root}</div>
+      <div class="between">${statusChip(j.status, j.failed_items)}<span class="mono muted">#${j.id}</span></div>
+      <div class="job-title">${j.direction === "upload" ? "↑" : "↓"} ${escapeHtml(j.source_root)}</div>
       <div class="between muted" style="font-size:0.82rem;"><span>${j.completed_items} / ${j.total_items - j.skipped_items} (${pct}%)</span><span>${fmtBytes(j.transfer_bytes)}</span></div>
     </button>`;
   }).join("");
   list.querySelectorAll("[data-jid]").forEach(el => el.addEventListener("click", () => {
-    state.selectedJobId = el.dataset.jid;
+    selectJob(el.dataset.jid);
     refreshJobs();
   }));
   renderSelectedJob();
@@ -1606,20 +1659,27 @@ async function renderSelectedJob() {
   document.getElementById("jd-prog-fill").style.width = `${pct}%`;
 
   const btn = document.getElementById("jd-toggle-btn");
-  btn.textContent = j.status === "running" ? "Пауза" : (j.status === "completed" ? "Завершена ✓" : "Запустить ▶");
-  btn.disabled = j.status === "completed" || j.status === "cancelled";
+  const doneLabel = j.failed_items ? "Завершена с ошибками" : "Завершена ✓";
+  btn.textContent = j.status === "running" ? "Пауза" : (j.status === "completed" ? doneLabel : "Запустить ▶");
+  btn.disabled = ["completed", "cancelled", "scanning"].includes(j.status);
 
   const rt = j.runtime || {};
   document.getElementById("jd-offline-banner").style.display = rt.network_state === "offline" ? "flex" : "none";
   document.getElementById("jd-auth-banner").style.display = j.status === "paused_auth" ? "flex" : "none";
-  document.getElementById("jd-activity-text").textContent = rt.current_file
+  if (j.status === "completed") {
+    await renderJobItems();
+    if (state.selectedJobId !== j.id || !state.jobs.includes(j)) return;
+  }
+  document.getElementById("jd-activity-text").textContent = j.status === "running" && rt.current_file
     ? `Передача: ${rt.current_file} (${fmtBytes(rt.current_file_bytes || 0)} / ${fmtBytes(rt.current_file_total || 0)})`
-    : (j.status === "completed" ? "Передача успешно завершена" : "Ожидание запуска или на паузе");
+    : (j.status === "completed" ? (j.failed_items ? `Не перенесено: ${j.failed_items}. Откройте «Карантин ошибок».` : "Передача успешно завершена") : "Ожидание запуска или на паузе");
 
-  await renderJobItems();
+  if (j.status !== "completed") await renderJobItems();
 }
 
+let itemRequest = 0;
 async function renderJobItems() {
+  const request = ++itemRequest;
   const jid = state.selectedJobId;
   if (!jid) return;
   const actions = document.getElementById("jd-sub-actions");
@@ -1627,6 +1687,7 @@ async function renderJobItems() {
   const tbody = document.getElementById("jd-tbody");
 
   if (state.subtab === "report") {
+    document.getElementById("jd-pages").replaceChildren();
     actions.innerHTML = "";
     thead.innerHTML = "<th>Формат</th><th>Описание</th><th>Скачать</th>";
     tbody.innerHTML = `
@@ -1646,24 +1707,26 @@ async function renderJobItems() {
   }
 
   const search = encodeURIComponent(document.getElementById("jd-search").value.trim());
-  const data = await api(`/api/jobs/${jid}/items?tab=${state.subtab}&search=${search}&limit=50`);
+  const data = await api(`/api/jobs/${jid}/items?tab=${state.subtab}&search=${search}&limit=50&offset=${state.itemOffset}`);
+  if (request !== itemRequest) return;
+  renderPages("jd-pages", data, offset => { state.itemOffset = offset; renderJobItems(); });
 
   if (state.subtab === "skips") {
     thead.innerHTML = "<th>Пропущенный файл</th><th>Причина</th><th>Оригинал</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td class="mono">${it.primary_path}</td>
-      <td><span class="m3-chip warn">${it.skip_reason || "duplicate"}</span></td>
-      <td class="mono muted">${it.duplicate_of_path || "—"}</td>
+      <td class="mono">${escapeHtml(it.primary_path)}</td>
+      <td><span class="m3-chip warn">${escapeHtml(it.skip_reason || "duplicate")}</span></td>
+      <td class="mono muted">${escapeHtml(it.duplicate_of_path || "—")}</td>
     </tr>`).join("") || `<tr><td colspan="3" class="muted">Пропусков нет</td></tr>`;
   } else if (state.subtab === "quarantine") {
     thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Что случилось</th><th>Действие</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td class="mono">${it.filename}</td>
+      <td class="mono">${escapeHtml(it.filename)}</td>
       <td class="mono nowrap">${fmtBytes(it.total_size_bytes)}</td>
-      <td><div><strong>${it.last_error_user_message || "Ошибка передачи"}</strong></div>
-        <details class="tech"><summary>Технические детали</summary><div class="tech-box">${it.last_error_message || it.last_error_code || ""}</div></details>
+      <td><div><strong>${escapeHtml(it.last_error_user_message || "Ошибка передачи")}</strong></div>
+        <details class="tech"><summary>Технические детали</summary><div class="tech-box">${escapeHtml(it.last_error_message || it.last_error_code || "")}</div></details>
       </td>
-      <td class="nowrap"><button class="m3-btn sm" data-reveal="${it.primary_path}">Показать</button></td>
+      <td class="nowrap"><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">Показать</button></td>
     </tr>`).join("") || `<tr><td colspan="4" class="muted">Ошибок в карантине нет ✓</td></tr>`;
     tbody.querySelectorAll("[data-reveal]").forEach(b => b.addEventListener("click", () => {
       api("/api/fs/reveal", { method: "POST", body: { path: b.dataset.reveal } });
@@ -1671,10 +1734,10 @@ async function renderJobItems() {
   } else {
     thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Статус</th><th>Детали</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td class="mono">${it.filename} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Live</span>' : ""}</td>
+      <td class="mono">${escapeHtml(it.filename)} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Фото + MOV</span>' : it.item_kind === "live_photo_video" ? '<span class="m3-chip neutral">Live MOV</span>' : ""}</td>
       <td class="mono nowrap">${fmtBytes(it.total_size_bytes)}</td>
       <td class="nowrap"><span class="m3-chip ${it.status === "completed" ? "ok" : it.status === "failed" ? "err" : "info"}">${it.status}</span></td>
-      <td class="muted">${it.remote_asset_id || (it.captured_at ? it.captured_at.slice(0, 10) : "—")}</td>
+      <td class="muted">${escapeHtml([it.remote_asset_id, it.companion_remote_asset_id].filter(Boolean).join(" · ") || it.captured_at?.slice(0, 10) || "—")}</td>
     </tr>`).join("") || `<tr><td colspan="4" class="muted">Очередь пуста</td></tr>`;
   }
 }
@@ -1683,14 +1746,21 @@ document.querySelectorAll("#jd-subtabs button").forEach(b => b.addEventListener(
   document.querySelectorAll("#jd-subtabs button").forEach(x => x.classList.remove("active"));
   b.classList.add("active");
   state.subtab = b.dataset.sub;
+  state.itemOffset = 0;
   renderJobItems();
 }));
-document.getElementById("jd-search").addEventListener("input", renderJobItems);
+document.getElementById("jd-search").addEventListener("input", () => {
+  state.itemOffset = 0;
+  renderJobItems();
+});
 
 document.getElementById("jd-toggle-btn").addEventListener("click", async () => {
   const j = state.jobs.find(x => x.id === state.selectedJobId);
   if (!j) return;
-  await api(`/api/jobs/${j.id}/${j.status === "running" ? "pause" : "start"}`, { method: "POST" });
+  if (j.status === "running") toast("Пауза после завершения текущих файлов");
+  try {
+    await api(`/api/jobs/${j.id}/${j.status === "running" ? "pause" : "start"}`, { method: "POST" });
+  } catch (e) { toast(e.message); }
   refreshJobs();
 });
 document.getElementById("jd-more-btn").addEventListener("click", () => document.getElementById("jd-cancel-box").classList.toggle("open"));
@@ -1725,9 +1795,12 @@ document.getElementById("btn-pick-dl-dir").addEventListener("click", async () =>
   if (res.paths.length) document.getElementById("dl-target").value = res.paths[0];
 });
 
-document.getElementById("btn-run-dryrun").addEventListener("click", async () => {
+document.getElementById("btn-run-dryrun").addEventListener("click", async event => {
   const raw = document.getElementById("up-path").value.trim();
   if (!raw) return toast("Укажите путь к папке или файлам");
+  const button = event.currentTarget;
+  button.disabled = true;
+  state.lastDryRunJobId = null;
   const paths = raw.split(";").map(s => s.trim()).filter(Boolean);
   document.getElementById("dryrun-progress").style.display = "flex";
   document.getElementById("dryrun-result").style.display = "none";
@@ -1737,6 +1810,7 @@ document.getElementById("btn-run-dryrun").addEventListener("click", async () => 
       body: { paths, check_remote: document.getElementById("up-check-remote").checked },
     });
     state.lastDryRunJobId = s.job_id;
+    document.getElementById("btn-start-from-dryrun").disabled = !s.quota_sufficient || !s.to_transfer_count;
     document.getElementById("dryrun-progress").style.display = "none";
     document.getElementById("dryrun-result").style.display = "flex";
     const qb = document.getElementById("dr-quota-badge");
@@ -1749,35 +1823,60 @@ document.getElementById("btn-run-dryrun").addEventListener("click", async () => 
       <div class="kpi"><span class="kpi-k">Копии в папке</span><span class="kpi-v">−${s.in_batch_duplicate_count}</span><span class="kpi-s">−${fmtBytes(s.in_batch_duplicate_bytes)}</span></div>
       <div class="kpi"><span class="kpi-k">Уже в iCloud / БД</span><span class="kpi-v">−${s.remote_duplicate_count + s.local_db_duplicate_count}</span><span class="kpi-s">−${fmtBytes(s.remote_duplicate_bytes + s.local_db_duplicate_bytes)}</span></div>
       <div class="kpi accent"><span class="kpi-k">К загрузке</span><span class="kpi-v">${s.to_transfer_count}</span><span class="kpi-s">${fmtBytes(s.to_transfer_bytes)}</span></div>`;
-    document.getElementById("dr-extra").textContent = `Пар Live Photos: ${s.live_photo_pairs} · Макс. файл: ${fmtBytes(s.max_file_bytes)} · Доп. диск ПК: 0 МБ`;
+    document.getElementById("dr-extra").textContent = `Пар Live Photos: ${s.live_photo_pairs} · Макс. файл: ${fmtBytes(s.max_file_bytes)} · Доп. диск ПК: 0 МБ ${s.warnings.join(" ")}`;
   } catch (e) {
     document.getElementById("dryrun-progress").style.display = "none";
     toast(e.message);
+  } finally {
+    button.disabled = false;
   }
 });
 
 document.getElementById("btn-start-from-dryrun").addEventListener("click", async () => {
   if (!state.lastDryRunJobId) return;
-  await api(`/api/jobs/${state.lastDryRunJobId}/start`, { method: "POST" });
-  state.selectedJobId = state.lastDryRunJobId;
+  try {
+    await api(`/api/jobs/${state.lastDryRunJobId}/start`, { method: "POST" });
+  } catch (e) { return toast(e.message); }
+  selectJob(state.lastDryRunJobId);
   openPage("jobs");
 });
 
+let remoteRequest = 0;
+function updateSelectionInfo() {
+  const n = state.selectedRemoteIds.size;
+  document.getElementById("dl-info").textContent = n
+    ? `Выбрано объектов: ${n} (на всех страницах)`
+    : `Будут скачаны все результаты: ${state.remoteTotal ?? 0}`;
+}
+function resetRemoteFilter() {
+  state.dlOffset = 0;
+  state.selectedRemoteIds.clear();
+  refreshRemoteBrowser();
+}
 async function refreshRemoteBrowser() {
+  const request = ++remoteRequest;
+  const start = document.getElementById("btn-start-download");
+  start.disabled = true;
   const q = new URLSearchParams();
+  q.set("offset", state.dlOffset);
   if (state.dlFilter.album) q.set("album", state.dlFilter.album);
   if (state.dlFilter.year) q.set("year", state.dlFilter.year);
   if (state.dlFilter.media_type) q.set("media_type", state.dlFilter.media_type);
   const s = document.getElementById("dl-search").value.trim();
   if (s) q.set("search", s);
   const data = await api(`/api/remote/browse?${q.toString()}`);
+  if (request !== remoteRequest) return;
+  state.remoteTotal = data.total;
+  start.disabled = !data.total;
+  renderPages("dl-pages", data, offset => { state.dlOffset = offset; refreshRemoteBrowser(); });
+  updateSelectionInfo();
   const f = data.facets;
   const facetsEl = document.getElementById("dl-facets");
   facetsEl.innerHTML = [
     `<button class="${!state.dlFilter.album && !state.dlFilter.year && !state.dlFilter.media_type ? "active" : ""}" data-f="all"><span>Вся медиатека</span><span class="muted">${f.total}</span></button>`,
     `<button class="${state.dlFilter.media_type === "video" ? "active" : ""}" data-f="video"><span>Только видео</span><span class="muted">${f.videos}</span></button>`,
-    ...f.years.map(y => `<button class="${state.dlFilter.year === y.year ? "active" : ""}" data-f="year:${y.year}"><span>${y.year} год</span><span class="muted">${y.count}</span></button>`),
-    ...f.albums.map(a => `<button class="${state.dlFilter.album === a.album ? "active" : ""}" data-f="album:${a.album}"><span>${a.album}</span><span class="muted">${a.count}</span></button>`),
+    ...f.years.map(y => `<button class="${state.dlFilter.year === y.year ? "active" : ""}" data-f="year:${escapeHtml(y.year)}"><span>${escapeHtml(y.year)} год</span><span class="muted">${y.count}</span></button>`),
+    ...f.albums.map(a => `<button class="${state.dlFilter.album === a.album ? "active" : ""}" data-f="album:${escapeHtml(a.album)}"><span>${escapeHtml(a.album)}</span><span class="muted">${a.count}</span></button>`),
   ].join("");
   facetsEl.querySelectorAll("[data-f]").forEach(b => b.addEventListener("click", () => {
     const v = b.dataset.f;
@@ -1785,45 +1884,52 @@ async function refreshRemoteBrowser() {
     if (v === "video") state.dlFilter.media_type = "video";
     else if (v.startsWith("year:")) state.dlFilter.year = v.slice(5);
     else if (v.startsWith("album:")) state.dlFilter.album = v.slice(6);
-    refreshRemoteBrowser();
+    resetRemoteFilter();
   }));
   const tb = document.getElementById("dl-tbody");
+  tb.closest(".table-wrap").scrollTop = 0;
   tb.innerHTML = data.items.map(it => `<tr>
-    <td><input type="checkbox" class="dl-pick" data-rid="${it.remote_asset_id}" ${state.selectedRemoteIds.has(it.remote_asset_id) ? "checked" : ""}></td>
-    <td class="mono">${it.filename}</td>
-    <td class="muted nowrap">${it.created_at ? it.created_at.slice(0, 10) : "—"}</td>
-    <td class="mono nowrap">${fmtBytes(it.size_bytes)}</td>
+    <td><input type="checkbox" class="dl-pick" data-rid="${escapeHtml(it.remote_asset_id)}" ${state.selectedRemoteIds.has(it.remote_asset_id) ? "checked" : ""}></td>
+    <td class="mono">${escapeHtml(it.filename)} ${it.is_live_photo ? '<span class="m3-chip neutral">Live Photo</span>' : ""}</td>
+    <td class="muted nowrap">${escapeHtml(it.created_at ? it.created_at.slice(0, 10) : "—")}</td>
+    <td class="mono nowrap">${fmtBytes(it.size_bytes + (it.live_video_size_bytes || 0))}</td>
   </tr>`).join("") || `<tr><td colspan="4" class="muted">Каталог пуст — нажмите «Обновить каталог iCloud»</td></tr>`;
   tb.querySelectorAll(".dl-pick").forEach(cb => cb.addEventListener("change", () => {
     if (cb.checked) state.selectedRemoteIds.add(cb.dataset.rid);
     else state.selectedRemoteIds.delete(cb.dataset.rid);
+    updateSelectionInfo();
   }));
 }
-document.getElementById("dl-search").addEventListener("input", refreshRemoteBrowser);
+document.getElementById("dl-search").addEventListener("input", resetRemoteFilter);
 document.getElementById("btn-sync-remote").addEventListener("click", async () => {
   try {
     const r = await api("/api/remote/sync-index", { method: "POST" });
     toast(`Проиндексировано объектов: ${r.indexed}`);
-    refreshRemoteBrowser();
+    resetRemoteFilter();
   } catch (e) { toast(e.message); }
 });
-document.getElementById("btn-start-download").addEventListener("click", async () => {
+document.getElementById("btn-start-download").addEventListener("click", async event => {
   const target = document.getElementById("dl-target").value.trim();
   if (!target) return toast("Укажите папку назначения на компьютере");
+  const button = event.currentTarget;
+  button.disabled = true;
   try {
     const summary = await api("/api/jobs/dry-run/download", {
       method: "POST",
       body: {
         target_dir: target,
+        search: document.getElementById("dl-search").value.trim() || null,
         remote_asset_ids: state.selectedRemoteIds.size ? Array.from(state.selectedRemoteIds) : null,
         ...state.dlFilter,
       },
     });
+    if (!summary.discovered_files) return toast("В выбранном разделе нет файлов");
     if (!summary.quota_sufficient) return toast(summary.warnings.join(" "));
     await api(`/api/jobs/${summary.job_id}/start`, { method: "POST" });
-    state.selectedJobId = summary.job_id;
+    selectJob(summary.job_id);
     openPage("jobs");
   } catch (e) { toast(e.message); }
+  finally { button.disabled = !state.remoteTotal; }
 });
 
 // Settings
@@ -1844,7 +1950,9 @@ async function refreshSettings() {
   renderUpdateInfo(u);
 }
 document.getElementById("btn-save-settings").addEventListener("click", async () => {
-  const speedRaw = document.getElementById("set-speed").value.trim();
+  const speedInput = document.getElementById("set-speed");
+  if (!speedInput.reportValidity()) return;
+  const speedRaw = speedInput.value.trim();
   applyThemeAndScale();
   await api("/api/settings", {
     method: "PUT",
@@ -1876,6 +1984,10 @@ const TOKEN_SOURCE_LABELS = {
 };
 
 function renderUpdateInfo(u) {
+  if (u.state === "disabled") {
+    document.getElementById("upd-settings-sub").closest(".m3-card").style.display = "none";
+    return;
+  }
   const banner = document.getElementById("update-banner");
   const chip = document.getElementById("upd-status-chip");
   const sub = document.getElementById("upd-settings-sub");
@@ -1904,7 +2016,7 @@ function renderUpdateInfo(u) {
       sub.textContent = u.error;
     } else {
       chip.className = "m3-chip ok";
-      chip.textContent = `v${u.current_version} · актуальна ✓`;
+      chip.textContent = u.checked_at ? `v${u.current_version} · актуальна ✓` : `v${u.current_version} · не проверено`;
       sub.textContent = u.checked_at
         ? `Последняя проверка: ${u.checked_at.replace("T", " ").slice(0, 19)} UTC`
         : "Проверка новых версий с верификацией SHA-256 и автоперезапуском";
@@ -1960,6 +2072,7 @@ document.getElementById("btn-clear-gh-token").addEventListener("click", async ()
 
 // SSE real-time updates
 function connectSSE() {
+  let refreshTimer = null;
   const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
   es.addEventListener("dry_run_progress", ev => {
     const d = JSON.parse(ev.data);
@@ -1968,11 +2081,14 @@ function connectSSE() {
     document.getElementById("dr-step-detail").textContent = d.detail;
   });
   ["job_status", "item_completed", "item_failed", "network_offline", "network_online", "auth_expired"].forEach(name => {
-    es.addEventListener(name, () => refreshJobs());
+    es.addEventListener(name, () => {
+      if (refreshTimer !== null) return;
+      refreshTimer = setTimeout(() => { refreshTimer = null; refreshJobs(); }, 300);
+    });
   });
   es.addEventListener("item_progress", ev => {
     const d = JSON.parse(ev.data);
-    if (d.job_id === state.selectedJobId) {
+    if (d.job_id === state.selectedJobId && state.jobs.some(j => j.id === d.job_id && j.status === "running")) {
       document.getElementById("jd-activity-text").textContent =
         `Передача: ${d.filename} (${fmtBytes(d.bytes_done)} / ${fmtBytes(d.total_bytes)})`;
     }

@@ -128,13 +128,13 @@ def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8
         icon_path = _resolve_window_icon()
         logger.info("Opening native WebView window (icon=%s)", icon_path or "embedded")
         webview.start(icon=icon_path)
+        server.should_exit = True
         return True
     except Exception as exc:
         logger.warning("Native WebView failed to start, falling back to browser: %s", exc)
         return False
     finally:
         _close_splash()
-        server.should_exit = True
 
 
 def _build_uvicorn_config(app, host: str, port: int) -> uvicorn.Config:
@@ -165,7 +165,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     enable_windows_dpi_awareness()
-    paths = AppPaths(args.data_dir).ensure()
+    paths = AppPaths(args.data_dir)
+    if args.mock:
+        paths = AppPaths(paths.root / "mock")
+    paths.ensure()
     configure_logging(paths)
 
     backend = (
@@ -190,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     app = create_app(
         paths=paths,
         backend=backend,
-        auto_check_on_startup=not args.no_browser,
+        auto_check_on_startup=not args.no_browser and not args.mock,
         on_request_exit=_request_clean_exit,
     )
 

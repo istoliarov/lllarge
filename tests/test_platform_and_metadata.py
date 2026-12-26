@@ -139,3 +139,18 @@ def test_cli_free_port() -> None:
     assert linux_icon is not None and linux_icon.lower().endswith(".png")
     cfg = _build_uvicorn_config(app=None, host="127.0.0.1", port=port)
     assert cfg.port == port
+
+
+def test_native_window_failure_keeps_browser_fallback_alive(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from lllarge.cli import _run_native_window
+
+    def unavailable(**kwargs):
+        raise RuntimeError("No WebView")
+
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(create_window=unavailable))
+    server = SimpleNamespace(should_exit=False)
+    assert not _run_native_window("http://127.0.0.1", server)
+    assert not server.should_exit

@@ -1,19 +1,29 @@
 param(
-    [string]$Version = "0.3.2"
+    [string]$Version,
+    [string]$DistPath = "dist"
 )
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "Building lllarge v$Version standalone Windows x64 desktop executable (console-free)..." -ForegroundColor Cyan
+uv sync --locked --group build --inexact
+if ($LASTEXITCODE -ne 0) {
+    throw "uv sync failed with exit code $LASTEXITCODE"
+}
 
-uv sync --group build
-
+$projectVersion = uv run --no-sync python scripts/release.py
+if ($LASTEXITCODE -ne 0 -or !$projectVersion) { throw "Cannot resolve project version" }
+if ($Version -and $Version -cne $projectVersion) {
+    throw "Requested version $Version does not match project version $projectVersion"
+}
+$Version = $projectVersion
+Write-Host "Building lllarge v$Version standalone Windows x64 desktop executable..." -ForegroundColor Cyan
 $exeBaseName = "lllarge-v$Version-windows-x64"
-uv run pyinstaller `
+uv run --no-sync pyinstaller `
     --noconfirm `
     --clean `
     --onefile `
     --windowed `
+    --distpath $DistPath `
     --icon "assets\lllarge.ico" `
     --splash "assets\lllarge-splash.png" `
     --name $exeBaseName `
@@ -38,14 +48,16 @@ if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller build failed with exit code $LASTEXITCODE"
 }
 
-$exePath = Join-Path "dist" "$exeBaseName.exe"
+$exePath = Join-Path $DistPath "$exeBaseName.exe"
 if (-not (Test-Path $exePath)) {
     throw "Expected artifact not found: $exePath"
 }
 
 $hash = (Get-FileHash -Algorithm SHA256 -Path $exePath).Hash.ToLowerInvariant()
 $sumLine = "$hash  $exeBaseName.exe"
-Set-Content -Path (Join-Path "dist" "SHA256SUMS.txt") -Value $sumLine -Encoding ascii
+Set-Content -Path (Join-Path $DistPath "SHA256SUMS.txt") -Value $sumLine -Encoding ascii
+
+& "$PSScriptRoot\smoke_windows.ps1" -Version $Version -DistPath $DistPath
 
 $sizeMb = [Math]::Round((Get-Item $exePath).Length / 1MB, 2)
 Write-Host "Built: $exePath ($sizeMb MB)" -ForegroundColor Green

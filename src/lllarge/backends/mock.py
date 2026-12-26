@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lllarge.backends.bandwidth import BandwidthLimiter
 from lllarge.backends.base import ProgressCallback, UploadResult
 from lllarge.errors import (
     AuthExpiredError,
@@ -55,6 +56,7 @@ class MockFaultInjectionBackend:
         quota_used: int = 580_000_000_000,
         transfer_delay: float = 0.0,
     ) -> None:
+        self.bandwidth = BandwidthLimiter()
         self._authenticated = authenticated
         self._requires_2fa = False
         self._require_2fa_on_login = require_2fa_on_login
@@ -66,6 +68,7 @@ class MockFaultInjectionBackend:
 
         self.remote_assets: dict[str, RemoteAsset] = {}
         self.remote_payloads: dict[str, bytes] = {}
+        self.live_videos: dict[str, bytes] = {}
         self.uploaded_pairs: list[tuple[str, str, str | None]] = []
         self.faults: dict[str, FaultRule] = {}  # keyed by filename or remote_asset_id
         self.upload_calls: list[str] = []
@@ -82,6 +85,7 @@ class MockFaultInjectionBackend:
         media_type: str = "photo",
         album: str | None = None,
         is_live_photo: bool = False,
+        live_video: bytes | None = None,
     ) -> RemoteAsset:
         checksum = hashlib.sha256(payload).hexdigest()
         asset = RemoteAsset(
@@ -92,8 +96,12 @@ class MockFaultInjectionBackend:
             created_at=created_at,
             media_type=media_type,
             album=album,
-            is_live_photo=is_live_photo,
+            is_live_photo=is_live_photo or live_video is not None,
+            live_video_size_bytes=len(live_video) if live_video is not None else None,
+            live_video_checksum=hashlib.sha256(live_video).hexdigest() if live_video else None,
         )
+        if live_video is not None:
+            self.live_videos[asset_id] = live_video
         self.remote_assets[asset_id] = asset
         self.remote_payloads[asset_id] = payload
         return asset
@@ -195,6 +203,7 @@ class MockFaultInjectionBackend:
 
         with open(os_path, "rb") as fh:
             while chunk := fh.read(MOCK_CHUNK_SIZE):
+                await self.bandwidth.wait_async(len(chunk))
                 self.max_chunk_seen = max(self.max_chunk_seen, len(chunk))
                 hasher.update(chunk)
                 # Keep small test payloads for download verification
@@ -232,12 +241,12 @@ class MockFaultInjectionBackend:
         video_path: Path,
         *,
         content_identifier: str | None = None,
+        confirmed_still_id: str | None = None,
+        on_still_confirmed: Callable[[str], None] | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult:
         if not self._authenticated:
             raise AuthExpiredError("Сессия истекла.")
-        self._maybe_trigger_fault(still_path.name)
-
         s_size = to_os_path(still_path).stat().st_size
         v_size = to_os_path(video_path).stat().st_size
         combined_total = s_size + v_size
@@ -250,13 +259,17 @@ class MockFaultInjectionBackend:
             if on_progress:
                 on_progress(s_size + done, combined_total)
 
-        res_still = await self.upload_file(still_path, on_progress=_p1)
-        await self.upload_file(video_path, on_progress=_p2)
+        if not confirmed_still_id:
+            still = await self.upload_file(still_path, on_progress=_p1)
+            confirmed_still_id = still.remote_asset_id
+            if on_still_confirmed:
+                on_still_confirmed(confirmed_still_id)
+        video = await self.upload_file(video_path, on_progress=_p2)
         self.uploaded_pairs.append((still_path.name, video_path.name, content_identifier))
         return UploadResult(
-            remote_asset_id=res_still.remote_asset_id,
+            remote_asset_id=confirmed_still_id,
+            companion_remote_asset_id=video.remote_asset_id,
             verified=True,
-            remote_checksum=res_still.remote_checksum,
             remote_size_bytes=combined_total,
         )
 
@@ -266,14 +279,22 @@ class MockFaultInjectionBackend:
         part_target_path: Path,
         *,
         resume_offset: int = 0,
+        live_video: bool = False,
+        expected_fingerprint: str | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> int:
         if not self._authenticated:
             raise AuthExpiredError("Сессия истекла.")
-        self.download_calls.append((remote_asset_id, resume_offset))
-        rule = self._maybe_trigger_fault(remote_asset_id)
+        label = remote_asset_id + (":video" if live_video else "")
+        self.download_calls.append((label, resume_offset))
+        rule = self._maybe_trigger_fault(label)
 
-        payload = self.remote_payloads.get(remote_asset_id)
+        meta = self.remote_assets.get(remote_asset_id)
+        if expected_fingerprint and meta:
+            fingerprint = meta.live_video_checksum if live_video else meta.checksum
+            if fingerprint != expected_fingerprint:
+                raise PermanentAssetError("Original changed after scan")
+        payload = (self.live_videos if live_video else self.remote_payloads).get(remote_asset_id)
         if payload is None:
             raise PermanentAssetError(f"Asset not found: {remote_asset_id}", http_status=404)
 
@@ -286,6 +307,7 @@ class MockFaultInjectionBackend:
         # Simulate interrupted stream after partial_bytes to verify Range resume
         if rule and rule.error_type == "partial_download":
             cut = min(rule.partial_bytes, len(remaining))
+            await self.bandwidth.wait_async(cut)
             with open(part_target_path, mode) as fh:
                 fh.write(remaining[:cut])
             written += cut
@@ -296,6 +318,7 @@ class MockFaultInjectionBackend:
         with open(part_target_path, mode) as fh:
             for offset in range(0, len(remaining), MOCK_CHUNK_SIZE):
                 chunk = remaining[offset : offset + MOCK_CHUNK_SIZE]
+                await self.bandwidth.wait_async(len(chunk))
                 fh.write(chunk)
                 written += len(chunk)
                 if on_progress:

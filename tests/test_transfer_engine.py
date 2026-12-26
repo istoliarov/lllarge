@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from lllarge.backends.base import UploadResult
 from lllarge.backends.mock import FaultRule, MockFaultInjectionBackend
 from lllarge.config import UserSettings
 from lllarge.db.store import StateStore
@@ -358,3 +359,262 @@ async def test_pause_cancel_max_retries_and_event_bus(
     assert store.get_job(j2.id).status == "paused"  # type: ignore[union-attr]
     await slow_eng.cancel_job(j2.id)
     assert store.get_job(j2.id).status == "cancelled"  # type: ignore[union-attr]
+
+
+async def test_download_conflicts_preserve_all_originals(store: StateStore, tmp_path: Path):
+    be = MockFaultInjectionBackend()
+    dest = tmp_path / "downloads"
+    dest.mkdir()
+    (dest / "img.jpg").write_bytes(b"old")
+    (dest / "a.mov.lllarge.part").write_bytes(b"unrelated partial")
+    names = ["img.jpg", "IMG.jpg", "img.jpg", "a.mov", "../outside.jpg", r"..\other.jpg"]
+    assets = [
+        be.seed_remote_asset(asset_id=str(i), filename=name, payload=b"x" * (i + 1))
+        for i, name in enumerate(names)
+    ]
+    store.upsert_remote_assets("mock", assets)
+    settings = UserSettings(concurrency=3, prevent_sleep=False)
+    job, summary = run_download_dry_run(
+        store=store, service="mock", target_dir=dest, settings=settings
+    )
+    assert summary.to_transfer_count == len(assets)
+    engine = TransferEngine(store=store, backend=be, events=EventBus(), settings=settings)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    assert (dest / "img.jpg").read_bytes() == b"old"
+    assert (dest / "a.mov.lllarge.part").read_bytes() == b"unrelated partial"
+    for item in store.list_items(job.id).items:
+        assert item.status == "completed"
+        target = Path(item.primary_path)
+        assert target.resolve().parent == dest
+        assert target.read_bytes() == be.remote_payloads[item.remote_asset_id]
+
+
+async def test_file_created_after_planning_is_not_overwritten(store: StateStore, tmp_path: Path):
+    be = MockFaultInjectionBackend()
+    asset = be.seed_remote_asset(asset_id="1", filename="a.jpg", payload=b"new")
+    store.upsert_remote_assets("mock", [asset])
+    settings = UserSettings(prevent_sleep=False)
+    job, _ = run_download_dry_run(
+        store=store, service="mock", target_dir=tmp_path, settings=settings
+    )
+    (tmp_path / "a.jpg").write_bytes(b"old")
+    engine = TransferEngine(store=store, backend=be, events=EventBus(), settings=settings)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    assert (tmp_path / "a.jpg").read_bytes() == b"old"
+    assert store.get_job(job.id).failed_items == 1
+
+
+@pytest.mark.parametrize("result", [
+    UploadResult(remote_asset_id="remote", verified=False),
+    UploadResult(remote_asset_id="", verified=True),
+    UploadResult(remote_asset_id="remote", remote_size_bytes=1),
+])
+async def test_unconfirmed_upload_cannot_poison_dedup(
+    store: StateStore, tmp_path: Path, result: UploadResult
+):
+    class UnconfirmedBackend(MockFaultInjectionBackend):
+        async def upload_file(self, source_path, *, on_progress=None):
+            return result
+
+    source = tmp_path / "img.jpg"
+    source.write_bytes(b"data")
+    settings = UserSettings(prevent_sleep=False)
+    job, _ = run_upload_dry_run(
+        store=store, service="mock", sources=[source], settings=settings
+    )
+    engine = TransferEngine(
+        store=store, backend=UnconfirmedBackend(), events=EventBus(), settings=settings
+    )
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    assert store.get_job(job.id).failed_items == 1
+    _, again = run_upload_dry_run(
+        store=store, service="mock", sources=[source], settings=settings
+    )
+    assert again.to_transfer_count == 1
+
+
+async def test_cancel_drains_only_its_own_workers(store: StateStore, tmp_path: Path):
+    ready, release = asyncio.Event(), asyncio.Event()
+    claimed = []
+
+    class BlockingBackend(MockFaultInjectionBackend):
+        async def upload_file(self, source_path, *, on_progress=None):
+            claimed.append(source_path.name)
+            if len(claimed) == 4:
+                ready.set()
+            await release.wait()
+            return await super().upload_file(source_path, on_progress=on_progress)
+
+    settings = UserSettings(concurrency=2, prevent_sleep=False)
+    engine = TransferEngine(store=store, backend=BlockingBackend(), events=EventBus(),
+                            settings=settings)
+    assert engine._compute_backoff(1, 600) == 600
+    jobs = []
+    for prefix in ("first", "second"):
+        folder = tmp_path / prefix
+        folder.mkdir()
+        for index in range(3):
+            (folder / f"{prefix}{index}.jpg").write_bytes(bytes([index]))
+        job, _ = run_upload_dry_run(
+            store=store, service="mock", sources=[folder], settings=settings
+        )
+        jobs.append(job.id)
+        await engine.start_job(job.id)
+    await asyncio.wait_for(ready.wait(), timeout=3)
+    cancel = asyncio.create_task(engine.cancel_job(jobs[0]))
+    await asyncio.sleep(0)
+    release.set()
+    await cancel
+    await engine.wait_job(jobs[1], timeout=3)
+    assert store.get_job(jobs[0]).status == "cancelled"
+    assert store.get_job(jobs[0]).completed_items == 2
+    assert store.get_job(jobs[1]).completed_items == 3
+    assert len(claimed) == len(set(claimed)) == 5
+
+
+async def test_download_rejects_corrupt_bytes_and_foreign_partial(
+    store: StateStore, tmp_path: Path
+):
+    be = MockFaultInjectionBackend()
+    assets = [
+        be.seed_remote_asset(asset_id=n, filename=n, payload=b"good")
+        for n in ("wrong.jpg", "other.jpg")
+    ]
+    store.upsert_remote_assets("mock", assets)
+    be.remote_payloads["wrong.jpg"] = b"oops"
+    settings = UserSettings(prevent_sleep=False)
+    job, _ = run_download_dry_run(
+        store=store, service="mock", target_dir=tmp_path, settings=settings
+    )
+    part = tmp_path / "other.jpg.lllarge.part"
+    part.write_bytes(b"prefix")
+    engine = TransferEngine(store=store, backend=be, events=EventBus(), settings=settings,
+                            max_retries=1)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=3)
+    assert store.get_job(job.id).failed_items == 2
+    assert part.read_bytes() == b"prefix"
+    assert not (tmp_path / "other.jpg").exists()
+    assert not (tmp_path / "wrong.jpg").exists()
+
+
+async def test_worker_progress_wakes_subscriber():
+    bus = EventBus()
+    stream = bus.subscribe()
+    pending = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0)
+    await asyncio.to_thread(bus.publish, "item_progress", {"bytes_done": 123})
+    assert "123" in await asyncio.wait_for(pending, timeout=2)
+    await stream.aclose()
+
+
+def _synthetic_engine(store, backend):
+    return TransferEngine(
+        store=store, backend=backend, events=EventBus(),
+        settings=UserSettings(concurrency=1, prevent_sleep=False),
+        base_backoff_sec=0.01, health_poll_sec=0.01,
+    )
+
+
+async def test_retry_only_unconfirmed_live_video(store: StateStore, tmp_path: Path):
+    still, movie = tmp_path / "sample.heic", tmp_path / "sample.mov"
+    still.write_bytes(b"synthetic-still")
+    movie.write_bytes(b"synthetic-movie")
+    backend = MockFaultInjectionBackend(authenticated=True)
+    backend.add_fault(movie.name, FaultRule(error_type="permanent", times=1))
+    job, _ = run_upload_dry_run(
+        store=store, sources=[still, movie], service="mock", settings=UserSettings()
+    )
+    engine = _synthetic_engine(store, backend)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    failed = store.list_items(job.id, tab="quarantine").items[0]
+    assert failed.remote_asset_id and not failed.companion_remote_asset_id
+
+    restarted = _synthetic_engine(store, backend)
+    assert await restarted.retry_failed(job.id) == 1
+    await restarted.wait_job(job.id, timeout=5)
+    pair = store.list_items(job.id, tab="queue").items[0]
+    assert pair.status == "completed" and pair.remote_asset_id == failed.remote_asset_id
+    assert pair.companion_remote_asset_id and pair.companion_remote_asset_id != pair.remote_asset_id
+    assert backend.upload_calls == [still.name, movie.name, movie.name]
+    assert (still.read_bytes(), movie.read_bytes()) == (b"synthetic-still", b"synthetic-movie")
+
+
+async def test_live_export_conflict_resume_and_dedup(store: StateStore, tmp_path: Path):
+    backend = MockFaultInjectionBackend(authenticated=True)
+    still, video = b"synthetic-frame", bytes(range(256)) * 40
+    asset = backend.seed_remote_asset(
+        asset_id="live", filename="frame.HEIC", payload=still, live_video=video
+    )
+    # Simulate opaque resource versions instead of comparable SHA-256.
+    asset.checksum, asset.live_video_checksum = "image-v1", "mov-v1"
+    store.upsert_remote_assets("mock", [asset])
+    backend.add_fault("live:video", FaultRule(error_type="partial_download", partial_bytes=200))
+    folder = tmp_path / "dest"
+    folder.mkdir()
+    conflict = folder / "frame.MOV"
+    conflict.write_bytes(b"x" * len(video))
+
+    account_key = (await backend.get_auth_state()).account_key
+
+    def plan(account=account_key, mode="pair"):
+        return run_download_dry_run(
+            store=store, service="mock", target_dir=folder,
+            settings=UserSettings(live_photo_mode=mode), account_key=account,
+        )
+
+    job, summary = plan()
+    assert store.remote_hash_coverage("mock", account_key) == (1, 1)
+    assert summary.discovered_files == summary.to_transfer_count == 2
+    assert summary.live_photo_pairs == 1 and summary.to_transfer_bytes == len(still) + len(video)
+    engine = _synthetic_engine(store, backend)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    assert store.get_job(job.id).completed_items == 2
+    assert backend.download_calls == [("live", 0), ("live:video", 0), ("live:video", 200)]
+    assert conflict.read_bytes() == b"x" * len(video)
+    photo, movie = folder / "frame (1).HEIC", folder / "frame (1).MOV"
+    assert photo.read_bytes() == still and movie.read_bytes() == video
+    assert not list(folder.glob("*.part"))
+    assert plan()[1].local_db_duplicate_count == 2
+    assert store.remote_hash_coverage("mock", account_key) == (1, 0)
+    assert store.remote_hash_coverage("mock", "other") == (1, 1)
+    assert plan("other")[1].local_db_duplicate_count == 0
+    assert plan(mode="still_only")[1].discovered_files == 1
+
+    def reimport():
+        return run_upload_dry_run(
+            store=store, service="mock", sources=[photo, movie],
+            settings=UserSettings(), account_key=account_key
+        )[1]
+
+    assert reimport().remote_duplicate_count == 1
+    asset.live_video_checksum = "mov-v2"
+    store.upsert_remote_assets("mock", [asset])
+    assert reimport().remote_duplicate_count == 0
+    assert plan()[1].to_transfer_count == 2
+    asset.live_video_checksum = "mov-v1"
+    store.upsert_remote_assets("mock", [asset])
+    movie.write_bytes(b"y" * len(video))
+    assert plan()[1].to_transfer_count == 2
+
+
+async def test_missing_live_video_is_reported(store: StateStore, tmp_path: Path):
+    backend = MockFaultInjectionBackend(authenticated=True)
+    asset = backend.seed_remote_asset(
+        asset_id="still", filename="live.jpg", payload=b"image", is_live_photo=True
+    )
+    store.upsert_remote_assets("mock", [asset])
+    job, _ = run_download_dry_run(
+        store=store, service="mock", target_dir=tmp_path, settings=UserSettings()
+    )
+    engine = _synthetic_engine(store, backend)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    assert (tmp_path / "live.jpg").read_bytes() == b"image"
+    assert not (tmp_path / "live.MOV").exists()
+    assert store.list_items(job.id, tab="quarantine").items[0].item_kind == "live_photo_video"

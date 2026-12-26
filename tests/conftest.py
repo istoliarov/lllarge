@@ -2,12 +2,35 @@
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 
 import pytest
 
 from lllarge.config import AppPaths
 from lllarge.db.store import StateStore
+from lllarge.updater import TokenStore
+
+
+@pytest.fixture(autouse=True)
+def offline_tests(monkeypatch):
+    """A missing fake must never fall back to a live service or OS credentials."""
+    def reject(*args, **kwargs):
+        pytest.fail("Unexpected real network or credential access in an offline test")
+
+    original_connect = socket.socket.connect
+
+    def loopback_only(sock, address):
+        # Windows asyncio creates a socketpair on loopback for its wake-up pipe.
+        if not isinstance(address, tuple) or address[0] not in ("127.0.0.1", "::1"):
+            reject()
+        return original_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", loopback_only)
+    monkeypatch.setattr(socket, "getaddrinfo", reject)
+    monkeypatch.setattr("pyicloud.base.get_password_from_keyring", reject)
+    monkeypatch.setattr(TokenStore, "resolve", reject)
+    monkeypatch.setattr(TokenStore, "set_keyring_token", reject)
 
 
 @pytest.fixture

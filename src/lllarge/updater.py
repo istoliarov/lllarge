@@ -53,7 +53,7 @@ class UpdateInfo(BaseModel):
 
 def parse_semver(version: str) -> tuple[int, int, int]:
     """Parse SemVer string like 'v0.3.0' or '0.2.2' into (major, minor, patch)."""
-    m = _SEMVER_RE.search(version.strip())
+    m = _SEMVER_RE.fullmatch(version.strip())
     if not m:
         return (0, 0, 0)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
@@ -114,6 +114,7 @@ class TokenStore:
                 text=True,
                 capture_output=True,
                 timeout=3.0,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"},
                 creationflags=creation_flags,
             )
             if proc.returncode != 0:
@@ -157,19 +158,23 @@ def build_windows_apply_script(
     bak_exe = target_exe.with_suffix(".exe.bak")
     content = (
         "@echo off\r\n"
-        "setlocal\r\n"
+        "setlocal DisableDelayedExpansion\r\n"
+        "chcp 65001 >NUL\r\n"
         f'set "PID={pid}"\r\n'
-        f'set "NEW_EXE={new_exe}"\r\n'
-        f'set "TARGET_EXE={target_exe}"\r\n'
-        f'set "BAK_EXE={bak_exe}"\r\n'
-        "for /L %%i in (1,1,40) do (\r\n"
+        f'set "NEW_EXE={str(new_exe).replace("%", "%%")}"\r\n'
+        f'set "TARGET_EXE={str(target_exe).replace("%", "%%")}"\r\n'
+        f'set "BAK_EXE={str(bak_exe).replace("%", "%%")}"\r\n'
+        "for /L %%i in (1,1,20) do (\r\n"
         '  tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL\r\n'
         "  if errorlevel 1 goto :apply\r\n"
-        "  ping -n 1 -w 500 127.0.0.1 >NUL\r\n"
+        "  ping -n 2 127.0.0.1 >NUL\r\n"
         ")\r\n"
+        "exit /b 1\r\n"
         ":apply\r\n"
-        'if exist "%BAK_EXE%" del /F /Q "%BAK_EXE%" >NUL 2>&1\r\n'
+        'if not exist "%NEW_EXE%" exit /b 1\r\n'
+        'if exist "%BAK_EXE%" exit /b 1\r\n'
         'move /Y "%TARGET_EXE%" "%BAK_EXE%" >NUL 2>&1\r\n'
+        "if errorlevel 1 exit /b 1\r\n"
         'move /Y "%NEW_EXE%" "%TARGET_EXE%" >NUL 2>&1\r\n'
         "if errorlevel 1 (\r\n"
         '  if exist "%BAK_EXE%" move /Y "%BAK_EXE%" "%TARGET_EXE%" >NUL 2>&1\r\n'
@@ -179,7 +184,7 @@ def build_windows_apply_script(
         'start "" "%TARGET_EXE%"\r\n'
         'del /F /Q "%~f0" >NUL 2>&1\r\n'
     )
-    script_path.write_text(content, encoding="utf-8")
+    script_path.write_text(content, encoding="utf-8", newline="")
     return script_path
 
 
@@ -234,9 +239,12 @@ class GitHubUpdater:
         return self.get_status()
 
     async def check_for_updates(self) -> UpdateInfo:
+        if self.last_info.state in ("downloading", "applying"):
+            return self.last_info
+        self.last_info = UpdateInfo(
+            current_version=self.current_version, state="checking", is_frozen=self._is_frozen
+        )
         token, source = await asyncio.to_thread(self.token_store.resolve)
-        self.last_info.state = "checking"
-        self.last_info.error = None
         self.last_info.token_configured = bool(token)
         self.last_info.token_source = source
 
@@ -244,9 +252,9 @@ class GitHubUpdater:
         try:
             async with self._client_factory(timeout=20.0, follow_redirects=True) as client:
                 resp = await client.get(url, headers=self._headers(token))
-        except Exception as exc:
+        except Exception:
             self.last_info.state = "error"
-            self.last_info.error = f"Не удалось подключиться к GitHub: {exc}"
+            self.last_info.error = "Не удалось подключиться к GitHub."
             return self.last_info
 
         now = datetime.now(UTC).isoformat(timespec="seconds")
@@ -272,24 +280,22 @@ class GitHubUpdater:
             return self.last_info
 
         data: dict[str, Any] = resp.json()
-        tag = str(data.get("tag_name") or "").lstrip("v")
+        tag = str(data.get("tag_name") or "").removeprefix("v")
         assets = data.get("assets") or []
 
         exe_asset = next(
-            (a for a in assets if str(a.get("name", "")).lower().endswith("-windows-x64.exe")),
+            (a for a in assets if a.get("name") == f"lllarge-v{tag}-windows-x64.exe"),
             None,
         )
-        if exe_asset is None:
-            exe_asset = next(
-                (a for a in assets if str(a.get("name", "")).lower().endswith(".exe")),
-                None,
-            )
         sum_asset = next(
             (a for a in assets if str(a.get("name", "")).upper() == "SHA256SUMS.TXT"),
             None,
         )
 
-        avail = bool(tag and is_newer_version(tag, self.current_version))
+        avail = bool(
+            not data.get("draft") and not data.get("prerelease")
+            and is_newer_version(tag, self.current_version)
+        )
         self.last_info = UpdateInfo(
             current_version=self.current_version,
             latest_version=tag or None,
@@ -323,24 +329,35 @@ class GitHubUpdater:
         if not info.update_available or not info.asset_api_url or not info.asset_name:
             raise PermanentAssetError("Нет доступного обновления для скачивания.")
 
-        token, _ = await asyncio.to_thread(self.token_store.resolve)
+        if self.last_info.state in ("downloading", "applying"):
+            raise PermanentAssetError("Обновление уже запущено.")
         self.last_info.state = "downloading"
         self.last_info.error = None
+        self.last_info.downloaded_path = None
 
         expected_sha: str | None = None
         part_path = self.updates_dir / f"{info.asset_name}.part"
         final_path = self.updates_dir / info.asset_name
 
         try:
+            asset_prefix = re.escape(f"https://api.github.com/repos/{self.repo}/releases/assets/")
+            if not info.checksum_api_url:
+                raise PermanentAssetError("Релиз не содержит SHA256SUMS.txt для проверки SHA-256.")
+            if not all(
+                re.fullmatch(asset_prefix + r"[0-9]+", url)
+                for url in (info.asset_api_url, info.checksum_api_url)
+            ):
+                raise PermanentAssetError("Некорректная ссылка на файл релиза GitHub.")
+            token, _ = await asyncio.to_thread(self.token_store.resolve)
             async with self._client_factory(timeout=180.0, follow_redirects=True) as client:
-                # 1. Download SHA256SUMS.txt if present in release
-                if info.checksum_api_url:
-                    r_sum = await client.get(
-                        info.checksum_api_url,
-                        headers=self._headers(token, accept="application/octet-stream"),
-                    )
-                    if r_sum.status_code == 200:
-                        expected_sha = parse_sha256sums(r_sum.text, info.asset_name)
+                r_sum = await client.get(
+                    info.checksum_api_url,
+                    headers=self._headers(token, accept="application/octet-stream"),
+                )
+                if r_sum.status_code == 200:
+                    expected_sha = parse_sha256sums(r_sum.text, info.asset_name)
+                if not expected_sha:
+                    raise PermanentAssetError("Не удалось получить SHA-256 для файла обновления.")
 
                 # 2. Stream-download the binary asset via API URL (works for private repos!)
                 hasher = hashlib.sha256()
@@ -352,7 +369,7 @@ class GitHubUpdater:
                     info.asset_api_url,
                     headers=self._headers(token, accept="application/octet-stream"),
                 ) as resp:
-                    if resp.status_code >= 400:
+                    if resp.status_code != 200:
                         raise TransientNetworkError(
                             f"Ошибка скачивания релиза (HTTP {resp.status_code}).",
                             http_status=resp.status_code,
@@ -370,21 +387,25 @@ class GitHubUpdater:
                                 on_progress(done, max(total, done))
 
             actual_sha = hasher.hexdigest().lower()
-            if expected_sha and actual_sha != expected_sha:
-                part_path.unlink(missing_ok=True)
+            if actual_sha != expected_sha:
                 raise PermanentAssetError(
                     f"Контрольная сумма SHA-256 не совпала (ожидалось {expected_sha[:12]}…, "
                     f"получено {actual_sha[:12]}…)."
                 )
 
+            if not done or (total and total != done):
+                raise PermanentAssetError("Размер файла обновления не совпадает с ожидаемым.")
             os.replace(part_path, final_path)
             self.last_info.state = "ready"
             self.last_info.downloaded_path = str(final_path)
             return final_path
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
             part_path.unlink(missing_ok=True)
             self.last_info.state = "error"
-            self.last_info.error = str(exc)
+            self.last_info.error = (
+                str(exc) if isinstance(exc, (PermanentAssetError, TransientNetworkError))
+                else "Ошибка скачивания обновления."
+            )
             raise
 
     def launch_self_replace(self, downloaded_exe: Path) -> bool:

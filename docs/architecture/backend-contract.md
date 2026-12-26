@@ -39,6 +39,9 @@ class RemoteAsset:
     checksum: str | None
     created_at: str | None
     media_type: str  # 'photo' | 'video' | 'live_photo' | 'file'
+    is_live_photo: bool = False
+    live_video_size_bytes: int | None = None
+    live_video_checksum: str | None = None
 
 
 @dataclass(slots=True)
@@ -47,10 +50,12 @@ class UploadResult:
     verified: bool
     remote_checksum: str | None = None
     remote_size_bytes: int | None = None
+    companion_remote_asset_id: str | None = None
 
 
 class CloudBackend(Protocol):
     service_name: str  # 'icloud_photos' | 'icloud_drive' | 'mock'
+    bandwidth: BandwidthLimiter
 
     # --- 1. Авторизация и сессия ---
     async def get_auth_state(self) -> AuthState: ...
@@ -75,6 +80,8 @@ class CloudBackend(Protocol):
         video_path: Path,
         *,
         content_identifier: str | None = None,
+        confirmed_still_id: str | None = None,
+        on_still_confirmed: Callable[[str], None] | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult: ...
 
@@ -85,6 +92,8 @@ class CloudBackend(Protocol):
         part_target_path: Path,
         *,
         resume_offset: int = 0,
+        live_video: bool = False,
+        expected_fingerprint: str | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> int: ...
 
@@ -92,6 +101,8 @@ class CloudBackend(Protocol):
     async def verify_asset(self, remote_asset_id: str) -> RemoteAsset | None: ...
     async def health_check(self) -> bool: ...
 ```
+
+Один экземпляр `BandwidthLimiter` распределяет заданное число байтов в секунду между потоками. Адаптер iCloud читает тело запроса блоками до 64 КиБ. Для скачивания он запрашивает `original` или `original_video` и сверяет идентификатор версии до записи. Для отправки пары вызывается `on_still_confirmed` после подтверждения первого файла. При наличии `confirmed_still_id` отправляется только MOV.
 
 ---
 
@@ -109,6 +120,10 @@ class CloudBackend(Protocol):
 ---
 
 ## Правило потоковой передачи (Zero-Copy Contract)
+
+Критерии подтверждения передачи описаны в [ADR-0005](../adr/0005-transfer-confirmation.md). Для загрузки обязательны `verified=True`, непустой `remote_asset_id` и совпадающий `remote_size_bytes`. Для пары проверяется каждый ответ Apple, затем передаётся суммарный размер. Отсутствие ответа после регистрации файла требует сверки пользователем.
+
+При докачке ответ `206` должен подтверждать запрошенное смещение и конечный размер в `Content-Range`. Ответ `200` запускает запись с начала. Ошибочный диапазон, обрыв потока или несоответствие длины приводят к повтору. Пауза и отмена прекращают выдачу новых файлов и ждут завершения уже начатых операций.
 
 Для всех реализаций `upload_file` и `upload_live_photo_pair` действует инвариант:
 

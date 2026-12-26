@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import random
+import re
+import stat
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from lllarge.backends.base import CloudBackend
+from lllarge.backends.base import CloudBackend, UploadResult
 from lllarge.config import UserSettings
 from lllarge.db.store import StateStore, utc_now_iso
 from lllarge.engine.events import EventBus
@@ -23,8 +26,9 @@ from lllarge.errors import (
     format_error,
 )
 from lllarge.models import ItemRecord
-from lllarge.platform.paths import to_os_path
+from lllarge.platform.paths import download_filename, normalize_path_key, to_os_path
 from lllarge.platform.power import SleepInhibitor
+from lllarge.scanner.metadata import compute_sha256_streaming
 
 logger = logging.getLogger("lllarge.engine")
 
@@ -54,6 +58,7 @@ class TransferEngine:
     ) -> None:
         self.store = store
         self.backend = backend
+        self.backend.bandwidth.configure(settings.speed_limit_mbps)
         self.events = events
         self.settings = settings
         self.max_retries = max_retries
@@ -66,9 +71,11 @@ class TransferEngine:
         self._cancel_flags: dict[str, bool] = {}
         self._runtime_stats: dict[str, dict[str, Any]] = {}
         self._sleep_guard = SleepInhibitor(enabled=settings.prevent_sleep)
+        self._rate_limited_until = 0.0
 
     def update_settings(self, settings: UserSettings) -> None:
         self.settings = settings
+        self.backend.bandwidth.configure(settings.speed_limit_mbps)
         self._sleep_guard.enabled = settings.prevent_sleep
         if not settings.prevent_sleep:
             self._sleep_guard.release()
@@ -80,12 +87,35 @@ class TransferEngine:
         task = self._tasks.get(job_id)
         return task is not None and not task.done()
 
-    async def start_job(self, job_id: str) -> None:
+    def has_running_jobs(self) -> bool:
+        return any(not task.done() for task in self._tasks.values())
+
+    async def _validate_account(self, job_id: str) -> None:
         job = self.store.get_job(job_id)
         if job is None:
             raise KeyError(f"Job not found: {job_id}")
+        if job.service != self.backend.service_name:
+            raise ValueError("Эта задача создана для другого сервиса.")
+        account_key = json.loads(job.config_json).get("account_key")
+        if not account_key:
+            return
+        auth = await self.backend.get_auth_state()
+        if not auth.authenticated or auth.account_key != account_key:
+            raise ValueError("Войдите в аккаунт, для которого была создана задача.")
+        if (
+            job.direction == "upload" and job.status == "ready" and auth.quota
+            and job.transfer_bytes > auth.quota.available_bytes
+        ):
+            raise ValueError("Недостаточно места в iCloud. Уменьшите объём или освободите место.")
+
+    async def start_job(self, job_id: str) -> None:
+        await self._validate_account(job_id)
         if self.is_running(job_id):
             return
+        job = self.store.get_job(job_id)
+        assert job is not None
+        if job.status not in ("ready", "paused", "paused_auth", "completed"):
+            raise ValueError("Эту задачу сейчас нельзя запустить.")
 
         stop_ev = asyncio.Event()
         self._stop_flags[job_id] = stop_ev
@@ -108,7 +138,7 @@ class TransferEngine:
     async def wait_job(self, job_id: str, timeout: float | None = None) -> None:
         task = self._tasks.get(job_id)
         if task is not None:
-            await asyncio.wait_for(task, timeout=timeout)
+            await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
 
     async def pause_job(self, job_id: str) -> None:
         stop_ev = self._stop_flags.get(job_id)
@@ -116,10 +146,9 @@ class TransferEngine:
             stop_ev.set()
         task = self._tasks.get(job_id)
         if task is not None and not task.done():
-            try:
-                await asyncio.wait_for(task, timeout=5.0)
-            except TimeoutError:
-                task.cancel()
+            # Cancelling an asyncio wrapper does not stop a synchronous iCloud
+            # transfer running in a thread. Drain claimed files before resuming.
+            await asyncio.shield(task)
         job = self.store.get_job(job_id)
         if job and job.status not in ("completed", "cancelled", "paused_auth"):
             self.store.update_job_status(job_id, "paused")
@@ -132,32 +161,32 @@ class TransferEngine:
             stop_ev.set()
         task = self._tasks.get(job_id)
         if task is not None and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            await asyncio.shield(task)
         self.store.update_job_status(job_id, "cancelled")
         self.events.publish("job_status", {"job_id": job_id, "status": "cancelled"})
 
     async def retry_failed(self, job_id: str, item_ids: list[int] | None = None) -> int:
+        await self._validate_account(job_id)
         count = self.store.requeue_failed_items(job_id, item_ids)
         if count > 0 and not self.is_running(job_id):
             await self.start_job(job_id)
         return count
 
-    async def resume_paused_auth_jobs(self) -> list[str]:
+    async def resume_paused_auth_jobs(self, account_key: str | None = None) -> list[str]:
         """Automatically resume any jobs that paused waiting for 2FA."""
         resumed: list[str] = []
         for job in self.store.list_jobs():
-            if job.status == "paused_auth":
+            if (
+                job.status == "paused_auth"
+                and job.service == self.backend.service_name
+                and json.loads(job.config_json).get("account_key") == account_key
+            ):
                 await self.start_job(job.id)
                 resumed.append(job.id)
         return resumed
 
     async def shutdown(self) -> None:
-        for jid in list(self._tasks.keys()):
-            await self.pause_job(jid)
+        await asyncio.gather(*(self.pause_job(jid) for jid in self._tasks if self.is_running(jid)))
         self._sleep_guard.release()
 
     # ------------------------------------------------------------------
@@ -165,7 +194,7 @@ class TransferEngine:
     # ------------------------------------------------------------------
     def _compute_backoff(self, retry_count: int, retry_after: float | None = None) -> float:
         if retry_after is not None and retry_after > 0:
-            return min(retry_after, self.max_backoff_sec)
+            return retry_after
         exp = self.base_backoff_sec * (2 ** max(0, retry_count - 1))
         jitter = random.uniform(0.0, min(0.25 * exp, 1.0)) if self.base_backoff_sec > 0 else 0.0
         return min(exp + jitter, self.max_backoff_sec)
@@ -190,7 +219,9 @@ class TransferEngine:
             nonlocal auth_paused
             async with sem:
                 try:
-                    await self._transfer_single_item(job_id, direction, item, stop_ev)
+                    await self._transfer_single_item(
+                        job_id, direction, item, job.target_root
+                    )
                 except AuthExpiredError as exc:
                     auth_paused = True
                     fmt = format_error(exc)
@@ -211,6 +242,14 @@ class TransferEngine:
 
         try:
             while not stop_ev.is_set():
+                # Throttling applies to new requests too, including other queued files.
+                remaining = self._rate_limited_until - time.monotonic()
+                if remaining > 0:
+                    try:
+                        await asyncio.wait_for(stop_ev.wait(), timeout=remaining)
+                    except TimeoutError:
+                        pass
+                    continue
                 async with claim_lock:
                     item = self.store.get_next_runnable_item(job_id)
                     if item is not None:
@@ -252,7 +291,7 @@ class TransferEngine:
                         pass
                     # If network was marked offline, probe health before retrying
                     if self._runtime_stats[job_id].get("network_state") == "offline":
-                        if await self.backend.health_check():
+                        if not stop_ev.is_set() and await self.backend.health_check():
                             self._runtime_stats[job_id]["network_state"] = "online"
                             self.events.publish("network_online", {"job_id": job_id})
                     continue
@@ -274,9 +313,12 @@ class TransferEngine:
                 self.store.update_job_status(job_id, "completed")
                 self.events.publish("job_status", {"job_id": job_id, "status": "completed"})
         except asyncio.CancelledError:
-            self.store.recover_interrupted_jobs()
+            stop_ev.set()
+            await asyncio.gather(*active_tasks, return_exceptions=True)
+            self.store.recover_interrupted_jobs(job_id)
             raise
         finally:
+            self._runtime_stats[job_id].update(current_file=None, speed_bps=0.0)
             if not any(self.is_running(jid) for jid in self._tasks if jid != job_id):
                 self._sleep_guard.release()
 
@@ -285,7 +327,7 @@ class TransferEngine:
         job_id: str,
         direction: str,
         item: ItemRecord,
-        stop_ev: asyncio.Event,
+        target_root: str,
     ) -> None:
         started_at = utc_now_iso()
         t0 = time.monotonic()
@@ -319,6 +361,23 @@ class TransferEngine:
         try:
             if direction == "upload":
                 result = await self._execute_upload(item, _on_progress)
+                if (
+                    not result.verified
+                    or not result.remote_asset_id.strip()
+                    or (
+                        item.item_kind == "live_photo_pair" and not result.companion_remote_asset_id
+                    )
+                    or result.remote_size_bytes != item.total_size_bytes
+                    or (
+                        result.remote_checksum and item.sha256
+                        and re.fullmatch(r"[0-9a-fA-F]{64}", result.remote_checksum)
+                        and result.remote_checksum.lower() != item.sha256
+                    )
+                ):
+                    raise PermanentAssetError(
+                        "Unconfirmed upload or metadata mismatch",
+                        user_message="Загрузка не подтверждена. Проверьте оригинал в облаке.",
+                    )
                 self.store.update_item_status(
                     item.id, "verifying", remote_asset_id=result.remote_asset_id
                 )
@@ -326,20 +385,13 @@ class TransferEngine:
                     item.id,
                     "completed",
                     remote_asset_id=result.remote_asset_id,
+                    companion_remote_asset_id=result.companion_remote_asset_id,
                     clear_error=True,
                 )
             else:
-                written = await self._execute_download(item, _on_progress)
+                written = await self._execute_download(item, _on_progress, Path(target_root))
                 bytes_done_ref[0] = written
                 self.store.update_item_status(item.id, "completed", clear_error=True)
-
-            # Optional bandwidth pacing after item if speed limit configured
-            if self.settings.speed_limit_mbps and bytes_done_ref[0] > 0:
-                limit_bps = self.settings.speed_limit_mbps * 1024 * 1024
-                min_dur = bytes_done_ref[0] / limit_bps
-                elapsed = time.monotonic() - t0
-                if min_dur > elapsed and not stop_ev.is_set():
-                    await asyncio.sleep(min(min_dur - elapsed, 5.0))
 
             self.store.record_attempt(
                 item_id=item.id,
@@ -403,6 +455,10 @@ class TransferEngine:
                 )
             else:
                 delay = self._compute_backoff(attempt_no, retry_after=retry_after)
+                if isinstance(exc, RateLimitError):
+                    self._rate_limited_until = max(
+                        self._rate_limited_until, time.monotonic() + delay
+                    )
                 next_at = (datetime.now(UTC) + timedelta(seconds=delay)).isoformat(
                     timespec="milliseconds"
                 )
@@ -429,7 +485,7 @@ class TransferEngine:
                     },
                 )
 
-        except (PermanentAssetError, Exception) as exc:
+        except Exception as exc:
             fmt = format_error(exc)
             self.store.record_attempt(
                 item_id=item.id,
@@ -459,45 +515,105 @@ class TransferEngine:
                 },
             )
 
-    async def _execute_upload(self, item: ItemRecord, on_progress: Any) -> Any:
+    async def _execute_upload(self, item: ItemRecord, on_progress: Any) -> UploadResult:
         primary = Path(item.primary_path)
-        if not to_os_path(primary).exists():
-            raise PermanentAssetError(f"Missing local file: {primary}")
-        if item.item_kind == "live_photo_pair" and item.companion_path:
+        sources = [(primary, item.sha256)]
+        if item.item_kind == "live_photo_pair":
+            if not item.companion_path:
+                raise PermanentAssetError("Missing Live Photo companion path")
             companion = Path(item.companion_path)
-            if not to_os_path(companion).exists():
-                raise PermanentAssetError(f"Missing Live Photo companion: {companion}")
+            sources.append((companion, item.companion_sha256))
+        for path, expected in sources:
+            info = to_os_path(path).stat()
+            cached = self.store.get_cached_hash(
+                normalize_path_key(path), info.st_size, info.st_mtime_ns
+            )
+            if expected and cached is None:
+                cached = await asyncio.to_thread(compute_sha256_streaming, path)
+            if expected and cached != expected:
+                raise PermanentAssetError(
+                    "Source changed after scan",
+                    user_message="Файл изменился после анализа. Повторите анализ папки.",
+                )
+        if item.item_kind == "live_photo_pair":
             return await self.backend.upload_live_photo_pair(
                 primary,
                 companion,
                 content_identifier=item.content_identifier,
+                confirmed_still_id=item.remote_asset_id,
+                on_still_confirmed=lambda remote_id: self.store.update_item_status(
+                    item.id, "in_progress", remote_asset_id=remote_id
+                ),
                 on_progress=on_progress,
             )
         return await self.backend.upload_file(primary, on_progress=on_progress)
 
-    async def _execute_download(self, item: ItemRecord, on_progress: Any) -> int:
+    async def _execute_download(
+        self, item: ItemRecord, on_progress: Any, target_root: Path
+    ) -> int:
         if not item.remote_asset_id:
             raise PermanentAssetError("Missing remote_asset_id for download item.")
         dest = Path(item.primary_path)
+        if dest.parent.resolve() != target_root or download_filename(dest.name) != dest.name:
+            raise PermanentAssetError("Invalid download target")
         dest.parent.mkdir(parents=True, exist_ok=True)
         part_path = dest.with_name(dest.name + ".lllarge.part")
-        resume_offset = part_path.stat().st_size if part_path.exists() else 0
+        if os.path.lexists(dest):
+            raise PermanentAssetError(
+                "Destination already exists",
+                user_message="Файл уже существует. Повторите анализ для выбора свободного имени.",
+            )
+        try:
+            part_path.touch(exist_ok=False)
+        except FileExistsError:
+            created = False
+        else:
+            created = True
+        part = part_path.lstat()
+        identity = f"{part.st_dev}:{part.st_ino}"
+        if not stat.S_ISREG(part.st_mode) or part.st_nlink != 1 or part_path.is_symlink():
+            raise PermanentAssetError("Unsafe partial file")
+        if created:
+            self.store.remember_download_part(item.id, identity)
+        elif not part.st_ino or not self.store.owns_download_part(item.id, identity):
+            raise PermanentAssetError(
+                "Unknown partial file",
+                user_message="Найдена чужая часть загрузки. Повторите анализ папки.",
+            )
+        resume_offset = part.st_size if part.st_size < item.total_size_bytes else 0
 
         written = await self.backend.download_asset(
             item.remote_asset_id,
             part_path,
             resume_offset=resume_offset,
+            live_video=item.item_kind == "live_photo_video",
+            expected_fingerprint=item.remote_fingerprint,
             on_progress=on_progress,
         )
 
         # Verify expected size when known
-        if item.total_size_bytes > 0 and part_path.stat().st_size != item.total_size_bytes:
+        actual = part_path.stat().st_size
+        if actual != written or not actual or (
+            item.total_size_bytes > 0 and actual != item.total_size_bytes
+        ):
             raise TransientNetworkError(
                 f"Incomplete download: expected {item.total_size_bytes} bytes, "
-                f"got {part_path.stat().st_size}."
+                f"got {actual}."
             )
+        comparable = item.sha256 and re.fullmatch(r"[0-9a-fA-F]{64}", item.sha256)
+        if comparable or item.remote_fingerprint:
+            digest = await asyncio.to_thread(compute_sha256_streaming, part_path)
+            if comparable and item.sha256 and digest != item.sha256.lower():
+                raise TransientNetworkError("Downloaded SHA-256 mismatch")
+            if item.remote_fingerprint and not comparable:
+                self.store.remember_resource_hash(item, actual, digest)
 
         # Atomic rename into final path
+        if os.path.lexists(dest) or not os.path.samestat(part, part_path.lstat()):
+            raise PermanentAssetError(
+                "Download target changed during transfer",
+                user_message="Путь назначения изменился. Повторите анализ папки.",
+            )
         os.replace(to_os_path(part_path), to_os_path(dest))
 
         # Restore original capture timestamp onto file mtime

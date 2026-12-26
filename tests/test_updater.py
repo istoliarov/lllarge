@@ -205,3 +205,36 @@ def test_build_windows_apply_script_contains_safe_swap(tmp_path: Path) -> None:
     assert 'move /Y "%TARGET_EXE%" "%BAK_EXE%"' in text
     assert 'move /Y "%NEW_EXE%" "%TARGET_EXE%"' in text
     assert 'start "" "%TARGET_EXE%"' in text
+    assert "exit /b 1\n:apply" in text
+    assert b"\r\r\n" not in script.read_bytes()
+
+
+@pytest.mark.parametrize("problem", ["missing", "unavailable", "malformed", "other", "wrong_url"])
+async def test_no_install_without_matching_checksum(tmp_path: Path, problem: str):
+    name = "lllarge-v9.0.0-windows-x64.exe"
+    assets_url = "https://api.github.com/repos/example/app/releases/assets/"
+    calls = []
+
+    def handle(request: httpx.Request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("/latest"):
+            assets = [{"name": name, "url": assets_url + "1", "size": 8}]
+            if problem != "missing":
+                url = "https://example.invalid/sums" if problem == "wrong_url" else assets_url + "2"
+                assets.append({"name": "SHA256SUMS.txt", "url": url})
+            return httpx.Response(200, json={"tag_name": "v9.0.0", "assets": assets})
+        if problem == "unavailable":
+            return httpx.Response(404)
+        if problem == "malformed":
+            return httpx.Response(200, text="invalid checksum")
+        return httpx.Response(200, text="0" * 64 + "  other.exe")
+
+    updater = GitHubUpdater(
+        repo="example/app", updates_dir=tmp_path, token_store=_MemTokenStore(),
+        client_factory=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kw),
+    )
+    with pytest.raises(PermanentAssetError):
+        await updater.download_update()
+    assert updater.last_info.state == "error"
+    assert not any(c.endswith(("/1", "/sums")) for c in calls)
+    assert list(tmp_path.iterdir()) == []

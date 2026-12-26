@@ -21,7 +21,7 @@ def _make_client(tmp_path: Path, backend: MockFaultInjectionBackend | None = Non
         session_token="test-secret-token",
         engine_kwargs={"base_backoff_sec": 0.01, "health_poll_sec": 0.01},
     )
-    return app, TestClient(app), be
+    return app, TestClient(app, base_url="http://127.0.0.1"), be
 
 
 def test_security_token_and_ui_serving(tmp_path: Path) -> None:
@@ -32,6 +32,9 @@ def test_security_token_and_ui_serving(tmp_path: Path) -> None:
         r_ui = client.get("/")
         assert r_ui.status_code == 200
         assert "test-secret-token" in r_ui.text
+        assert r_ui.headers["cache-control"] == "no-store"
+        assert "frame-ancestors 'none'" in r_ui.headers["content-security-policy"]
+        assert client.get("/", headers={"Host": "example.invalid"}).status_code == 400
         assert 'id="app-boot-splash"' in r_ui.text
         assert 'class="m3-scroll-area"' in r_ui.text
         assert 'id="scale-dec"' in r_ui.text
@@ -53,6 +56,15 @@ def test_security_token_and_ui_serving(tmp_path: Path) -> None:
         data = r_ok.json()
         assert data["temp_upload_bytes"] == 0
         assert data["thumbnail_cache_bytes"] == 0
+
+
+def test_demo_never_checks_github_or_uses_credentials(tmp_path: Path):
+    _, client, _ = _make_client(tmp_path)
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    with client:
+        assert client.get("/api/updates/status", headers=headers).json()["state"] == "disabled"
+        for route in ("check", "install", "token"):
+            assert client.post(f"/api/updates/{route}", headers=headers, json={}).status_code == 409
 
 
 def test_auth_login_2fa_remote_browse_and_download_flow(tmp_path: Path) -> None:
@@ -254,7 +266,7 @@ def test_updates_api_endpoints(tmp_path: Path) -> None:
         session_token="upd-token",
     )
     hdr = {"X-LLLarge-Token": "upd-token"}
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         st0 = client.get("/api/updates/status", headers=hdr).json()
         assert st0["token_configured"] is False
 
@@ -269,3 +281,71 @@ def test_updates_api_endpoints(tmp_path: Path) -> None:
         inst = client.post("/api/updates/install", headers=hdr).json()
         assert inst["status"] == "downloaded"
         assert Path(inst["downloaded_path"]).read_bytes() == payload
+
+
+def test_download_filter_literal_search_pagination_and_refresh(tmp_path: Path):
+    backend = MockFaultInjectionBackend()
+    for i in range(110):
+        backend.seed_remote_asset(asset_id=str(i), filename=f"img_{i:03}.jpg", payload=b"test")
+    backend.seed_remote_asset(asset_id="other", filename="imgX109.jpg", payload=b"other")
+    _, client, _ = _make_client(tmp_path, backend)
+    hdr = {"X-LLLarge-Token": "test-secret-token"}
+    with client:
+        assert client.post("/api/remote/sync-index", headers=hdr).json()["indexed"] == 111
+        page = client.get("/api/remote/browse?offset=100", headers=hdr).json()
+        assert len(page["items"]) == 11
+        result = client.post(
+            "/api/jobs/dry-run/download",
+            json={"target_dir": str(tmp_path / "out"), "search": "IMG_109"},
+            headers=hdr,
+        ).json()
+        assert result["discovered_files"] == result["to_transfer_count"] == 1
+        backend.remote_assets.clear()
+        assert client.post("/api/remote/sync-index", headers=hdr).json()["indexed"] == 0
+        assert client.get("/api/remote/browse", headers=hdr).json()["total"] == 0
+
+
+def test_account_change_does_not_resume_or_deduplicate_another_users_jobs(tmp_path: Path):
+    backend = MockFaultInjectionBackend(authenticated=True, require_2fa_on_login=False)
+    app, client, _ = _make_client(tmp_path, backend)
+    hdr = {"X-LLLarge-Token": "test-secret-token"}
+    source = tmp_path / "image.jpg"
+    source.write_bytes(b"example")
+    plan = {"paths": [str(source)]}
+    with client:
+        url = "/api/jobs/dry-run/upload"
+        first = client.post(url, headers=hdr, json=plan).json()["job_id"]
+        store = app.state.ctx.store
+        item = store.list_items(first).items[0]
+        store.update_item_status(item.id, "completed", remote_asset_id="cloud-item")
+        store.update_job_status(first, "paused_auth")
+        assert client.post(url, headers=hdr, json=plan).json()["local_db_duplicate_count"] == 1
+        login = client.post(
+            "/api/auth/login", headers=hdr,
+            json={"apple_id": "different@example.invalid", "password": "mock"},
+        )
+        assert login.status_code == 200
+        assert store.get_job(first).status == "paused_auth"
+        assert client.post(f"/api/jobs/{first}/start", headers=hdr).status_code == 409
+        assert client.post(url, headers=hdr, json=plan).json()["to_transfer_count"] == 1
+
+
+def test_upload_requires_login_and_rechecks_quota(tmp_path: Path):
+    backend = MockFaultInjectionBackend(
+        authenticated=True, quota_total=20, quota_used=15
+    )
+    _, client, _ = _make_client(tmp_path, backend)
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    source = tmp_path / "synthetic.jpg"
+    source.write_bytes(b"sample")
+    plan = "/api/jobs/dry-run/upload"
+    with client:
+        summary = client.post(plan, headers=headers, json={"paths": [str(source)]}).json()
+        assert not summary["quota_sufficient"]
+        start = client.post(f"/api/jobs/{summary['job_id']}/start", headers=headers)
+        assert start.status_code == 409 and not backend.upload_calls
+        client.post("/api/auth/logout", headers=headers)
+        assert client.post(plan, headers=headers, json={"paths": [str(source)]}).status_code == 401
+        assert client.post(
+            "/api/jobs/dry-run/download", headers=headers, json={"target_dir": str(tmp_path)}
+        ).status_code == 401

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,8 +11,10 @@ from typing import Any
 
 from lllarge.config import UserSettings
 from lllarge.db.store import StateStore
-from lllarge.models import DryRunSummary, JobRecord, ServiceName
+from lllarge.errors import format_error
+from lllarge.models import DryRunSummary, JobRecord, RemoteAsset, ServiceName
 from lllarge.platform.paths import (
+    download_filename,
     get_free_disk_bytes,
     is_system_junk,
     normalize_filename,
@@ -51,6 +54,9 @@ def _iter_source_files(
     ignore_system_files: bool,
 ) -> list[Path]:
     """Deterministically collect eligible files from folder(s) or individual file paths."""
+    def raise_scan_error(exc: OSError) -> None:
+        raise exc
+
     collected: list[Path] = []
     for src in sources:
         os_src = to_os_path(src)
@@ -63,7 +69,7 @@ def _iter_source_files(
                 continue
             collected.append(src.resolve())
         elif os_src.is_dir():
-            for dirpath, dirnames, filenames in os.walk(os_src):
+            for dirpath, dirnames, filenames in os.walk(os_src, onerror=raise_scan_error):
                 dirnames.sort(key=str.lower)
                 filenames.sort(key=str.lower)
                 for fn in filenames:
@@ -77,123 +83,83 @@ def _iter_source_files(
 
 
 def _group_live_photos(files: list[Path], live_photo_mode: str) -> list[_CandidateUnit]:
-    """Group matching still + .mov Live Photo pairs in the same directory."""
-    if live_photo_mode == "separate":
-        units: list[_CandidateUnit] = []
-        for fp in files:
-            st = to_os_path(fp).stat()
-            units.append(
-                _CandidateUnit(
-                    item_kind="file",
-                    primary_path=fp,
-                    companion_path=None,
-                    filename=normalize_filename(fp.name),
-                    primary_size=st.st_size,
-                    companion_size=0,
-                    total_size=st.st_size,
-                    primary_mtime_ns=st.st_mtime_ns,
-                    companion_mtime_ns=None,
-                )
-            )
-        return units
-
-    by_dir_stem: dict[tuple[str, str], dict[str, Path]] = {}
-    ordered_keys: list[tuple[str, str]] = []
-    standalone: list[Path] = []
-
-    for fp in files:
-        ext = fp.suffix.lower()
-        if ext in IMAGE_LIVE_EXTS or ext in VIDEO_LIVE_EXTS:
-            key = (normalize_path_key(fp.parent), normalize_filename(fp.stem).upper())
-            if key not in by_dir_stem:
-                by_dir_stem[key] = {}
-                ordered_keys.append(key)
-            # Prefer HEIC over JPG if both somehow exist
+    """Within a directory, match explicit Apple identifiers before filename stems."""
+    metadata = [extract_media_metadata(path) for path in files]
+    pairs: dict[int, int] = {}
+    paired_movies: set[int] = set()
+    if live_photo_mode != "separate":
+        by_id: dict[tuple[Path, str], list[int]] = {}
+        by_stem: dict[tuple[Path, str], list[int]] = {}
+        stills: list[int] = []
+        for i, path in enumerate(files):
+            ext = path.suffix.lower()
             if ext in IMAGE_LIVE_EXTS:
-                if "still" not in by_dir_stem[key] or ext in {".heic", ".heif"}:
-                    by_dir_stem[key]["still"] = fp
-            else:
-                by_dir_stem[key]["mov"] = fp
-        else:
-            standalone.append(fp)
+                stills.append(i)
+            elif ext in VIDEO_LIVE_EXTS:
+                if cid := metadata[i].content_identifier:
+                    by_id.setdefault((path.parent, cid), []).append(i)
+                stem = normalize_filename(path.stem).casefold()
+                by_stem.setdefault((path.parent, stem), []).append(i)
 
-    units = []
-    for key in ordered_keys:
-        bucket = by_dir_stem[key]
-        still = bucket.get("still")
-        mov = bucket.get("mov")
-        if still and mov:
-            s_st = to_os_path(still).stat()
-            m_st = to_os_path(mov).stat()
-            if live_photo_mode == "still_only":
-                units.append(
-                    _CandidateUnit(
-                        item_kind="file",
-                        primary_path=still,
-                        companion_path=None,
-                        filename=normalize_filename(still.name),
-                        primary_size=s_st.st_size,
-                        companion_size=0,
-                        total_size=s_st.st_size,
-                        primary_mtime_ns=s_st.st_mtime_ns,
-                        companion_mtime_ns=None,
-                    )
-                )
-            else:
-                units.append(
-                    _CandidateUnit(
-                        item_kind="live_photo_pair",
-                        primary_path=still,
-                        companion_path=mov,
-                        filename=normalize_filename(still.name),
-                        primary_size=s_st.st_size,
-                        companion_size=m_st.st_size,
-                        total_size=s_st.st_size + m_st.st_size,
-                        primary_mtime_ns=s_st.st_mtime_ns,
-                        companion_mtime_ns=m_st.st_mtime_ns,
-                    )
-                )
-        else:
-            fp = still or mov
-            assert fp is not None
-            st = to_os_path(fp).stat()
-            units.append(
-                _CandidateUnit(
-                    item_kind="file",
-                    primary_path=fp,
-                    companion_path=None,
-                    filename=normalize_filename(fp.name),
-                    primary_size=st.st_size,
-                    companion_size=0,
-                    total_size=st.st_size,
-                    primary_mtime_ns=st.st_mtime_ns,
-                    companion_mtime_ns=None,
-                )
-            )
+        stills.sort(key=lambda i: files[i].suffix.lower() not in {".heic", ".heif"})
+        for explicit in (True, False):
+            for i in stills:
+                if i in pairs:
+                    continue
+                path, cid = files[i], metadata[i].content_identifier
+                if explicit:
+                    candidates = by_id.get((path.parent, cid), []) if cid else []
+                else:
+                    stem = normalize_filename(path.stem).casefold()
+                    candidates = by_stem.get((path.parent, stem), [])
+                for j in candidates:
+                    movie = metadata[j]
+                    if j in paired_movies:
+                        continue
+                    if cid and movie.content_identifier and movie.content_identifier != cid:
+                        continue
+                    # Never omit an unrelated movie solely because its name matches.
+                    if (
+                        live_photo_mode == "still_only" and not explicit
+                        and not movie.has_still_image_time
+                    ):
+                        continue
+                    pairs[i] = j
+                    paired_movies.add(j)
+                    break
 
-    for fp in standalone:
-        st = to_os_path(fp).stat()
-        units.append(
-            _CandidateUnit(
-                item_kind="file",
-                primary_path=fp,
-                companion_path=None,
-                filename=normalize_filename(fp.name),
-                primary_size=st.st_size,
-                companion_size=0,
-                total_size=st.st_size,
-                primary_mtime_ns=st.st_mtime_ns,
-                companion_mtime_ns=None,
-            )
-        )
+    units: list[_CandidateUnit] = []
+    for i, path in enumerate(files):
+        if i in paired_movies:
+            continue
+        video = pairs.get(i) if live_photo_mode == "pair" else None
+        companion = files[video] if video is not None else None
+        info = to_os_path(path).stat()
+        other = to_os_path(companion).stat() if companion else None
+        size = other.st_size if other else 0
+        cid = metadata[i].content_identifier
+        if not cid and video is not None:
+            cid = metadata[video].content_identifier
+        units.append(_CandidateUnit(
+            item_kind="live_photo_pair" if companion else "file",
+            primary_path=path,
+            companion_path=companion,
+            filename=normalize_filename(path.name),
+            primary_size=info.st_size,
+            companion_size=size,
+            total_size=info.st_size + size,
+            primary_mtime_ns=info.st_mtime_ns,
+            companion_mtime_ns=other.st_mtime_ns if other else None,
+            content_identifier=cid,
+            captured_at=metadata[i].captured_at,
+        ))
 
-    # Prefer Camera Roll items first so cross-folder duplicates keep Camera Roll as canonical
-    def _sort_key(u: _CandidateUnit) -> tuple[int, str]:
-        p = str(u.primary_path).lower()
-        prio = 0 if "camera roll" in p else 1
-        return (prio, p)
+    if live_photo_mode != "separate":
+        def sort_key(unit: _CandidateUnit) -> tuple[bool, str]:
+            path = str(unit.primary_path).lower()
+            return "camera roll" not in path, path
 
-    units.sort(key=_sort_key)
+        units.sort(key=sort_key)
     return units
 
 
@@ -215,6 +181,7 @@ def run_upload_dry_run(
     settings: UserSettings,
     quota_available_bytes: int | None = None,
     check_remote: bool = True,
+    account_key: str | None = None,
     on_progress: DryRunProgressCallback | None = None,
 ) -> tuple[JobRecord, DryRunSummary]:
     """
@@ -225,15 +192,6 @@ def run_upload_dry_run(
     Strictly read-only against source files.
     """
     source_label = str(sources[0]) if len(sources) == 1 else f"{len(sources)} selected paths"
-    job = store.create_job(
-        direction="upload",
-        service=service,
-        source_root=source_label,
-        target_root=service,
-        status="scanning",
-        config=settings.model_dump(),
-    )
-
     # --- Step 1: Scan & Pair ---
     if on_progress:
         on_progress(1, "Сканирование папки", 10.0, f"Обход {source_label}…")
@@ -245,6 +203,14 @@ def run_upload_dry_run(
         ignore_system_files=settings.ignore_system_files,
     )
     units = _group_live_photos(raw_files, settings.live_photo_mode)
+    job = store.create_job(
+        direction="upload",
+        service=service,
+        source_root=source_label,
+        target_root=service,
+        status="scanning",
+        config={**settings.model_dump(), "account_key": account_key},
+    )
 
     discovered_files = len(raw_files)
     discovered_bytes = sum(u.total_size for u in units)
@@ -277,24 +243,35 @@ def run_upload_dry_run(
     to_transfer_count = 0
     to_transfer_bytes = 0
     live_pairs_to_transfer = 0
+    unreadable = 0
 
     total_units = max(len(units), 1)
     for idx, u in enumerate(units, start=1):
-        # Extract metadata (read-only 128 KB peek)
-        p_meta = extract_media_metadata(u.primary_path)
-        u.captured_at = p_meta.captured_at
-        u.content_identifier = p_meta.content_identifier
-        if u.companion_path is not None:
-            c_meta = extract_media_metadata(u.companion_path)
-            if not u.content_identifier and c_meta.content_identifier:
-                u.content_identifier = c_meta.content_identifier
-
         # Compute streaming SHA-256 (cached by path + size + mtime_ns)
-        u.sha256 = _get_or_compute_hash(store, u.primary_path, u.primary_size, u.primary_mtime_ns)
-        if u.companion_path is not None and u.companion_mtime_ns is not None:
-            u.companion_sha256 = _get_or_compute_hash(
-                store, u.companion_path, u.companion_size, u.companion_mtime_ns
+        try:
+            u.sha256 = _get_or_compute_hash(
+                store, u.primary_path, u.primary_size, u.primary_mtime_ns
             )
+            if u.companion_path is not None and u.companion_mtime_ns is not None:
+                u.companion_sha256 = _get_or_compute_hash(
+                    store, u.companion_path, u.companion_size, u.companion_mtime_ns
+                )
+        except OSError as exc:
+            error = format_error(exc)
+            unreadable += 1
+            items_to_insert.append({
+                "job_id": job.id,
+                "item_kind": u.item_kind,
+                "primary_path": str(u.primary_path),
+                "companion_path": str(u.companion_path) if u.companion_path else None,
+                "filename": u.filename,
+                "total_size_bytes": u.total_size,
+                "status": "failed",
+                "last_error_code": error.code,
+                "last_error_message": error.technical_detail,
+                "last_error_user_message": error.user_message,
+            })
+            continue
 
         if on_progress and (idx % 25 == 0 or idx == len(units)):
             pct = round(idx * 100.0 / total_units, 1)
@@ -317,7 +294,10 @@ def run_upload_dry_run(
             seen_in_batch[batch_key] = str(u.primary_path)
 
             # Level 2: Previously completed in local SQLite
-            prev_path = store.has_completed_sha256(u.sha256, service=service)
+            prev_path = store.has_completed_sha256(
+                u.sha256, service=service, companion_sha256=u.companion_sha256,
+                account_key=account_key,
+            )
             if prev_path:
                 status = "skipped"
                 skip_reason = "already_uploaded_local"
@@ -332,7 +312,18 @@ def run_upload_dry_run(
                     size_bytes=u.primary_size,
                     checksum=u.sha256,
                     captured_at=u.captured_at,
+                    account_key=account_key,
                 )
+                if rmatch and u.companion_path:
+                    video_digest = _known_digest(
+                        store, service, account_key, _live_video(rmatch), "live_photo_video"
+                    )
+                    if (
+                        not rmatch.is_live_photo
+                        or rmatch.live_video_size_bytes != u.companion_size
+                        or video_digest != u.companion_sha256
+                    ):
+                        rmatch = None
                 if rmatch:
                     status = "skipped"
                     skip_reason = "already_in_icloud"
@@ -374,6 +365,21 @@ def run_upload_dry_run(
     store.update_job_status(job.id, "ready")
 
     warnings: list[str] = []
+    if check_remote and to_transfer_count:
+        total, missing = store.remote_hash_coverage(service, account_key)
+        if not total:
+            warnings.append("Каталог iCloud пуст. Обновите его для сверки с облаком.")
+        elif missing:
+            warnings.append(
+                f"У {missing} из {total} объектов каталога нет сопоставимого SHA-256. "
+                "Возможны повторы."
+            )
+    if unreadable:
+        warnings.append(f"Не удалось прочитать элементов: {unreadable}. См. карантин ошибок.")
+    if live_pairs_to_transfer:
+        warnings.append(
+            "Фото и MOV отправляются отдельно. Объединение в Live Photo в iCloud не гарантировано."
+        )
     quota_sufficient = True
     if quota_available_bytes is not None and to_transfer_bytes > quota_available_bytes:
         quota_sufficient = False
@@ -411,6 +417,58 @@ def run_upload_dry_run(
     return refreshed_job, summary
 
 
+def _live_video(asset: RemoteAsset) -> RemoteAsset:
+    base = Path(download_filename(asset.filename))
+    suffix = "_live.MOV" if base.suffix.lower() == ".mov" else ".MOV"
+    return asset.model_copy(update={
+        "filename": base.stem + suffix,
+        "size_bytes": asset.live_video_size_bytes or 0,
+        "checksum": asset.live_video_checksum,
+    })
+
+
+def _known_digest(
+    store: StateStore, service: str, account_key: str | None, asset: RemoteAsset, variant: str
+) -> str | None:
+    if asset.checksum and re.fullmatch(r"[0-9a-fA-F]{64}", asset.checksum):
+        return asset.checksum.lower()
+    return store.resource_hash(service, account_key, asset, variant)
+
+
+def _download_targets(
+    folder: Path, resources: list[RemoteAsset], reserved: set[str]
+) -> list[tuple[Path, bool]]:
+    """Reserve one suffix for every part of a Live Photo and protect unrelated files."""
+    index = 0
+    while True:
+        result = []
+        keys: set[str] = set()
+        for asset in resources:
+            base = Path(download_filename(asset.filename))
+            name = base.name if not index else f"{base.stem} ({index}){base.suffix}"
+            key = name.casefold()
+            part_key = key + ".lllarge.part"
+            if key in reserved or part_key in reserved:
+                break
+            dest = folder / name
+            exists = os.path.lexists(dest)
+            if exists:
+                if not (
+                    asset.checksum and not dest.is_symlink() and dest.is_file()
+                    and dest.stat().st_size == asset.size_bytes
+                    and compute_sha256_streaming(dest) == asset.checksum
+                ):
+                    break
+            elif os.path.lexists(folder / (name + ".lllarge.part")):
+                break
+            keys.update((key, part_key))
+            result.append((dest, exists))
+        else:
+            reserved.update(keys)
+            return result
+        index += 1
+
+
 def run_download_dry_run(
     *,
     store: StateStore,
@@ -421,13 +479,15 @@ def run_download_dry_run(
     album: str | None = None,
     year: str | None = None,
     media_type: str | None = None,
+    search: str | None = None,
+    account_key: str | None = None,
 ) -> tuple[JobRecord, DryRunSummary]:
     """Plan bulk or single-file download from iCloud into target_dir with disk free-space check."""
     resolved_target = target_dir.resolve()
     scope_desc = (
         f"{len(remote_asset_ids)} selected"
         if remote_asset_ids
-        else album or year or media_type or "All Photos"
+        else search or album or year or media_type or "All Photos"
     )
     job = store.create_job(
         direction="download",
@@ -435,7 +495,7 @@ def run_download_dry_run(
         source_root=f"{service}:{scope_desc}",
         target_root=str(resolved_target),
         status="scanning",
-        config=settings.model_dump(),
+        config={**settings.model_dump(), "account_key": account_key},
     )
 
     _, all_assets = store.browse_remote_index(
@@ -443,6 +503,7 @@ def run_download_dry_run(
         album=album,
         year=year,
         media_type=media_type,
+        search=search,
         limit=1_000_000,
         offset=0,
     )
@@ -459,39 +520,44 @@ def run_download_dry_run(
     to_transfer_bytes = 0
     max_file_bytes = 0
 
+    reserved: set[str] = set()
+    live_pairs = 0
     for asset in selected:
-        dest_file = resolved_target / normalize_filename(asset.filename)
-        max_file_bytes = max(max_file_bytes, asset.size_bytes)
-        if dest_file.exists() and dest_file.stat().st_size == asset.size_bytes:
-            status = "skipped"
-            skip_reason = "already_exists_local"
-            dup_of = str(dest_file)
-            local_dup_count += 1
-            local_dup_bytes += asset.size_bytes
-        else:
-            status = "queued"
-            skip_reason = None
-            dup_of = None
-            to_transfer_count += 1
-            to_transfer_bytes += asset.size_bytes
-
-        items_to_insert.append(
-            {
+        variants = [("file", asset)]
+        if asset.is_live_photo and settings.live_photo_mode != "still_only":
+            variants.append(("live_photo_video", _live_video(asset)))
+            live_pairs += 1
+        resources = [
+            original.model_copy(update={
+                "checksum": _known_digest(store, service, account_key, original, variant)
+            })
+            for variant, original in variants
+        ]
+        targets = _download_targets(resolved_target, resources, reserved)
+        for (kind, original), resource, (dest, identical) in zip(
+            variants, resources, targets, strict=True
+        ):
+            max_file_bytes = max(max_file_bytes, resource.size_bytes)
+            if identical:
+                local_dup_count += 1
+                local_dup_bytes += resource.size_bytes
+            else:
+                to_transfer_count += 1
+                to_transfer_bytes += resource.size_bytes
+            items_to_insert.append({
                 "job_id": job.id,
-                "item_kind": "file",
-                "primary_path": str(dest_file),
-                "companion_path": None,
-                "filename": normalize_filename(asset.filename),
-                "total_size_bytes": asset.size_bytes,
-                "sha256": asset.checksum,
+                "item_kind": kind,
+                "primary_path": str(dest),
+                "filename": dest.name,
+                "total_size_bytes": resource.size_bytes,
+                "sha256": resource.checksum,
+                "remote_fingerprint": original.checksum,
                 "captured_at": asset.created_at,
-                "status": status,
-                "skip_reason": skip_reason,
-                "duplicate_of_path": dup_of,
+                "status": "skipped" if identical else "queued",
+                "skip_reason": "already_exists_local" if identical else None,
+                "duplicate_of_path": str(dest) if identical else None,
                 "remote_asset_id": asset.remote_asset_id,
-            }
-        )
-
+            })
     store.add_items_bulk(items_to_insert)
     store.update_job_status(job.id, "ready")
 
@@ -511,8 +577,9 @@ def run_download_dry_run(
         direction="download",
         source_root=job.source_root,
         target_root=str(resolved_target),
-        discovered_files=len(selected),
-        discovered_bytes=sum(a.size_bytes for a in selected),
+        discovered_files=len(items_to_insert),
+        discovered_bytes=local_dup_bytes + to_transfer_bytes,
+        live_photo_pairs=live_pairs,
         local_db_duplicate_count=local_dup_count,
         local_db_duplicate_bytes=local_dup_bytes,
         to_transfer_count=to_transfer_count,

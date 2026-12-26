@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from lllarge import __version__
 from lllarge.backends.base import CloudBackend
@@ -54,7 +55,8 @@ class UploadDryRunRequest(BaseModel):
 
 
 class DownloadDryRunRequest(BaseModel):
-    target_dir: str
+    target_dir: str = Field(pattern=r"\S")
+    search: str | None = None
     remote_asset_ids: list[str] | None = None
     album: str | None = None
     year: str | None = None
@@ -149,6 +151,7 @@ def create_app(
         settings=settings,
         **(engine_kwargs or {}),
     )
+    offline_demo = backend.service_name == "mock" and updater is None
     upd = updater or GitHubUpdater(
         repo=settings.update_repo,
         updates_dir=paths.updates_dir,
@@ -176,7 +179,7 @@ def create_app(
         if (
             info.update_available
             and ctx.settings.auto_install_updates
-            and not any(ctx.engine.is_running(j.id) for j in ctx.store.list_jobs())
+            and not ctx.engine.has_running_jobs()
         ):
             try:
                 downloaded = await ctx.updater.download_update(
@@ -184,18 +187,20 @@ def create_app(
                         "update_progress", {"bytes_done": d, "total_bytes": t}
                     )
                 )
-                ctx.events.publish("update_status", ctx.updater.get_status().model_dump())
+                ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
+                if ctx.engine.has_running_jobs() or not ctx.settings.auto_install_updates:
+                    return
                 if ctx.updater.launch_self_replace(downloaded):
                     await ctx.engine.shutdown()
                     if ctx.on_request_exit:
                         ctx.on_request_exit()
             except Exception:
-                ctx.events.publish("update_status", ctx.updater.get_status().model_dump())
+                ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         bg_check: asyncio.Task[None] | None = None
-        if auto_check_on_startup:
+        if auto_check_on_startup and not offline_demo:
             bg_check = asyncio.create_task(_run_startup_update_check())
         yield
         if bg_check is not None and not bg_check.done():
@@ -205,6 +210,7 @@ def create_app(
             ctx.store.close()
 
     app = FastAPI(title="lllarge", version=__version__, lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     app.state.ctx = ctx
 
     def verify_token(
@@ -212,7 +218,9 @@ def create_app(
         token_q: str | None = Query(default=None, alias="token"),
     ) -> None:
         provided = x_lllarge_token or token_q
-        if not provided or not secrets.compare_digest(provided, ctx.session_token):
+        if not provided or not secrets.compare_digest(
+            provided.encode(), ctx.session_token.encode()
+        ):
             raise HTTPException(status_code=401, detail="Invalid local session token")
 
     # ------------------------------------------------------------------
@@ -223,7 +231,19 @@ def create_app(
         html_path = STATIC_DIR / "index.html"
         content = html_path.read_text(encoding="utf-8")
         injected = content.replace("__LLLARGE_SESSION_TOKEN__", ctx.session_token)
-        return HTMLResponse(content=injected)
+        nonce = secrets.token_urlsafe(20)
+        return HTMLResponse(
+            content=injected.replace("<script>", f'<script nonce="{nonce}">'),
+            headers={
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": (
+                    f"default-src 'self'; script-src 'nonce-{nonce}'; "
+                    "style-src 'self' 'unsafe-inline'; "
+                    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+                ),
+            },
+        )
 
     @app.get("/icon.png")
     async def serve_icon() -> FileResponse:
@@ -257,8 +277,13 @@ def create_app(
 
     @app.post("/api/auth/login", response_model=AuthState, dependencies=[Depends(verify_token)])
     async def auth_login(req: LoginRequest) -> AuthState:
+        if ctx.engine.has_running_jobs():
+            raise HTTPException(status_code=409, detail="Сначала приостановите передачу.")
         try:
             state = await ctx.backend.login(req.apple_id, req.password)
+            ctx.store.clear_remote_index(ctx.backend.service_name)
+            if state.authenticated and state.account_key:
+                await ctx.engine.resume_paused_auth_jobs(state.account_key)
             ctx.events.publish("auth_updated", state.model_dump())
             return state
         except AuthExpiredError as exc:
@@ -272,13 +297,18 @@ def create_app(
             state = await ctx.backend.submit_2fa_code(req.code)
         except AuthExpiredError as exc:
             raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
-        resumed = await ctx.engine.resume_paused_auth_jobs() if state.authenticated else []
+        resumed = []
+        if state.authenticated and state.account_key:
+            resumed = await ctx.engine.resume_paused_auth_jobs(state.account_key)
         ctx.events.publish("auth_updated", state.model_dump())
         return {"auth": state.model_dump(), "resumed_jobs": resumed}
 
     @app.post("/api/auth/logout", dependencies=[Depends(verify_token)])
     async def auth_logout() -> dict[str, str]:
+        if ctx.engine.has_running_jobs():
+            raise HTTPException(status_code=409, detail="Сначала приостановите передачу.")
         await ctx.backend.logout()
+        ctx.store.clear_remote_index(ctx.backend.service_name)
         ctx.events.publish("auth_updated", {"authenticated": False})
         return {"status": "logged_out"}
 
@@ -287,16 +317,11 @@ def create_app(
     # ------------------------------------------------------------------
     @app.post("/api/remote/sync-index", dependencies=[Depends(verify_token)])
     async def sync_remote_index() -> dict[str, Any]:
-        batch = []
-        total = 0
         try:
-            async for asset in ctx.backend.iter_remote_assets():
-                batch.append(asset)
-                if len(batch) >= 200:
-                    total += ctx.store.upsert_remote_assets(ctx.backend.service_name, batch)
-                    batch.clear()
-            if batch:
-                total += ctx.store.upsert_remote_assets(ctx.backend.service_name, batch)
+            assets = [asset async for asset in ctx.backend.iter_remote_assets()]
+            total = await asyncio.to_thread(
+                ctx.store.upsert_remote_assets, ctx.backend.service_name, assets, replace=True
+            )
         except AuthExpiredError as exc:
             raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
         except LLLargeError as exc:
@@ -383,6 +408,8 @@ def create_app(
             )
 
         auth = await ctx.backend.get_auth_state()
+        if not auth.authenticated or not auth.account_key:
+            raise HTTPException(status_code=401, detail="Перед анализом войдите в аккаунт.")
         quota_avail = auth.quota.available_bytes if auth.quota else None
 
         def _on_progress(step: int, label: str, pct: float, detail: str) -> None:
@@ -391,16 +418,22 @@ def create_app(
                 {"step": step, "label": label, "percent": pct, "detail": detail},
             )
 
-        _, summary = await asyncio.to_thread(
-            run_upload_dry_run,
-            store=ctx.store,
-            sources=source_paths,
-            service=ctx.backend.service_name,
-            settings=ctx.settings,
-            quota_available_bytes=quota_avail,
-            check_remote=req.check_remote,
-            on_progress=_on_progress,
-        )
+        try:
+            _, summary = await asyncio.to_thread(
+                run_upload_dry_run,
+                store=ctx.store,
+                sources=source_paths,
+                service=ctx.backend.service_name,
+                settings=ctx.settings,
+                quota_available_bytes=quota_avail,
+                account_key=auth.account_key,
+                check_remote=req.check_remote,
+                on_progress=_on_progress,
+            )
+        except OSError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"Не удалось прочитать путь: {exc.filename or exc}"
+            ) from exc
         return summary
 
     @app.post(
@@ -410,16 +443,23 @@ def create_app(
     )
     async def dry_run_download(req: DownloadDryRunRequest) -> DryRunSummary:
         target = Path(req.target_dir)
+        if target.exists() and not target.is_dir():
+            raise HTTPException(status_code=400, detail="Выберите папку назначения.")
+        auth = await ctx.backend.get_auth_state()
+        if not auth.authenticated or not auth.account_key:
+            raise HTTPException(status_code=401, detail="Перед скачиванием войдите в аккаунт.")
         _, summary = await asyncio.to_thread(
             run_download_dry_run,
             store=ctx.store,
             service=ctx.backend.service_name,
             target_dir=target,
+            account_key=auth.account_key,
             settings=ctx.settings,
             remote_asset_ids=req.remote_asset_ids,
             album=req.album,
             year=req.year,
             media_type=req.media_type,
+            search=req.search,
         )
         return summary
 
@@ -431,7 +471,10 @@ def create_app(
     async def start_job(job_id: str) -> JobRecord:
         if ctx.store.get_job(job_id) is None:
             raise HTTPException(status_code=404, detail="Задача не найдена")
-        await ctx.engine.start_job(job_id)
+        try:
+            await ctx.engine.start_job(job_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         job = ctx.store.get_job(job_id)
         assert job is not None
         return job
@@ -467,7 +510,10 @@ def create_app(
         if ctx.store.get_job(job_id) is None:
             raise HTTPException(status_code=404, detail="Задача не найдена")
         ids = req.item_ids if req else None
-        requeued = await ctx.engine.retry_failed(job_id, ids)
+        try:
+            requeued = await ctx.engine.retry_failed(job_id, ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"requeued": requeued}
 
     @app.get(
@@ -528,7 +574,13 @@ def create_app(
         dependencies=[Depends(verify_token)],
     )
     async def update_status() -> UpdateInfo:
-        return ctx.updater.get_status()
+        if offline_demo:
+            return UpdateInfo(current_version=__version__, state="disabled")
+        return await asyncio.to_thread(ctx.updater.get_status)
+
+    def require_updates() -> None:
+        if offline_demo:
+            raise HTTPException(status_code=409, detail="Обновления отключены в деморежиме.")
 
     @app.post(
         "/api/updates/check",
@@ -536,6 +588,7 @@ def create_app(
         dependencies=[Depends(verify_token)],
     )
     async def update_check() -> UpdateInfo:
+        require_updates()
         info = await ctx.updater.check_for_updates()
         ctx.events.publish("update_status", info.model_dump())
         return info
@@ -546,19 +599,19 @@ def create_app(
         dependencies=[Depends(verify_token)],
     )
     async def update_token(req: UpdateTokenRequest) -> UpdateInfo:
+        require_updates()
         try:
             info = await asyncio.to_thread(ctx.updater.save_token, req.token)
         except Exception as exc:
             raise HTTPException(
-                status_code=500, detail=f"Не удалось сохранить токен в Credential Manager: {exc}"
+                status_code=500, detail="Не удалось сохранить токен в Credential Manager."
             ) from exc
         ctx.events.publish("update_status", info.model_dump())
         return info
 
     @app.post("/api/updates/install", dependencies=[Depends(verify_token)])
     async def update_install() -> dict[str, Any]:
-        # Safely pause any active transfers first so SQLite checkpoints are preserved
-        await ctx.engine.shutdown()
+        require_updates()
         try:
             downloaded = await ctx.updater.download_update(
                 on_progress=lambda d, t: ctx.events.publish(
@@ -568,10 +621,12 @@ def create_app(
         except LLLargeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            raise HTTPException(status_code=500, detail="Ошибка скачивания обновления.") from exc
 
+        if ctx.updater.last_info.is_frozen:
+            await ctx.engine.shutdown()
         will_restart = ctx.updater.launch_self_replace(downloaded)
-        ctx.events.publish("update_status", ctx.updater.get_status().model_dump())
+        ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
 
         if will_restart and ctx.on_request_exit is not None:
             loop = asyncio.get_running_loop()

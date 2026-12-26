@@ -8,12 +8,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import requests
 from pyicloud.exceptions import (
     PyiCloud2FARequiredException,
     PyiCloudAPIResponseException,
     PyiCloudConnectionException,
     PyiCloudServiceNotActivatedException,
 )
+from pyicloud.services.photos.exceptions import PhotosApiError, PhotosAuthError, PhotosRateLimited
 
 from lllarge.backends.icloud_photos import ICloudPhotosBackend, _classify_icloud_exception
 from lllarge.errors import (
@@ -54,7 +56,10 @@ class _FakeSession:
         self.last_headers = dict(headers or {})
         if "Range" in self.last_headers:
             offset = int(self.last_headers["Range"].split("=")[1].rstrip("-"))
-            return _FakeResponse(206, self.payload[offset:])
+            size = len(self.payload)
+            return _FakeResponse(206, self.payload[offset:], {
+                "Content-Range": f"bytes {offset}-{size - 1}/{size}"
+            })
         return _FakeResponse(200, self.payload)
 
 
@@ -99,7 +104,8 @@ class _FakePyiCloudService:
 
         def _upload(path: str, album=None):
             self.uploaded_paths.append(path)
-            return SimpleNamespace(id="up-99", size=Path(path).stat().st_size)
+            asset_id = "up-mov" if Path(path).suffix == ".mov" else "up-99"
+            return SimpleNamespace(id=asset_id, size=Path(path).stat().st_size)
 
         self.photos = SimpleNamespace(
             all=[self._photo],
@@ -167,6 +173,7 @@ async def test_icloud_backend_auth_quota_upload_and_range_download(tmp_path: Pat
     f2.write_bytes(b"mov-bytes")
     res = await backend.upload_live_photo_pair(f1, f2, content_identifier="CID-1")
     assert res.remote_asset_id == "up-99"
+    assert res.companion_remote_asset_id == "up-mov"
     assert len(created_services[-1].uploaded_paths) == 2
 
     # 6. Streaming Range download (simulate partial .part file already having 20 bytes)
@@ -225,8 +232,9 @@ async def test_icloud_download_http_error_mapping(
     tmp_path: Path, status: int, expected_exc: type[Exception]
 ) -> None:
     svc = _FakePyiCloudService("user@icloud.com", password=None)
+    response = _FakeResponse(status, b"", headers={"Retry-After": "5"})
     svc.photos.session = SimpleNamespace(
-        get=lambda *a, **kw: _FakeResponse(status, b"", headers={"Retry-After": "5"})
+        get=lambda *a, **kw: response
     )
     backend = ICloudPhotosBackend(tmp_path / "s", service_factory=lambda *a, **kw: svc)
     backend._api = svc
@@ -234,3 +242,108 @@ async def test_icloud_download_http_error_mapping(
 
     with pytest.raises(expected_exc):
         await backend.download_asset("p-1", tmp_path / "x.part")
+    assert response.closed
+
+
+@pytest.mark.parametrize("asset", [None, SimpleNamespace(size=4), SimpleNamespace(id="a", size=3)])
+async def test_icloud_never_invents_upload_confirmation(tmp_path: Path, asset):
+    svc = _FakePyiCloudService("test@example.invalid")
+    svc.photos.upload = lambda path: asset
+    backend = ICloudPhotosBackend(tmp_path / "session")
+    backend._api = svc
+    source = tmp_path / "test.heic"
+    source.write_bytes(b"data")
+    with pytest.raises(PermanentAssetError):
+        await backend.upload_file(source)
+    assert backend._asset_cache == {}
+
+
+@pytest.mark.parametrize("content_range", ["", "bytes 0-5/6", "bytes 2-4/6", "bytes 2-6/7"])
+async def test_range_mismatch_preserves_partial_file(tmp_path: Path, content_range: str):
+    svc = _FakePyiCloudService("test@example.invalid")
+    svc._photo.size = 6
+    response = _FakeResponse(206, b"cdef", headers={"Content-Range": content_range})
+    svc.photos.session = SimpleNamespace(get=lambda *a, **kw: response)
+    backend = ICloudPhotosBackend(tmp_path / "s")
+    backend._api = svc
+    part = tmp_path / "image.part"
+    part.write_bytes(b"ab")
+    with pytest.raises(TransientNetworkError):
+        await backend.download_asset("p-1", part, resume_offset=2)
+    assert response.closed
+    assert part.read_bytes() == b"ab"
+
+
+def test_typed_photos_errors_and_session_retry_after():
+    assert isinstance(_classify_icloud_exception(PhotosAuthError("PCS")), AuthExpiredError)
+    assert isinstance(_classify_icloud_exception(PhotosApiError("down", status=503)),
+                      TransientNetworkError)
+    assert isinstance(_classify_icloud_exception(requests.exceptions.ChunkedEncodingError()),
+                      TransientNetworkError)
+    response = requests.Response()
+    response.headers["Retry-After"] = "600"
+    response._content = b""
+    for exc in (
+        PyiCloudAPIResponseException("private", "421", response),
+        PhotosRateLimited("private", retry_after=600),
+    ):
+        normalized = _classify_icloud_exception(exc)
+        assert isinstance(normalized, RateLimitError)
+        assert normalized.retry_after == 600
+        assert "private" not in str(normalized)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+async def test_restore_without_password_lookup(tmp_path: Path, cached: bool):
+    calls = []
+
+    def factory(apple_id, **kwargs):
+        assert kwargs["authenticate"] is False and kwargs["password"] is None
+        service = _FakePyiCloudService(apple_id)
+        service.session = SimpleNamespace(data={"session_token": "fake"} if cached else {})
+        service.authenticate = lambda **opts: calls.append(opts)
+        return service
+
+    backend = ICloudPhotosBackend(tmp_path / "sessions", service_factory=factory)
+    backend._save_account_hint("account@example.invalid")
+    state = await backend.get_auth_state()
+    assert state.authenticated is cached
+    assert calls == ([{"pause_2fa": True}] if cached else [])
+
+
+async def test_live_video_resource_and_stale_plan(tmp_path: Path, monkeypatch):
+    service = _FakePyiCloudService("synthetic@example.invalid")
+    payload = b"synthetic-movie" * 8192
+    service._photo.resources = {
+        "original_video": SimpleNamespace(size=len(payload), checksum="video-1")
+    }
+    service._photo.master_record = SimpleNamespace(model_dump=lambda **kwargs: {
+        "fields": {
+            "resOriginalRes": {"value": {"fileChecksum": "still-1"}},
+            "resOriginalVidComplRes": {"value": {"fileChecksum": "video-1"}},
+        }
+    })
+    versions = []
+    service._photo.download_url = lambda version: versions.append(version) or "mock://original"
+    service.photos.session = _FakeSession(payload)
+    backend = ICloudPhotosBackend(tmp_path / "session")
+    backend._api = service
+    [meta] = [asset async for asset in backend.iter_remote_assets()]
+    assert meta.live_video_checksum == "video-1" and meta.checksum == "still-1"
+    assert meta.live_video_size_bytes == len(payload)
+    part = tmp_path / "live.MOV.lllarge.part"
+    part.write_bytes(payload[:19])
+    with pytest.raises(PermanentAssetError):
+        await backend.download_asset(
+            meta.remote_asset_id, part, live_video=True, expected_fingerprint="previous"
+        )
+    assert not versions and part.read_bytes() == payload[:19]
+    chunks = []
+    monkeypatch.setattr(backend.bandwidth, "wait", chunks.append)
+    result = await backend.download_asset(
+        meta.remote_asset_id, part, live_video=True,
+        expected_fingerprint="video-1", resume_offset=19,
+    )
+    assert result == len(payload) and part.read_bytes() == payload
+    assert versions == ["original_video"]
+    assert max(chunks) <= 65536 and sum(chunks) == len(payload) - 19

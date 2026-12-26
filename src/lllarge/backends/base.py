@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from lllarge.backends.bandwidth import BandwidthLimiter
 from lllarge.models import AuthState, RemoteAsset, ServiceName
 
 ProgressCallback = Callable[[int, int], None]  # (bytes_done, total_bytes)
@@ -19,10 +20,12 @@ class UploadResult:
     remote_checksum: str | None = None
     remote_size_bytes: int | None = None
     is_duplicate: bool = False
+    companion_remote_asset_id: str | None = None
 
 
 class CloudBackend(Protocol):
     service_name: ServiceName
+    bandwidth: BandwidthLimiter
 
     async def get_auth_state(self) -> AuthState: ...
 
@@ -47,6 +50,8 @@ class CloudBackend(Protocol):
         video_path: Path,
         *,
         content_identifier: str | None = None,
+        confirmed_still_id: str | None = None,
+        on_still_confirmed: Callable[[str], None] | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult: ...
 
@@ -56,6 +61,8 @@ class CloudBackend(Protocol):
         part_target_path: Path,
         *,
         resume_offset: int = 0,
+        live_video: bool = False,
+        expected_fingerprint: str | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> int: ...
 

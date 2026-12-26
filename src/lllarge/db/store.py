@@ -72,6 +72,11 @@ CREATE INDEX IF NOT EXISTS idx_items_job_sha256 ON items(job_id, sha256);
 CREATE INDEX IF NOT EXISTS idx_items_retry ON items(job_id, status, next_retry_at);
 CREATE INDEX IF NOT EXISTS idx_items_completed_sha ON items(status, sha256);
 
+CREATE TABLE IF NOT EXISTS download_parts (
+    item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS attempts (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id             INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -102,6 +107,19 @@ CREATE TABLE IF NOT EXISTS remote_index (
 
 CREATE INDEX IF NOT EXISTS idx_remote_match ON remote_index(service, size_bytes, filename);
 CREATE INDEX IF NOT EXISTS idx_remote_checksum ON remote_index(service, checksum);
+
+CREATE TABLE IF NOT EXISTS resource_hashes (
+    service TEXT NOT NULL,
+    account_key TEXT NOT NULL,
+    remote_asset_id TEXT NOT NULL,
+    variant TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    PRIMARY KEY (service, account_key, remote_asset_id, variant)
+);
+CREATE INDEX IF NOT EXISTS idx_resource_hashes_digest
+    ON resource_hashes(service, account_key, sha256);
 
 CREATE TABLE IF NOT EXISTS file_hash_cache (
     normalized_path     TEXT PRIMARY KEY,
@@ -139,6 +157,16 @@ class StateStore:
     def _init_schema(self) -> None:
         with self._lock, self._conn:
             self._conn.executescript(SCHEMA_SQL)
+            # Additive migrations also run on databases created by earlier binaries.
+            additions = {
+                "items": {"companion_remote_asset_id": "TEXT", "remote_fingerprint": "TEXT"},
+                "remote_index": {"live_video_size_bytes": "INTEGER", "live_video_checksum": "TEXT"},
+            }
+            for table, columns in additions.items():
+                present = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+                for name, kind in columns.items():
+                    if name not in present:
+                        self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
     def close(self) -> None:
         with self._lock:
@@ -153,7 +181,7 @@ class StateStore:
     # ------------------------------------------------------------------
     # Crash recovery
     # ------------------------------------------------------------------
-    def recover_interrupted_jobs(self) -> int:
+    def recover_interrupted_jobs(self, job_id: str | None = None) -> int:
         """Reset any in_progress/verifying items back to queued and running jobs to paused."""
         now = utc_now_iso()
         with self.transaction() as conn:
@@ -162,16 +190,17 @@ class StateStore:
                 UPDATE items
                 SET status = 'queued', updated_at = ?
                 WHERE status IN ('in_progress', 'verifying')
+                  AND (? IS NULL OR job_id = ?)
                 """,
-                (now,),
+                (now, job_id, job_id),
             )
             conn.execute(
                 """
                 UPDATE jobs
                 SET status = 'paused', updated_at = ?
-                WHERE status = 'running'
+                WHERE status = 'running' AND (? IS NULL OR id = ?)
                 """,
-                (now,),
+                (now, job_id, job_id),
             )
             return int(cur.rowcount)
 
@@ -266,7 +295,7 @@ class StateStore:
     def list_jobs(self, limit: int = 50) -> list[JobRecord]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
+                "SELECT * FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
             ).fetchall()
             return [self._hydrate_job(r, self._conn) for r in rows]
 
@@ -295,6 +324,7 @@ class StateStore:
                 int(it.get("retry_count", 0)),
                 it.get("next_retry_at"),
                 it.get("remote_asset_id"),
+                it.get("remote_fingerprint"),
                 it.get("last_error_code"),
                 it.get("last_error_user_message"),
                 it.get("last_error_message"),
@@ -309,11 +339,11 @@ class StateStore:
                     job_id, item_kind, primary_path, companion_path, filename,
                     total_size_bytes, sha256, companion_sha256, content_identifier,
                     captured_at, status, skip_reason, duplicate_of_path,
-                    retry_count, next_retry_at, remote_asset_id,
+                    retry_count, next_retry_at, remote_asset_id, remote_fingerprint,
                     last_error_code, last_error_user_message, last_error_message,
                     updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -329,24 +359,39 @@ class StateStore:
 
     def get_next_runnable_item(self, job_id: str) -> ItemRecord | None:
         """Pick next queued or due retry_wait item deterministically."""
-        now = utc_now_iso()
         with self._lock:
+            # The (job_id, status) index returns queued rows in rowid order.
+            # Sorting the entire remaining queue per file is quadratic on large archives.
+            row = self._conn.execute(
+                "SELECT * FROM items WHERE job_id = ? AND status = 'queued' ORDER BY id LIMIT 1",
+                (job_id,),
+            ).fetchone()
+            if row:
+                return self._row_to_item(row)
             row = self._conn.execute(
                 """
                 SELECT * FROM items
-                WHERE job_id = ?
-                  AND (
-                    status = 'queued'
-                    OR (status = 'retry_wait' AND (next_retry_at IS NULL OR next_retry_at <= ?))
-                  )
-                ORDER BY
-                  CASE status WHEN 'queued' THEN 0 ELSE 1 END,
-                  id ASC
-                LIMIT 1
+                WHERE job_id = ? AND status = 'retry_wait'
+                  AND (next_retry_at IS NULL OR next_retry_at <= ?)
+                ORDER BY next_retry_at, id LIMIT 1
                 """,
-                (job_id, now),
+                (job_id, datetime.now(UTC).isoformat(timespec="milliseconds")),
             ).fetchone()
             return self._row_to_item(row) if row else None
+
+    def remember_download_part(self, item_id: int, file_id: str) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO download_parts(item_id, file_id) VALUES (?, ?)",
+                (item_id, file_id),
+            )
+
+    def owns_download_part(self, item_id: int, file_id: str) -> bool:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT 1 FROM download_parts WHERE item_id = ? AND file_id = ?",
+                (item_id, file_id),
+            ).fetchone() is not None
 
     def get_soonest_retry_time(self, job_id: str) -> str | None:
         with self._lock:
@@ -368,6 +413,7 @@ class StateStore:
         retry_count: int | None = None,
         next_retry_at: str | None = None,
         remote_asset_id: str | None = None,
+        companion_remote_asset_id: str | None = None,
         error_code: str | None = None,
         error_user_message: str | None = None,
         error_message: str | None = None,
@@ -384,6 +430,9 @@ class StateStore:
         if remote_asset_id is not None:
             sets.append("remote_asset_id = ?")
             vals.append(remote_asset_id)
+        if companion_remote_asset_id is not None:
+            sets.append("companion_remote_asset_id = ?")
+            vals.append(companion_remote_asset_id)
         if clear_error:
             sets.extend(
                 [
@@ -405,6 +454,8 @@ class StateStore:
         vals.append(item_id)
         with self.transaction() as conn:
             conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id = ?", vals)
+            if status == "completed":
+                conn.execute("DELETE FROM download_parts WHERE item_id = ?", (item_id,))
 
     def requeue_failed_items(self, job_id: str, item_ids: list[int] | None = None) -> int:
         now = utc_now_iso()
@@ -492,7 +543,10 @@ class StateStore:
             items=[self._row_to_item(r) for r in rows],
         )
 
-    def has_completed_sha256(self, sha256: str, *, service: str | None = None) -> str | None:
+    def has_completed_sha256(
+        self, sha256: str, *, service: str | None = None, companion_sha256: str | None = None,
+        account_key: str | None = None,
+    ) -> str | None:
         """Return primary_path if this content hash was already uploaded in any completed item."""
         with self._lock:
             if service:
@@ -503,11 +557,14 @@ class StateStore:
                     JOIN jobs j ON j.id = i.job_id
                     WHERE i.status = 'completed'
                       AND i.sha256 = ?
+                      AND (? IS NULL OR i.companion_sha256 = ?)
+                      AND COALESCE(i.remote_asset_id, '') NOT LIKE 'uploaded:%'
                       AND j.direction = 'upload'
                       AND j.service = ?
+                      AND json_extract(j.config_json, '$.account_key') IS ?
                     LIMIT 1
                     """,
-                    (sha256, service),
+                    (sha256, companion_sha256, companion_sha256, service, account_key),
                 ).fetchone()
             else:
                 row = self._conn.execute(
@@ -568,8 +625,10 @@ class StateStore:
     # ------------------------------------------------------------------
     # Remote Index (Level 3 dedup + Download Browser)
     # ------------------------------------------------------------------
-    def upsert_remote_assets(self, service: str, assets: list[RemoteAsset]) -> int:
-        if not assets:
+    def upsert_remote_assets(
+        self, service: str, assets: list[RemoteAsset], *, replace: bool = False
+    ) -> int:
+        if not assets and not replace:
             return 0
         now = utc_now_iso()
         rows = [
@@ -583,18 +642,23 @@ class StateStore:
                 a.media_type,
                 a.album,
                 1 if a.is_live_photo else 0,
+                a.live_video_size_bytes,
+                a.live_video_checksum,
                 now,
             )
             for a in assets
         ]
         with self.transaction() as conn:
+            if replace:
+                conn.execute("DELETE FROM remote_index WHERE service = ?", (service,))
             conn.executemany(
                 """
                 INSERT INTO remote_index (
                     service, remote_asset_id, filename, size_bytes, checksum,
-                    created_at, media_type, album, is_live_photo, indexed_at
+                    created_at, media_type, album, is_live_photo, live_video_size_bytes,
+                    live_video_checksum, indexed_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(service, remote_asset_id) DO UPDATE SET
                     filename = excluded.filename,
                     size_bytes = excluded.size_bytes,
@@ -603,6 +667,8 @@ class StateStore:
                     media_type = excluded.media_type,
                     album = excluded.album,
                     is_live_photo = excluded.is_live_photo,
+                    live_video_size_bytes = excluded.live_video_size_bytes,
+                    live_video_checksum = excluded.live_video_checksum,
                     indexed_at = excluded.indexed_at
                 """,
                 rows,
@@ -613,6 +679,58 @@ class StateStore:
         with self.transaction() as conn:
             conn.execute("DELETE FROM remote_index WHERE service = ?", (service,))
 
+    def remote_hash_coverage(self, service: str, account_key: str | None) -> tuple[int, int]:
+        """Count catalog originals and those without a directly comparable or learned hash."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT COUNT(*) AS total, SUM(CASE
+                    WHEN (length(r.checksum)=64 AND r.checksum NOT GLOB '*[^0-9A-Fa-f]*')
+                      OR h.sha256 IS NOT NULL THEN 0 ELSE 1 END) AS missing
+                FROM remote_index r
+                LEFT JOIN resource_hashes h
+                  ON h.service=r.service AND h.account_key=? AND h.remote_asset_id=r.remote_asset_id
+                  AND h.variant='file' AND h.fingerprint=r.checksum AND h.size_bytes=r.size_bytes
+                WHERE r.service=?
+                """,
+                (account_key or "", service),
+            ).fetchone()
+            return row["total"], row["missing"] or 0
+
+    def remember_resource_hash(self, item: ItemRecord, size: int, digest: str) -> None:
+        """Bind locally measured bytes to one version of an original in one account."""
+        if not item.remote_fingerprint or not item.remote_asset_id:
+            return
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO resource_hashes
+                (service, account_key, remote_asset_id, variant, fingerprint, size_bytes, sha256)
+                SELECT service, COALESCE(json_extract(config_json, '$.account_key'), ''),
+                       ?, ?, ?, ?, ?
+                FROM jobs WHERE id = ? AND direction = 'download'
+                """,
+                (item.remote_asset_id, item.item_kind, item.remote_fingerprint, size,
+                 digest, item.job_id),
+            )
+
+    def resource_hash(
+        self, service: str, account_key: str | None, asset: RemoteAsset, variant: str
+    ) -> str | None:
+        if not asset.checksum:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT sha256 FROM resource_hashes
+                WHERE service = ? AND account_key = ? AND remote_asset_id = ?
+                  AND variant = ? AND fingerprint = ? AND size_bytes = ?
+                """,
+                (service, account_key or "", asset.remote_asset_id, variant,
+                 asset.checksum, asset.size_bytes),
+            ).fetchone()
+            return row["sha256"] if row else None
+
     def find_remote_match(
         self,
         service: str,
@@ -621,6 +739,7 @@ class StateStore:
         size_bytes: int,
         checksum: str | None = None,
         captured_at: str | None = None,
+        account_key: str | None = None,
     ) -> RemoteAsset | None:
         """Safe Level-3 dedup match: exact checksum, or size + filename (+ date if present)."""
         with self._lock:
@@ -628,13 +747,28 @@ class StateStore:
                 row = self._conn.execute(
                     """
                     SELECT * FROM remote_index
-                    WHERE service = ? AND checksum = ?
+                    WHERE service = ? AND checksum IN (?, ?) AND size_bytes = ?
                     LIMIT 1
                     """,
-                    (service, checksum),
+                    (service, checksum, checksum.upper(), size_bytes),
                 ).fetchone()
                 if row:
                     return self._row_to_remote(row)
+                row = self._conn.execute(
+                    """
+                    SELECT r.* FROM resource_hashes h
+                    JOIN remote_index r ON r.service=h.service
+                        AND r.remote_asset_id=h.remote_asset_id
+                    WHERE h.service=? AND h.account_key=? AND h.sha256=? AND h.size_bytes=?
+                      AND ((h.variant='file' AND h.fingerprint=r.checksum
+                            AND h.size_bytes=r.size_bytes)
+                        OR (h.variant='live_photo_video' AND h.fingerprint=r.live_video_checksum
+                            AND h.size_bytes=r.live_video_size_bytes))
+                    LIMIT 1
+                    """,
+                    (service, account_key or "", checksum, size_bytes),
+                ).fetchone()
+                return self._row_to_remote(row) if row else None
 
             rows = self._conn.execute(
                 """
@@ -665,6 +799,8 @@ class StateStore:
             media_type=row["media_type"],
             album=row["album"],
             is_live_photo=bool(row["is_live_photo"]),
+            live_video_size_bytes=row["live_video_size_bytes"],
+            live_video_checksum=row["live_video_checksum"],
         )
 
     def browse_remote_index(
@@ -690,8 +826,8 @@ class StateStore:
             where.append("media_type = ?")
             params.append(media_type)
         if search:
-            where.append("filename LIKE ?")
-            params.append(f"%{search}%")
+            where.append("instr(lower(filename), lower(?)) > 0")
+            params.append(search)
         where_sql = " AND ".join(where)
         with self._lock:
             cnt = self._conn.execute(
@@ -701,7 +837,7 @@ class StateStore:
                 f"""
                 SELECT * FROM remote_index
                 WHERE {where_sql}
-                ORDER BY created_at DESC, filename ASC
+                ORDER BY created_at DESC, filename ASC, remote_asset_id ASC
                 LIMIT ? OFFSET ?
                 """,
                 [*params, limit, offset],
@@ -804,6 +940,7 @@ class StateStore:
                     "skip_reason",
                     "duplicate_of_path",
                     "remote_asset_id",
+                    "companion_remote_asset_id",
                     "retry_count",
                     "error_user_message",
                     "error_detail",
@@ -822,6 +959,7 @@ class StateStore:
                         it.skip_reason or "",
                         it.duplicate_of_path or "",
                         it.remote_asset_id or "",
+                        it.companion_remote_asset_id or "",
                         it.retry_count,
                         it.last_error_user_message or "",
                         it.last_error_message or "",

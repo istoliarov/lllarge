@@ -19,6 +19,14 @@ site/
 
 # Local state & secrets (never commit)
 .env
+.env.*
+!.env.example
+*.log
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.lllarge.part
 *.db
 *.sqlite
 *.sqlite3

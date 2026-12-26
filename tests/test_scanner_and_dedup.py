@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from lllarge.config import UserSettings
@@ -109,6 +110,7 @@ def test_download_dry_run_skips_existing_and_filters_selection(
                 remote_asset_id="a1",
                 filename="photo1.heic",
                 size_bytes=100,
+                checksum=hashlib.sha256(b"x" * 100).hexdigest(),
                 created_at="2024-05-01T10:00:00Z",
                 album="Vacation",
             ),
@@ -171,3 +173,102 @@ def test_single_file_upload_and_live_photo_modes(
     )
     assert s_sep.live_photo_pairs == 0
     assert s_sep.to_transfer_count == 4
+
+
+def test_same_stem_keeps_every_original_and_checks_video_hash(
+    store: StateStore, tmp_path: Path
+) -> None:
+    src = tmp_path / "source"
+    src.mkdir()
+    for ext in ("jpg", "heic", "mov"):
+        (src / f"photo.{ext}").write_bytes(ext.encode())
+    job, summary = run_upload_dry_run(
+        store=store, sources=[src], service="mock", settings=UserSettings()
+    )
+    assert summary.discovered_files == 3
+    assert summary.to_transfer_count == 2
+    items = store.list_items(job.id).items
+    pair = next(it for it in items if it.item_kind == "live_photo_pair")
+    assert pair.filename == "photo.heic"
+    assert {i.filename for i in items} == {"photo.jpg", "photo.heic"}
+    store.update_item_status(pair.id, "completed", remote_asset_id="old")
+    (src / "photo.mov").write_bytes(b"another video")
+    store.upsert_remote_assets("mock", [
+        RemoteAsset(remote_asset_id="still", filename=pair.filename,
+                    size_bytes=4, checksum=pair.sha256),
+        RemoteAsset(remote_asset_id="other", filename="photo.jpg",
+                    size_bytes=3, checksum="0" * 64),
+    ])
+    _, again = run_upload_dry_run(
+        store=store, sources=[src], service="mock", settings=UserSettings()
+    )
+    assert again.to_transfer_count == 2
+    assert again.live_photo_pairs == 1
+
+
+def test_unreadable_file_goes_to_quarantine_without_blocking_scan(
+    store: StateStore, tmp_path: Path, monkeypatch
+):
+    from lllarge.scanner import discovery
+
+    (tmp_path / "bad.jpg").write_bytes(b"bad")
+    (tmp_path / "good.jpg").write_bytes(b"good")
+
+    def selective_hash(path):
+        if path.name == "bad.jpg":
+            raise PermissionError("test read failure")
+        return compute_sha256_streaming(path)
+
+    monkeypatch.setattr(discovery, "compute_sha256_streaming", selective_hash)
+    job, result = run_upload_dry_run(
+        store=store, sources=[tmp_path], service="mock", settings=UserSettings()
+    )
+    assert result.warnings and result.to_transfer_count == 1
+    assert job.failed_items == 1
+    assert store.list_items(job.id, tab="quarantine").items[0].filename == "bad.jpg"
+
+
+def test_live_identifier_wins_over_matching_filename(store: StateStore, tmp_path: Path):
+    cid = b"12345678-1234-5678-1234-56789ABCDEF0"
+    other = b"99999999-1234-5678-1234-56789ABCDEF0"
+    (tmp_path / "one.heic").write_bytes(b"ContentIdentifier:" + cid)
+    (tmp_path / "one.mov").write_bytes(b"content.identifier:" + other)
+    (tmp_path / "renamed.mov").write_bytes(b"content.identifier:" + cid)
+    (tmp_path / "extra.jpg").write_bytes(b"standalone")
+    (tmp_path / "extra.mov").write_bytes(b"unrelated")
+    job, _ = run_upload_dry_run(
+        store=store, sources=[tmp_path], service="mock", settings=UserSettings()
+    )
+    items = {item.filename: item for item in store.list_items(job.id).items}
+    assert Path(items["one.heic"].companion_path).name == "renamed.mov"
+    assert items["one.mov"].item_kind == "file"
+    stills, _ = run_upload_dry_run(
+        store=store, sources=[tmp_path], service="mock",
+        settings=UserSettings(live_photo_mode="still_only"),
+    )
+    assert {i.filename for i in store.list_items(stills.id).items} == {
+        "one.heic", "one.mov", "extra.jpg", "extra.mov"
+    }
+
+
+def test_upload_warns_about_unknown_hashes_and_never_skips_by_name(store, tmp_path):
+    source = tmp_path / "unknown.jpg"
+    source.write_bytes(b"unique")
+
+    def analyze():
+        return run_upload_dry_run(
+            store=store, service="mock", sources=[source], settings=UserSettings()
+        )[1]
+
+    assert any("Каталог iCloud пуст" in warning for warning in analyze().warnings)
+    asset = RemoteAsset(
+        remote_asset_id="asset", filename=source.name,
+        size_bytes=source.stat().st_size, checksum="opaque"
+    )
+    store.upsert_remote_assets("mock", [asset])
+    result = analyze()
+    assert result.to_transfer_count == 1
+    assert any("Возможны повторы" in warning for warning in result.warnings)
+    asset.checksum = compute_sha256_streaming(source).upper()
+    store.upsert_remote_assets("mock", [asset])
+    assert analyze().remote_duplicate_count == 1

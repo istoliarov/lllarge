@@ -15,6 +15,7 @@ class EventBus:
     def __init__(self, max_queue: int = 256) -> None:
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._max_queue = max_queue
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def publish(self, event_type: str, data: dict[str, Any]) -> None:
         payload = {
@@ -22,7 +23,14 @@ class EventBus:
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
             **data,
         }
-        for q in list(self._subscribers):
+        # Scanner and HTTP download callbacks run on worker threads. Only the
+        # subscribing event loop may touch asyncio.Queue and its waiting futures.
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(self._deliver, payload)
+
+    def _deliver(self, payload: dict[str, Any]) -> None:
+        for q in self._subscribers:
             if q.full():
                 try:
                     q.get_nowait()
@@ -35,6 +43,7 @@ class EventBus:
 
     def subscribe(self) -> AsyncIterator[str]:
         """Eagerly register a subscriber queue and return an SSE async iterator."""
+        self._loop = asyncio.get_running_loop()
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=self._max_queue)
         self._subscribers.add(q)
 

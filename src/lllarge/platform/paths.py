@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,16 @@ def normalize_path_key(path: Path | str) -> str:
 def normalize_filename(name: str) -> str:
     """Normalize filename to Unicode NFC so Windows and macOS match identically."""
     return unicodedata.normalize("NFC", name)
+
+
+def download_filename(name: str) -> str:
+    """Map an untrusted cloud name to a single portable filename."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", normalize_filename(name)).rstrip(" .")
+    if not name:
+        return "download"
+    if re.fullmatch(r"CON|PRN|AUX|NUL|(?:COM|LPT)[0-9¹²³]", name.split(".")[0].rstrip(), re.I):
+        name = "_" + name
+    return name
 
 
 def to_os_path(path: Path | str) -> Path:

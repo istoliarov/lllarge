@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -18,7 +19,7 @@ JobStatus = Literal[
     "completed",
     "cancelled",
 ]
-ItemKind = Literal["file", "live_photo_pair"]
+ItemKind = Literal["file", "live_photo_pair", "live_photo_video"]
 ItemStatus = Literal[
     "discovered",
     "queued",
@@ -48,6 +49,13 @@ class AuthState(BaseModel):
     quota: StorageQuota | None = None
     backend_name: str = "icloud_photos"
 
+    @property
+    def account_key(self) -> str | None:
+        """Bind new plans to their account without copying the Apple ID into reports."""
+        if not self.account_hint:
+            return None
+        return hashlib.sha256(self.account_hint.strip().casefold().encode()).hexdigest()
+
 
 class RemoteAsset(BaseModel):
     remote_asset_id: str
@@ -58,6 +66,8 @@ class RemoteAsset(BaseModel):
     media_type: str = "photo"  # photo | video | live_photo | file
     album: str | None = None
     is_live_photo: bool = False
+    live_video_size_bytes: int | None = None
+    live_video_checksum: str | None = None
 
 
 class JobRecord(BaseModel):
@@ -98,6 +108,8 @@ class ItemRecord(BaseModel):
     retry_count: int = 0
     next_retry_at: str | None = None
     remote_asset_id: str | None = None
+    companion_remote_asset_id: str | None = None
+    remote_fingerprint: str | None = None
     last_error_code: str | None = None
     last_error_user_message: str | None = None
     last_error_message: str | None = None

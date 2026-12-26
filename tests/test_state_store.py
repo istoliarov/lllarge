@@ -85,9 +85,12 @@ def test_remote_index_safe_dedup_matching_and_facets(store: StateStore) -> None:
 
     # Exact checksum match
     m1 = store.find_remote_match(
-        "icloud_photos", filename="other.jpg", size_bytes=1, checksum="abc123"
+        "icloud_photos", filename="other.jpg", size_bytes=5000, checksum="abc123"
     )
     assert m1 is not None and m1.remote_asset_id == "r1"
+    assert store.find_remote_match(
+        "icloud_photos", filename="other.jpg", size_bytes=1, checksum="abc123"
+    ) is None
 
     # Safe filename+size+same day match
     m2 = store.find_remote_match(
@@ -166,3 +169,36 @@ def test_hash_cache_and_report_export(store: StateStore, tmp_path: Path) -> None
     assert requeued == 1
     q = store.list_items(job.id, tab="quarantine")
     assert q.total == 0
+
+
+def test_upgrade_existing_queue_is_idempotent(tmp_path: Path):
+    import sqlite3
+
+    from lllarge.db.store import SCHEMA_SQL
+
+    path = tmp_path / "previous.sqlite"
+    connection = sqlite3.connect(path)
+    with connection:
+        connection.executescript(SCHEMA_SQL)
+        assert "remote_fingerprint" not in {
+            row[1] for row in connection.execute("PRAGMA table_info(items)")
+        }
+        connection.execute("""
+            INSERT INTO jobs (id, direction, service, source_root, target_root,
+                              status, config_json, created_at, updated_at)
+            VALUES ('test', 'upload', 'mock', 'synthetic', 'mock',
+                    'paused', '{}', '2025-01-01', '2025-01-01')
+        """)
+    connection.close()
+    for _ in range(2):
+        db = StateStore(path)
+        try:
+            assert db.get_job("test").status == "paused"
+            assert {"remote_fingerprint", "companion_remote_asset_id"} <= {
+                row[1] for row in db._conn.execute("PRAGMA table_info(items)")
+            }
+            assert {"live_video_size_bytes", "live_video_checksum"} <= {
+                row[1] for row in db._conn.execute("PRAGMA table_info(remote_index)")
+            }
+        finally:
+            db.close()

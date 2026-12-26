@@ -7,36 +7,77 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Existing annotated vX.Y.Z tag at the current master commit"
         required: true
         type: string
 
-permissions:
-  contents: write
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an annotated tag on the tested master commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          if ($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Expected a stable vX.Y.Z tag'
+          }
+          $repo = "repos/$env:GITHUB_REPOSITORY"
+          $sha = git rev-parse HEAD
+          if ((gh api "$repo/git/ref/tags/$tag" --jq '.object.type') -ne 'tag' -or
+              (git rev-parse "refs/tags/$tag^{commit}") -ne $sha -or
+              (git rev-parse refs/remotes/origin/master) -ne $sha) {
+            throw 'Tag, checkout and master must point to the same commit'
+          }
+          $query = "branch=master&event=push&head_sha=$sha&per_page=1"
+          $ci = gh api "$repo/actions/workflows/ci.yml/runs?$query" --jq '.workflow_runs[0].conclusion'
+          if ($ci -ne 'success') { throw 'Wait for CI on master to pass, then rerun this workflow' }
+          $previous = gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify previous release' }
+          if ($previous -and [version]$tag.Substring(1) -le [version]$previous.TrimStart('v')) {
+            throw 'Release version must increase'
+          }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
-      - name: Run test suite before build
+          version: "0.11.3"
+      - name: Build and smoke-test the Windows executable
         run: |
-          uv sync --group dev
-          uv run pytest -q
-      - name: Build standalone Windows .exe
-        shell: pwsh
+          ./scripts/build_windows.ps1 -Version $env:RELEASE_TAG.Substring(1)
+          uv run --no-sync python scripts/release.py --tag $env:RELEASE_TAG --dist dist
+      - name: Publish verified assets and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $ver = $tag.TrimStart("v")
-          ./scripts/build_windows.ps1 -Version $ver
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          files: |
-            dist/lllarge-*-windows-x64.exe
-            dist/SHA256SUMS.txt
+          $tag = $env:RELEASE_TAG
+          $repo = "repos/$env:GITHUB_REPOSITORY"
+          $sha = git rev-parse HEAD
+          if ((gh api "$repo/commits/master" --jq '.sha') -ne $sha -or
+              (gh api "$repo/commits/$tag" --jq '.sha') -ne $sha) {
+            throw 'Release target changed during the build'
+          }
+          gh release create $tag "dist/lllarge-$tag-windows-x64.exe" dist/SHA256SUMS.txt `
+            --verify-tag --latest --title "lllarge $tag" --notes-file dist/release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
+          $latest = gh api "$repo/releases/latest" | ConvertFrom-Json
+          if ($latest.tag_name -cne $tag -or $latest.draft -or $latest.prerelease -or
+              $latest.assets.name -cnotcontains "lllarge-$tag-windows-x64.exe" -or
+              $latest.assets.name -cnotcontains 'SHA256SUMS.txt') {
+            throw 'Latest release is incomplete. Check GitHub before retrying.'
+          }
