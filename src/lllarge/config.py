@@ -19,6 +19,8 @@ class UserSettings(BaseModel):
     prevent_sleep: bool = True
     live_photo_mode: str = Field(default="pair", pattern="^(pair|still_only|separate)$")
     ignore_system_files: bool = True
+    theme: str = Field(default="system", pattern="^(system|light|dark)$")
+    ui_scale: int = Field(default=100, ge=90, le=150)
     allowed_extensions: list[str] = Field(
         default_factory=lambda: [
             ".heic",

@@ -1,322 +1,990 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="system">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>lllarge — Перенос медиаархивов iCloud Photos</title>
+<title>lllarge — iCloud Photos</title>
 <style>
+  /* ==========================================================================
+     Official Google Material Design 3 (Material You) Design Tokens
+     Seed: Google Blue (#0B57D0) · Full Tonal Surface Hierarchy · 4K Fluid rem
+     ========================================================================== */
   :root {
-    --bg: #f5f6f8;
-    --card: #ffffff;
-    --secondary: #f3f4f6;
-    --fg: #111827;
-    --muted: #6b7280;
-    --border: #e5e7eb;
-    --primary: #2563eb;
-    --primary-fg: #ffffff;
-    --ok: #16a34a;
-    --ok-bg: rgba(22, 163, 74, 0.12);
-    --info: #2563eb;
-    --info-bg: rgba(37, 99, 235, 0.12);
-    --warn: #d97706;
-    --warn-bg: rgba(217, 119, 6, 0.12);
-    --err: #dc2626;
-    --err-bg: rgba(220, 38, 38, 0.11);
-    --radius: 10px;
-    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
-    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --ll-scale: 1;
+    --ll-base-px: 15.5px;
+
+    /* M3 Light Scheme */
+    --md-sys-color-primary: #0b57d0;
+    --md-sys-color-on-primary: #ffffff;
+    --md-sys-color-primary-container: #d3e3fd;
+    --md-sys-color-on-primary-container: #041e49;
+
+    --md-sys-color-secondary: #00639b;
+    --md-sys-color-on-secondary: #ffffff;
+    --md-sys-color-secondary-container: #c2e7ff;
+    --md-sys-color-on-secondary-container: #001d35;
+
+    --md-sys-color-tertiary: #146c2e;
+    --md-sys-color-on-tertiary: #ffffff;
+    --md-sys-color-tertiary-container: #c4eed0;
+    --md-sys-color-on-tertiary-container: #072711;
+
+    --md-sys-color-warning: #8d4e00;
+    --md-sys-color-warning-container: #ffdcbe;
+    --md-sys-color-on-warning-container: #2e1500;
+
+    --md-sys-color-error: #b3261e;
+    --md-sys-color-on-error: #ffffff;
+    --md-sys-color-error-container: #f9dedc;
+    --md-sys-color-on-error-container: #410e0b;
+
+    --md-sys-color-surface: #f8fafd;
+    --md-sys-color-surface-container-lowest: #ffffff;
+    --md-sys-color-surface-container-low: #f0f4f9;
+    --md-sys-color-surface-container: #e9eef6;
+    --md-sys-color-surface-container-high: #dde3ea;
+    --md-sys-color-on-surface: #1f1f1f;
+    --md-sys-color-on-surface-variant: #444746;
+    --md-sys-color-outline: #747775;
+    --md-sys-color-outline-variant: #c4c7c5;
+    --md-sys-color-inverse-surface: #303030;
+    --md-sys-color-inverse-on-surface: #f2f2f2;
+
+    --md-sys-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.10), 0 1px 3px 1px rgba(0, 0, 0, 0.06);
+    --md-sys-elevation-2: 0 1px 2px rgba(0, 0, 0, 0.14), 0 2px 6px 2px rgba(0, 0, 0, 0.08);
+    --md-sys-elevation-3: 0 4px 8px 3px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.16);
+
+    --md-sys-shape-sm: 0.5rem;
+    --md-sys-shape-md: 0.75rem;
+    --md-sys-shape-lg: 1rem;
+    --md-sys-shape-xl: 1.5rem;
+    --md-sys-shape-full: 9999px;
+
+    --md-font-sans: "Google Sans", "Roboto", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --md-font-mono: "Roboto Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
   }
+
+  /* M3 Dark Scheme (Automatic & Manual Override) */
   @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0b0d12;
-      --card: #13161e;
-      --secondary: #1b202b;
-      --fg: #f3f4f6;
-      --muted: #9ca3af;
-      --border: #262c3a;
-      --primary: #3b82f6;
-      --primary-fg: #ffffff;
-      --ok: #22c55e;
-      --ok-bg: rgba(34, 197, 94, 0.14);
-      --info: #60a5fa;
-      --info-bg: rgba(96, 165, 250, 0.15);
-      --warn: #f59e0b;
-      --warn-bg: rgba(245, 158, 11, 0.15);
-      --err: #f87171;
-      --err-bg: rgba(248, 113, 113, 0.14);
+    html[data-theme="system"] {
+      --md-sys-color-primary: #a8c7fa;
+      --md-sys-color-on-primary: #062e6f;
+      --md-sys-color-primary-container: #0842a0;
+      --md-sys-color-on-primary-container: #d3e3fd;
+
+      --md-sys-color-secondary: #7fcfff;
+      --md-sys-color-on-secondary: #003355;
+      --md-sys-color-secondary-container: #004a77;
+      --md-sys-color-on-secondary-container: #c2e7ff;
+
+      --md-sys-color-tertiary: #6dd58c;
+      --md-sys-color-on-tertiary: #0a3818;
+      --md-sys-color-tertiary-container: #0f5223;
+      --md-sys-color-on-tertiary-container: #c4eed0;
+
+      --md-sys-color-warning: #ffb77c;
+      --md-sys-color-warning-container: #633b00;
+      --md-sys-color-on-warning-container: #ffdcbe;
+
+      --md-sys-color-error: #f2b8b5;
+      --md-sys-color-on-error: #601410;
+      --md-sys-color-error-container: #8c1d18;
+      --md-sys-color-on-error-container: #f9dedc;
+
+      --md-sys-color-surface: #131314;
+      --md-sys-color-surface-container-lowest: #0e0e0f;
+      --md-sys-color-surface-container-low: #1b1b1d;
+      --md-sys-color-surface-container: #1e1f20;
+      --md-sys-color-surface-container-high: #282a2c;
+      --md-sys-color-on-surface: #e3e3e3;
+      --md-sys-color-on-surface-variant: #c4c7c5;
+      --md-sys-color-outline: #8e918f;
+      --md-sys-color-outline-variant: #444746;
+      --md-sys-color-inverse-surface: #e3e3e3;
+      --md-sys-color-inverse-on-surface: #1f1f1f;
     }
   }
-  *, *::before, *::after { box-sizing: border-box; }
-  html, body {
-    margin: 0; padding: 0; min-height: 100%;
-    background: var(--bg); color: var(--fg);
-    font-family: var(--font-sans); font-size: 13.5px; line-height: 1.45;
-  }
-  button:focus-visible, input:focus-visible, select:focus-visible {
-    outline: 2px solid var(--primary); outline-offset: 2px;
-  }
-  .container { max-width: 1040px; margin: 0 auto; padding: 18px 16px 32px; }
-  .app-window {
-    background: var(--card); border: 1px solid var(--border);
-    border-radius: 12px; overflow: hidden;
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
-  }
-  .topbar {
-    display: flex; align-items: center; justify-content: space-between;
-    flex-wrap: wrap; gap: 10px; padding: 10px 18px;
-    background: var(--secondary); border-bottom: 1px solid var(--border);
-  }
-  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
-  .brand-mark {
-    width: 26px; height: 26px; border-radius: 7px;
-    background: var(--primary); color: var(--primary-fg);
-    display: inline-flex; align-items: center; justify-content: center;
-    font-family: var(--font-mono); font-size: 11px; font-weight: 700;
-  }
-  .nav {
-    display: flex; gap: 2px; background: var(--card);
-    border: 1px solid var(--border); padding: 3px; border-radius: 9px;
-  }
-  .nav button {
-    appearance: none; border: none; background: transparent; color: var(--muted);
-    font: inherit; font-size: 12.5px; font-weight: 500;
-    padding: 5px 12px; border-radius: 6px; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
-  }
-  .nav button:hover { color: var(--fg); }
-  .nav button.active { background: var(--primary); color: var(--primary-fg); font-weight: 600; }
-  .capsule {
-    appearance: none; border: 1px solid var(--border); background: var(--card);
-    color: var(--fg); font: inherit; font-size: 12px;
-    padding: 5px 11px; border-radius: 999px; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 7px;
-  }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; }
-  .dot.warn { background: var(--warn); }
-  .dot.err { background: var(--err); }
-  .dot.info { background: var(--info); }
+  html[data-theme="dark"] {
+    --md-sys-color-primary: #a8c7fa;
+    --md-sys-color-on-primary: #062e6f;
+    --md-sys-color-primary-container: #0842a0;
+    --md-sys-color-on-primary-container: #d3e3fd;
 
-  main { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
-  .page { display: none; flex-direction: column; gap: 14px; }
+    --md-sys-color-secondary: #7fcfff;
+    --md-sys-color-on-secondary: #003355;
+    --md-sys-color-secondary-container: #004a77;
+    --md-sys-color-on-secondary-container: #c2e7ff;
+
+    --md-sys-color-tertiary: #6dd58c;
+    --md-sys-color-on-tertiary: #0a3818;
+    --md-sys-color-tertiary-container: #0f5223;
+    --md-sys-color-on-tertiary-container: #c4eed0;
+
+    --md-sys-color-warning: #ffb77c;
+    --md-sys-color-warning-container: #633b00;
+    --md-sys-color-on-warning-container: #ffdcbe;
+
+    --md-sys-color-error: #f2b8b5;
+    --md-sys-color-on-error: #601410;
+    --md-sys-color-error-container: #8c1d18;
+    --md-sys-color-on-error-container: #f9dedc;
+
+    --md-sys-color-surface: #131314;
+    --md-sys-color-surface-container-lowest: #0e0e0f;
+    --md-sys-color-surface-container-low: #1b1b1d;
+    --md-sys-color-surface-container: #1e1f20;
+    --md-sys-color-surface-container-high: #282a2c;
+    --md-sys-color-on-surface: #e3e3e3;
+    --md-sys-color-on-surface-variant: #c4c7c5;
+    --md-sys-color-outline: #8e918f;
+    --md-sys-color-outline-variant: #444746;
+    --md-sys-color-inverse-surface: #e3e3e3;
+    --md-sys-color-inverse-on-surface: #1f1f1f;
+  }
+
+  /* 4K & High-Resolution Responsive Typography Scaling */
+  @media (min-width: 1920px) { :root { --ll-base-px: 17px; } }
+  @media (min-width: 2560px) { :root { --ll-base-px: 19px; } }
+  @media (min-width: 3200px) { :root { --ll-base-px: 21px; } }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html {
+    font-size: calc(var(--ll-base-px) * var(--ll-scale));
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--md-sys-color-surface);
+    color: var(--md-sys-color-on-surface);
+    font-family: var(--md-font-sans);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 2px;
+  }
+
+  .ico {
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: currentColor;
+    flex-shrink: 0;
+    display: inline-block;
+  }
+  .ico-lg { width: 1.5rem; height: 1.5rem; }
+
+  /* ==========================================================================
+     M3 Adaptive App Shell (Drawer >=1024px · Rail 640–1023px · Bottom Bar <640px)
+     ========================================================================== */
+  .m3-shell {
+    display: flex;
+    flex: 1 0 auto;
+    width: 100%;
+  }
+
+  .m3-nav-drawer {
+    width: 16.5rem;
+    flex-shrink: 0;
+    background: var(--md-sys-color-surface-container-low);
+    border-right: 1px solid var(--md-sys-color-outline-variant);
+    padding: 1rem 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    align-self: stretch;
+  }
+
+  .m3-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.375rem 0.75rem 0.5rem;
+  }
+  .m3-brand-badge {
+    width: 2.35rem;
+    height: 2.35rem;
+    border-radius: var(--md-sys-shape-md);
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .m3-brand-name {
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  .m3-brand-sub {
+    font-size: 0.75rem;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  /* M3 Extended FAB */
+  .m3-fab {
+    appearance: none;
+    border: none;
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-radius: var(--md-sys-shape-lg);
+    height: 3.5rem;
+    padding: 0 1.25rem;
+    font: inherit;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    cursor: pointer;
+    box-shadow: var(--md-sys-elevation-2);
+    transition: box-shadow 0.16s, filter 0.16s;
+    width: fit-content;
+    margin: 0.25rem 0.25rem 0.5rem;
+  }
+  .m3-fab:hover { box-shadow: var(--md-sys-elevation-3); filter: brightness(0.97); }
+
+  .m3-nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .m3-nav-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 500;
+    height: 3rem;
+    padding: 0 1rem;
+    border-radius: var(--md-sys-shape-full);
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.14s, color 0.14s;
+    width: 100%;
+  }
+  .m3-nav-btn:hover { background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface); }
+  .m3-nav-btn.active {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    font-weight: 600;
+  }
+  .m3-nav-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .m3-nav-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m3-nav-badge {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--md-sys-shape-full);
+    background: var(--md-sys-color-surface-container-lowest);
+    color: var(--md-sys-color-on-surface);
+  }
+
+  /* Drawer Bottom Storage Card (Google Drive style) */
+  .m3-drawer-storage {
+    margin-top: auto;
+    padding: 0.85rem 0.9rem;
+    border-radius: var(--md-sys-shape-lg);
+    background: var(--md-sys-color-surface-container);
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    cursor: pointer;
+  }
+  .m3-drawer-storage-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .m3-drawer-storage-sub {
+    font-size: 0.75rem;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  /* Main Area + M3 Top App Bar */
+  .m3-main-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .m3-topbar {
+    min-height: 4rem;
+    padding: 0.65rem clamp(1rem, 2.4vw, 2.25rem);
+    background: var(--md-sys-color-surface);
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+  .m3-topbar-title {
+    font-size: 1.35rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    margin: 0;
+  }
+  .m3-topbar-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .m3-content {
+    width: 100%;
+    max-width: 92rem;
+    margin: 0 auto;
+    padding: clamp(1rem, 2.2vw, 2rem) clamp(1rem, 2.4vw, 2.25rem) 5.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .page { display: none; flex-direction: column; gap: 1.25rem; }
   .page.active { display: flex; }
 
-  .head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
-  h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
-  .sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  /* Medium Breakpoint (640px – 1023px): M3 Navigation Rail */
+  @media (max-width: 1023px) and (min-width: 640px) {
+    .m3-nav-drawer {
+      width: 5.5rem;
+      align-items: center;
+      padding: 0.85rem 0.5rem;
+    }
+    .m3-brand-text, .m3-fab-text, .m3-nav-badge, .m3-drawer-storage { display: none; }
+    .m3-brand { padding: 0.25rem 0; justify-content: center; }
+    .m3-fab { width: 3.5rem; padding: 0; justify-content: center; margin: 0.25rem 0 0.5rem; }
+    .m3-nav-btn {
+      flex-direction: column;
+      height: auto;
+      padding: 0.35rem 0.25rem;
+      gap: 0.2rem;
+      border-radius: var(--md-sys-shape-md);
+      text-align: center;
+    }
+    .m3-nav-btn.active { background: transparent; }
+    .m3-nav-pill {
+      width: 3.5rem;
+      height: 2rem;
+      border-radius: var(--md-sys-shape-full);
+    }
+    .m3-nav-btn.active .m3-nav-pill {
+      background: var(--md-sys-color-secondary-container);
+    }
+    .m3-nav-label { font-size: 0.72rem; }
+    .m3-scale-control { display: none !important; }
+  }
 
-  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  @media (max-width: 720px) {
-    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  /* Compact Breakpoint (<640px): M3 Bottom Navigation Bar */
+  @media (max-width: 639px) {
+    .m3-nav-drawer {
+      position: fixed;
+      top: auto;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      width: 100%;
+      height: 4.5rem;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-around;
+      padding: 0.35rem 0.5rem;
+      border-right: none;
+      border-top: 1px solid var(--md-sys-color-outline-variant);
+      z-index: 40;
+    }
+    .m3-brand, .m3-fab, .m3-drawer-storage, .m3-nav-badge { display: none; }
+    .m3-nav-list {
+      flex-direction: row;
+      width: 100%;
+      justify-content: space-around;
+    }
+    .m3-nav-btn {
+      flex-direction: column;
+      height: auto;
+      padding: 0.25rem;
+      gap: 0.2rem;
+      width: auto;
+      min-width: 4.25rem;
+    }
+    .m3-nav-btn.active { background: transparent; }
+    .m3-nav-pill {
+      width: 3.75rem;
+      height: 2rem;
+      border-radius: var(--md-sys-shape-full);
+    }
+    .m3-nav-btn.active .m3-nav-pill {
+      background: var(--md-sys-color-secondary-container);
+    }
+    .m3-nav-label { font-size: 0.72rem; }
+    .m3-scale-control { display: none !important; }
+  }
+
+  /* ==========================================================================
+     M3 Cards, Grids, Buttons, Chips, Inputs, Switches, Tables, Progress
+     ========================================================================== */
+  .m3-card {
+    background: var(--md-sys-color-surface-container-lowest);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-lg);
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .m3-card-tonal {
+    background: var(--md-sys-color-surface-container-low);
+    border: none;
+    border-radius: var(--md-sys-shape-lg);
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .m3-card-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .m3-subtitle {
+    margin: 0.15rem 0 0;
+    font-size: 0.875rem;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.85rem; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.85rem; }
+  @media (max-width: 900px) {
+    .grid-2 { grid-template-columns: 1fr; }
     .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 
-  .panel {
-    background: var(--secondary); border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 14px;
-    display: flex; flex-direction: column; gap: 12px;
-  }
-  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+  .between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
 
-  .btn {
-    appearance: none; border: 1px solid var(--border); background: var(--card);
-    color: var(--fg); font: inherit; font-size: 12.5px; font-weight: 500;
-    padding: 6px 12px; border-radius: 7px; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  /* Official M3 Buttons (40px height, pill radius) */
+  .m3-btn {
+    appearance: none;
+    border: 1px solid var(--md-sys-color-outline);
+    background: transparent;
+    color: var(--md-sys-color-primary);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    min-height: 2.5rem;
+    padding: 0 1.25rem;
+    border-radius: var(--md-sys-shape-full);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background 0.14s, box-shadow 0.14s;
   }
-  .btn:hover { border-color: var(--primary); }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); font-weight: 600; }
-  .btn.danger { background: var(--err-bg); border-color: var(--err); color: var(--err); }
-  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .m3-btn:hover { background: var(--md-sys-color-surface-container); }
+  .m3-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .m3-btn.filled {
+    background: var(--md-sys-color-primary);
+    border-color: transparent;
+    color: var(--md-sys-color-on-primary);
+  }
+  .m3-btn.filled:hover { box-shadow: var(--md-sys-elevation-1); filter: brightness(1.06); }
+  .m3-btn.tonal {
+    background: var(--md-sys-color-secondary-container);
+    border-color: transparent;
+    color: var(--md-sys-color-on-secondary-container);
+  }
+  .m3-btn.tonal:hover { filter: brightness(0.96); }
+  .m3-btn.danger {
+    background: var(--md-sys-color-error-container);
+    border-color: transparent;
+    color: var(--md-sys-color-on-error-container);
+  }
+  .m3-btn.icon-only {
+    width: 2.5rem;
+    padding: 0;
+    border-color: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .m3-btn.sm {
+    min-height: 2.15rem;
+    padding: 0 0.95rem;
+    font-size: 0.825rem;
+  }
 
-  .seg {
-    display: inline-flex; background: var(--secondary); border: 1px solid var(--border);
-    border-radius: 8px; padding: 2px; gap: 2px;
+  /* M3 Segmented Button */
+  .m3-seg {
+    display: inline-flex;
+    border: 1px solid var(--md-sys-color-outline);
+    border-radius: var(--md-sys-shape-full);
+    overflow: hidden;
   }
-  .seg button {
-    appearance: none; border: none; background: transparent; color: var(--muted);
-    font: inherit; font-size: 12px; font-weight: 500; padding: 5px 10px;
-    border-radius: 6px; cursor: pointer;
+  .m3-seg button {
+    appearance: none;
+    border: none;
+    border-right: 1px solid var(--md-sys-color-outline);
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 500;
+    min-height: 2.4rem;
+    padding: 0 1.1rem;
+    cursor: pointer;
+    white-space: nowrap;
   }
-  .seg button.active { background: var(--card); color: var(--fg); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
+  .m3-seg button:last-child { border-right: none; }
+  .m3-seg button.active {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    font-weight: 600;
+  }
 
-  .badge {
-    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
-    border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  /* M3 Chips / Status Pills */
+  .m3-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.75rem;
+    border-radius: var(--md-sys-shape-sm);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
   }
-  .badge.ok { background: var(--ok-bg); color: var(--ok); }
-  .badge.info { background: var(--info-bg); color: var(--info); }
-  .badge.warn { background: var(--warn-bg); color: var(--warn); }
-  .badge.err { background: var(--err-bg); color: var(--err); }
-  .badge.muted { background: var(--card); border: 1px solid var(--border); color: var(--muted); }
+  .m3-chip.ok { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+  .m3-chip.info { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+  .m3-chip.warn { background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }
+  .m3-chip.err { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+  .m3-chip.neutral { background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface-variant); }
 
+  .status-dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--md-sys-color-tertiary); display: inline-block; }
+  .status-dot.warn { background: var(--md-sys-color-warning); }
+  .status-dot.err { background: var(--md-sys-color-error); }
+
+  /* M3 Primary Tabs */
+  .m3-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .m3-tabs button {
+    appearance: none;
+    border: none;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    padding: 0.7rem 1rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .m3-tabs button:hover { background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface); }
+  .m3-tabs button.active {
+    color: var(--md-sys-color-primary);
+    border-bottom-color: var(--md-sys-color-primary);
+  }
+
+  /* M3 Linear Progress Indicator */
+  .m3-progress {
+    height: 0.5rem;
+    border-radius: var(--md-sys-shape-full);
+    background: var(--md-sys-color-surface-container-high);
+    overflow: hidden;
+  }
+  .m3-progress-bar {
+    height: 100%;
+    background: var(--md-sys-color-primary);
+    border-radius: var(--md-sys-shape-full);
+    transition: width 0.25s ease;
+  }
+  .m3-progress-bar.ok { background: var(--md-sys-color-tertiary); }
+
+  /* M3 Outlined Inputs */
+  .m3-field { display: flex; flex-direction: column; gap: 0.35rem; }
+  .m3-field label { font-size: 0.82rem; font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
+  input[type="text"], input[type="email"], input[type="password"], input[type="number"], select {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.85rem;
+    border-radius: var(--md-sys-shape-sm);
+    border: 1px solid var(--md-sys-color-outline);
+    background: var(--md-sys-color-surface-container-lowest);
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+    font-size: 0.9375rem;
+  }
+  input:focus, select:focus {
+    border-color: var(--md-sys-color-primary);
+    box-shadow: 0 0 0 1px var(--md-sys-color-primary);
+    outline: none;
+  }
+
+  /* Authentic M3 Switch (52×32) */
+  .m3-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .m3-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .m3-switch-track {
+    width: 3.25rem;
+    height: 2rem;
+    border-radius: var(--md-sys-shape-full);
+    background: var(--md-sys-color-surface-container-high);
+    border: 2px solid var(--md-sys-color-outline);
+    position: relative;
+    transition: background 0.16s, border-color 0.16s;
+  }
+  .m3-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0.3rem;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 50%;
+    background: var(--md-sys-color-outline);
+    transform: translateY(-50%);
+    transition: left 0.16s, width 0.16s, height 0.16s, background 0.16s;
+  }
+  .m3-switch input:checked + .m3-switch-track {
+    background: var(--md-sys-color-primary);
+    border-color: var(--md-sys-color-primary);
+  }
+  .m3-switch input:checked + .m3-switch-track::after {
+    left: 1.45rem;
+    width: 1.4rem;
+    height: 1.4rem;
+    background: var(--md-sys-color-on-primary);
+  }
+
+  /* Job Selection Cards */
   .job-card {
-    text-align: left; appearance: none; font: inherit;
-    background: var(--card); border: 1px solid var(--border); border-radius: 9px;
-    padding: 11px; cursor: pointer; display: flex; flex-direction: column; gap: 5px;
-    color: var(--fg);
+    appearance: none;
+    text-align: left;
+    font: inherit;
+    color: var(--md-sys-color-on-surface);
+    background: var(--md-sys-color-surface-container-lowest);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-lg);
+    padding: 1rem;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    transition: border-color 0.14s, box-shadow 0.14s;
   }
-  .job-card.selected { border-color: var(--primary); background: var(--info-bg); }
-  .job-title { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  .track { height: 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); overflow: hidden; }
-  .fill { height: 100%; background: var(--primary); transition: width 0.2s; }
-  .fill.ok { background: var(--ok); }
-
-  .activity {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 8px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--border);
-    font-size: 12.5px;
+  .job-card:hover { box-shadow: var(--md-sys-elevation-1); border-color: var(--md-sys-color-outline); }
+  .job-card.selected {
+    border: 2px solid var(--md-sys-color-primary);
+    background: var(--md-sys-color-surface-container-low);
   }
-  .banner {
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
-    padding: 10px 12px; border-radius: 8px; font-size: 12.5px;
+  .job-title { font-weight: 600; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* KPI Cards */
+  .kpi {
+    background: var(--md-sys-color-surface-container-low);
+    border-radius: var(--md-sys-shape-md);
+    padding: 0.9rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
   }
-  .banner.warn { background: var(--warn-bg); border: 1px solid var(--warn); }
-  .banner.err { background: var(--err-bg); border: 1px solid var(--err); }
-
-  .subtabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-  .subtabs button {
-    appearance: none; border: 1px solid transparent; background: transparent; color: var(--muted);
-    font: inherit; font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 7px; cursor: pointer;
+  .kpi.accent {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
   }
-  .subtabs button.active { background: var(--card); border-color: var(--border); color: var(--fg); font-weight: 600; }
+  .kpi-k { font-size: 0.78rem; opacity: 0.85; }
+  .kpi-v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi-s { font-size: 0.8rem; font-family: var(--md-font-mono); opacity: 0.85; }
 
-  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 540px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-  tr:last-child td { border-bottom: none; }
-  th { background: var(--secondary); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
-
-  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
-  .kpi.accent { border-color: var(--primary); background: var(--info-bg); }
-  .kpi-k { font-size: 11px; color: var(--muted); }
-  .kpi-v { font-size: 16px; font-weight: 700; }
-  .kpi-s { font-size: 11.5px; color: var(--muted); font-family: var(--font-mono); }
-
-  input[type="text"], input[type="password"], input[type="email"], input[type="number"], select {
-    width: 100%; padding: 7px 10px; border-radius: 7px;
-    border: 1px solid var(--border); background: var(--card); color: var(--fg);
-    font: inherit; font-size: 13px;
+  /* Banners & Activity */
+  .m3-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0.9rem 1.1rem;
+    border-radius: var(--md-sys-shape-md);
+    font-size: 0.88rem;
   }
-  .field { display: flex; flex-direction: column; gap: 4px; }
-  .field label { font-size: 12px; color: var(--muted); font-weight: 500; }
-
-  .mono { font-family: var(--font-mono); font-size: 12px; }
-  .muted { color: var(--muted); }
-  .nowrap { white-space: nowrap; }
-
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
-  .setting-row:first-child { padding-top: 0; }
-  .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
-
-  .browser-grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 10px; }
-  @media (max-width: 700px) { .browser-grid { grid-template-columns: 1fr; } }
-  .tree { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-  .tree button {
-    appearance: none; border: none; background: transparent; color: var(--fg);
-    font: inherit; font-size: 12px; padding: 6px 8px; border-radius: 6px;
-    cursor: pointer; display: flex; justify-content: space-between; text-align: left;
-  }
-  .tree button.active { background: var(--info-bg); color: var(--primary); font-weight: 600; }
+  .m3-banner.warn { background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }
+  .m3-banner.err { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+  .m3-banner.calm { background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface); }
 
   .confirm-box {
-    display: none; padding: 10px 12px; border-radius: 8px;
-    background: var(--err-bg); border: 1px solid var(--err);
-    justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    display: none;
+    padding: 0.9rem 1.1rem;
+    border-radius: var(--md-sys-shape-md);
+    background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
   }
   .confirm-box.open { display: flex; }
 
-  details.tech summary { cursor: pointer; color: var(--primary); font-size: 11.5px; margin-top: 4px; }
-  .tech-box { margin-top: 4px; padding: 6px 8px; border-radius: 6px; background: var(--secondary); font-family: var(--font-mono); font-size: 11px; }
-  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--fg); color: var(--card); padding: 9px 14px; border-radius: 8px; font-size: 12.5px; display: none; z-index: 99; }
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-md);
+    background: var(--md-sys-color-surface-container-lowest);
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; min-width: 34rem; }
+  th, td { text-align: left; padding: 0.75rem 0.9rem; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+  tr:last-child td { border-bottom: none; }
+  th {
+    background: var(--md-sys-color-surface-container-low);
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  /* Download Media Browser */
+  .browser-grid { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 1rem; }
+  @media (max-width: 800px) { .browser-grid { grid-template-columns: 1fr; } }
+  .m3-tree {
+    background: var(--md-sys-color-surface-container-low);
+    border-radius: var(--md-sys-shape-md);
+    padding: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .m3-tree button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+    font-size: 0.875rem;
+    padding: 0.55rem 0.85rem;
+    border-radius: var(--md-sys-shape-full);
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    text-align: left;
+  }
+  .m3-tree button:hover { background: var(--md-sys-color-surface-container-high); }
+  .m3-tree button.active {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    font-weight: 600;
+  }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .setting-row:first-child { padding-top: 0; }
+  .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+  .mono { font-family: var(--md-font-mono); font-size: 0.84rem; }
+  .muted { color: var(--md-sys-color-on-surface-variant); }
+  .nowrap { white-space: nowrap; }
+
+  details.tech summary { cursor: pointer; color: var(--md-sys-color-primary); font-size: 0.82rem; font-weight: 500; margin-top: 0.35rem; }
+  .tech-box {
+    margin-top: 0.35rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--md-sys-shape-sm);
+    background: var(--md-sys-color-surface-container);
+    font-family: var(--md-font-mono);
+    font-size: 0.78rem;
+  }
+
+  /* M3 Snackbar */
+  .m3-snackbar {
+    position: fixed;
+    bottom: 1.5rem;
+    left: 1.5rem;
+    background: var(--md-sys-color-inverse-surface);
+    color: var(--md-sys-color-inverse-on-surface);
+    padding: 0.8rem 1.25rem;
+    border-radius: var(--md-sys-shape-sm);
+    box-shadow: var(--md-sys-elevation-3);
+    font-size: 0.88rem;
+    display: none;
+    z-index: 100;
+    max-width: min(32rem, calc(100vw - 3rem));
+  }
+  @media (max-width: 639px) { .m3-snackbar { bottom: 5.5rem; left: 1rem; right: 1rem; } }
 </style>
 </head>
 <body>
-<div class="container">
-  <div class="app-window">
-    <header class="topbar">
-      <div class="brand"><span class="brand-mark">LL</span><span>lllarge</span></div>
-      <nav class="nav">
-        <button class="active" data-page="jobs">Задачи</button>
-        <button data-page="new">Новая задача</button>
-        <button data-page="account">Аккаунт</button>
-        <button data-page="settings">Настройки</button>
-      </nav>
-      <button class="capsule" id="top-capsule" data-jump="account">
-        <i class="dot warn" id="top-dot"></i>
-        <span id="top-status">Проверка iCloud…</span>
+<div class="m3-shell">
+
+  <!-- ==================== M3 NAVIGATION DRAWER / RAIL / BOTTOM BAR ==================== -->
+  <aside class="m3-nav-drawer" aria-label="Навигация">
+    <div class="m3-brand">
+      <div class="m3-brand-badge" aria-hidden="true">
+        <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96ZM14 13v4h-4v-4H7l5-5 5 5h-3Z"/></svg>
+      </div>
+      <div class="m3-brand-text">
+        <div class="m3-brand-name">lllarge</div>
+        <div class="m3-brand-sub">iCloud Photos</div>
+      </div>
+    </div>
+
+    <button class="m3-fab" data-jump="new" title="Создать новую задачу">
+      <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2Z"/></svg>
+      <span class="m3-fab-text">Новая задача</span>
+    </button>
+
+    <nav class="m3-nav-list">
+      <button class="m3-nav-btn active" data-page="jobs">
+        <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M4 10.5c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5 1.5-.67 1.5-1.5-.67-1.5-1.5-1.5Zm0-6c-.83 0-1.5.67-1.5 1.5S3.17 7.5 4 7.5 5.5 6.83 5.5 6 4.83 4.5 4 4.5Zm0 12c-.83 0-1.5.68-1.5 1.5s.68 1.5 1.5 1.5 1.5-.68 1.5-1.5-.67-1.5-1.5-1.5ZM7 19h14v-2H7v2Zm0-6h14v-2H7v2Zm0-8v2h14V5H7Z"/></svg></span>
+        <span class="m3-nav-label">Задачи</span>
+        <span class="m3-nav-badge" id="nav-jobs-count">0</span>
       </button>
+
+      <button class="m3-nav-btn" data-page="new">
+        <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4v6Zm-4 2h14v2H5v-2Z"/></svg></span>
+        <span class="m3-nav-label">Перенос</span>
+      </button>
+
+      <button class="m3-nav-btn" data-page="account">
+        <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2Zm0 4c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6Zm0 14c-2.03 0-4.43-.82-6.14-2.88a9.947 9.947 0 0 1 12.28 0C16.43 19.18 14.03 20 12 20Z"/></svg></span>
+        <span class="m3-nav-label">Аккаунт</span>
+      </button>
+
+      <button class="m3-nav-btn" data-page="settings">
+        <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58ZM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6Z"/></svg></span>
+        <span class="m3-nav-label">Настройки</span>
+      </button>
+    </nav>
+
+    <!-- Google-Drive-style Storage Summary in Drawer -->
+    <div class="m3-drawer-storage" data-jump="account" title="Открыть аккаунт и квоту iCloud">
+      <div class="m3-drawer-storage-head">
+        <span>Хранилище iCloud</span>
+        <span class="status-dot warn" id="drawer-dot"></span>
+      </div>
+      <div class="m3-progress"><div class="m3-progress-bar ok" id="drawer-quota-bar" style="width:0%;"></div></div>
+      <div class="m3-drawer-storage-sub" id="drawer-quota-text">Проверка подключения…</div>
+    </div>
+  </aside>
+
+  <!-- ==================== MAIN CONTENT COLUMN ==================== -->
+  <div class="m3-main-col">
+    <header class="m3-topbar">
+      <h1 class="m3-topbar-title" id="topbar-title">Задачи переноса</h1>
+      <div class="m3-topbar-actions">
+        <div class="m3-seg m3-scale-control" aria-label="Масштаб интерфейса">
+          <button type="button" id="scale-dec" title="Уменьшить масштаб">A−</button>
+          <button type="button" id="scale-cur" title="Сбросить масштаб до 100%">100%</button>
+          <button type="button" id="scale-inc" title="Увеличить масштаб для 4K">A+</button>
+        </div>
+        <button class="m3-btn icon-only" id="btn-theme-toggle" title="Переключить тему (Светлая / Тёмная)">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1Z"/></svg>
+        </button>
+        <button class="m3-btn tonal sm" id="top-account-btn" data-jump="account">
+          <span class="status-dot warn" id="top-dot"></span>
+          <span id="top-status">Проверка iCloud…</span>
+        </button>
+      </div>
     </header>
 
-    <main>
+    <main class="m3-content">
+
       <!-- ==================== 1. ЗАДАЧИ ==================== -->
       <section class="page active" data-panel="jobs">
-        <div class="head">
-          <div>
-            <h1>Задачи переноса</h1>
-            <p class="sub">Состояние каждого файла сохраняется в SQLite — обрыв сети и перезагрузка безопасны.</p>
-          </div>
-          <button class="btn primary" data-jump="new">+ Новая задача</button>
-        </div>
-
         <div class="grid-3" id="jobs-list"></div>
 
-        <div class="panel" id="job-detail-panel" style="display:none;">
+        <div class="m3-card" id="job-detail-panel" style="display:none;">
           <div class="between">
             <div>
-              <strong id="jd-title"></strong>
-              <div class="muted" style="font-size:12px;" id="jd-meta"></div>
+              <h2 class="m3-card-title" id="jd-title"></h2>
+              <p class="m3-subtitle" id="jd-meta"></p>
             </div>
             <div class="row">
-              <button class="btn primary sm" id="jd-toggle-btn">Пауза</button>
-              <button class="btn sm" id="jd-more-btn" title="Дополнительные действия">⋯</button>
+              <button class="m3-btn filled sm" id="jd-toggle-btn">Пауза</button>
+              <button class="m3-btn sm" id="jd-more-btn" title="Отмена задачи">Отменить…</button>
             </div>
           </div>
 
           <div class="confirm-box" id="jd-cancel-box">
-            <span>Отменить задачу? Уже загруженные файлы останутся в iCloud и не будут отправляться повторно.</span>
+            <span>Отменить эту задачу? Уже загруженные файлы останутся в iCloud и не будут загружаться повторно.</span>
             <div class="row">
-              <button class="btn sm" id="jd-cancel-no">Оставить</button>
-              <button class="btn danger sm" id="jd-cancel-yes">Да, отменить</button>
+              <button class="m3-btn sm" id="jd-cancel-no">Оставить</button>
+              <button class="m3-btn danger sm" id="jd-cancel-yes">Да, отменить</button>
             </div>
           </div>
 
           <div>
-            <div class="between" style="font-size:12.5px; margin-bottom:5px;">
+            <div class="between" style="margin-bottom:0.45rem;">
               <span id="jd-prog-left"></span>
               <span class="mono muted" id="jd-prog-right"></span>
             </div>
-            <div class="track"><div class="fill" id="jd-prog-fill" style="width:0%;"></div></div>
+            <div class="m3-progress"><div class="m3-progress-bar" id="jd-prog-fill" style="width:0%;"></div></div>
           </div>
 
-          <div class="activity" id="jd-activity">
+          <div class="m3-banner calm" id="jd-activity">
             <span id="jd-activity-text">Готово к запуску</span>
-            <span class="badge muted">Read-Only · 0 МБ доп. диска</span>
+            <span class="m3-chip ok">Read-Only · 0 МБ доп. диска</span>
           </div>
 
-          <div class="banner warn" id="jd-offline-banner" style="display:none;">
+          <div class="m3-banner warn" id="jd-offline-banner" style="display:none;">
             <span id="jd-offline-text">Потеряна связь с iCloud. Автоповтор…</span>
           </div>
 
-          <div class="banner err" id="jd-auth-banner" style="display:none;">
+          <div class="m3-banner err" id="jd-auth-banner" style="display:none;">
             <span><strong>Сессия Apple ID истекла — очередь на паузе.</strong> Подтвердите 2FA для продолжения.</span>
-            <button class="btn primary sm" data-jump="account">Ввести код 2FA</button>
+            <button class="m3-btn filled sm" data-jump="account">Ввести код 2FA</button>
           </div>
 
-          <div class="subtabs" id="jd-subtabs">
+          <div class="m3-tabs" id="jd-subtabs">
             <button class="active" data-sub="queue">Очередь</button>
             <button data-sub="skips">Пропуски (дубли)</button>
             <button data-sub="quarantine">Карантин ошибок</button>
             <button data-sub="report">Отчёт</button>
           </div>
 
-          <div id="jd-sub-content">
-            <div class="between" style="margin-bottom:8px;">
-              <input type="text" id="jd-search" placeholder="Поиск по имени файла…" style="max-width:260px;">
+          <div>
+            <div class="between" style="margin-bottom:0.75rem;">
+              <input type="text" id="jd-search" placeholder="Поиск по имени файла…" style="max-width:20rem;">
               <div class="row" id="jd-sub-actions"></div>
             </div>
             <div class="table-wrap">
@@ -328,95 +996,96 @@
           </div>
         </div>
 
-        <div class="panel" id="jobs-empty" style="display:none; text-align:center; padding:28px;">
-          <strong>Пока нет задач переноса</strong>
-          <p class="muted">Создайте первую задачу, чтобы загрузить папку с iPhone в iCloud или скачать материалы на ПК.</p>
-          <div><button class="btn primary" data-jump="new">+ Создать первую задачу</button></div>
+        <div class="m3-card-tonal" id="jobs-empty" style="display:flex; align-items:center; text-align:center; padding:3rem 1.5rem;">
+          <svg class="ico" style="width:3rem;height:3rem;color:var(--md-sys-color-primary);" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96ZM14 13v4h-4v-4H7l5-5 5 5h-3Z"/></svg>
+          <h2 class="m3-card-title">Пока нет задач переноса</h2>
+          <p class="m3-subtitle" style="max-width:34rem;">Создайте первую задачу, чтобы безопасно загрузить папки с фото и видео с iPhone в iCloud Photos (0 байт лишнего места на диске) или скачать оригиналы обратно.</p>
+          <button class="m3-btn filled" data-jump="new">Создать первую задачу</button>
         </div>
       </section>
 
       <!-- ==================== 2. НОВАЯ ЗАДАЧА ==================== -->
       <section class="page" data-panel="new">
-        <div class="head">
+        <div class="between">
           <div>
-            <h1>Новая задача переноса</h1>
-            <p class="sub">Перед передачей утилита проверит дубликаты и свободное место.</p>
+            <p class="m3-subtitle" style="margin:0;">Перед отправкой утилита проверит дубликаты и свободное место.</p>
           </div>
-          <div class="seg" id="dir-seg">
+          <div class="m3-seg" id="dir-seg">
             <button class="active" data-dir="upload">ПК → iCloud (Загрузить)</button>
             <button data-dir="download">iCloud → ПК (Скачать)</button>
           </div>
         </div>
 
         <!-- UPLOAD -->
-        <div id="new-upload" style="display:flex; flex-direction:column; gap:12px;">
-          <div class="panel">
-            <div class="field">
-              <label>Папка или файлы на компьютере (строго Read-Only — ничего не удаляется и не копируется)</label>
+        <div id="new-upload" style="display:flex; flex-direction:column; gap:1rem;">
+          <div class="m3-card">
+            <div class="m3-field">
+              <label for="up-path">Папка или файлы на компьютере (строго Read-Only — исходники не изменяются)</label>
               <div class="row">
-                <input type="text" id="up-path" placeholder="Например: C:\Photos\iPhone_Archive" style="flex:1;">
-                <button class="btn" id="btn-pick-folder">Папка…</button>
-                <button class="btn" id="btn-pick-files">Файлы…</button>
+                <input type="text" id="up-path" placeholder="Например: C:\Photos\iPhone_Archive" style="flex:1; min-width:14rem;">
+                <button class="m3-btn tonal" id="btn-pick-folder">Выбрать папку…</button>
+                <button class="m3-btn" id="btn-pick-files">Выбрать файлы…</button>
               </div>
             </div>
             <div class="between">
-              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">
-                <input type="checkbox" id="up-check-remote" checked> Сверять дубликаты с iCloud Photos
+              <label class="row" style="cursor:pointer;">
+                <input type="checkbox" id="up-check-remote" checked style="width:1.15rem;height:1.15rem;">
+                <span>Сверять дубликаты с iCloud Photos</span>
               </label>
-              <button class="btn primary" id="btn-run-dryrun">Проанализировать (Dry Run)</button>
+              <button class="m3-btn filled" id="btn-run-dryrun">Проанализировать (Dry Run)</button>
             </div>
           </div>
 
-          <div class="panel" id="dryrun-progress" style="display:none;">
+          <div class="m3-card-tonal" id="dryrun-progress" style="display:none;">
             <strong id="dr-step-label">Идёт анализ…</strong>
-            <div class="track"><div class="fill" id="dr-step-fill" style="width:15%;"></div></div>
-            <div class="muted" id="dr-step-detail" style="font-size:12px;"></div>
+            <div class="m3-progress"><div class="m3-progress-bar" id="dr-step-fill" style="width:15%;"></div></div>
+            <div class="muted" id="dr-step-detail"></div>
           </div>
 
-          <div class="panel" id="dryrun-result" style="display:none;">
+          <div class="m3-card" id="dryrun-result" style="display:none;">
             <div class="between">
-              <strong>Результат анализа (Dry Run)</strong>
-              <span class="badge ok" id="dr-quota-badge"></span>
+              <h2 class="m3-card-title">Результат анализа (Dry Run)</h2>
+              <span class="m3-chip ok" id="dr-quota-badge"></span>
             </div>
             <div class="grid-4" id="dr-kpis"></div>
             <div class="between">
-              <span class="muted" style="font-size:12px;" id="dr-extra"></span>
-              <button class="btn primary" id="btn-start-from-dryrun">Начать загрузку ▶</button>
+              <span class="muted" id="dr-extra"></span>
+              <button class="m3-btn filled" id="btn-start-from-dryrun">Начать загрузку ▶</button>
             </div>
           </div>
         </div>
 
         <!-- DOWNLOAD -->
-        <div id="new-download" style="display:none; flex-direction:column; gap:12px;">
-          <div class="panel">
+        <div id="new-download" style="display:none; flex-direction:column; gap:1rem;">
+          <div class="m3-card">
             <div class="between">
-              <strong>Обозреватель медиатеки iCloud Photos</strong>
+              <h2 class="m3-card-title">Обозреватель медиатеки iCloud Photos</h2>
               <div class="row">
-                <input type="text" id="dl-search" placeholder="Поиск по имени…" style="width:180px;">
-                <button class="btn sm" id="btn-sync-remote">Обновить каталог iCloud</button>
+                <input type="text" id="dl-search" placeholder="Поиск по имени…" style="width:14rem;">
+                <button class="m3-btn tonal sm" id="btn-sync-remote">Обновить каталог iCloud</button>
               </div>
             </div>
             <div class="browser-grid">
-              <div class="tree" id="dl-facets"></div>
+              <div class="m3-tree" id="dl-facets"></div>
               <div class="table-wrap">
-                <table style="min-width:340px;">
+                <table style="min-width:22rem;">
                   <thead>
-                    <tr><th style="width:28px;">✓</th><th>Файл</th><th>Дата</th><th>Размер</th></tr>
+                    <tr><th style="width:2.5rem;">✓</th><th>Файл</th><th>Дата</th><th>Размер</th></tr>
                   </thead>
                   <tbody id="dl-tbody"></tbody>
                 </table>
               </div>
             </div>
-            <div class="field">
-              <label>Папка назначения на компьютере</label>
+            <div class="m3-field">
+              <label for="dl-target">Папка назначения на компьютере</label>
               <div class="row">
-                <input type="text" id="dl-target" placeholder="Например: E:\iCloud_Export" style="flex:1;">
-                <button class="btn" id="btn-pick-dl-dir">Обзор…</button>
+                <input type="text" id="dl-target" placeholder="Например: E:\iCloud_Export" style="flex:1; min-width:14rem;">
+                <button class="m3-btn tonal" id="btn-pick-dl-dir">Выбрать папку…</button>
               </div>
             </div>
             <div class="between">
-              <span class="muted" style="font-size:12px;" id="dl-info">Выберите отдельные файлы галочками или скачайте весь текущий раздел.</span>
-              <button class="btn primary" id="btn-start-download">Подготовить и скачать ▶</button>
+              <span class="muted" id="dl-info">Отметьте нужные файлы галочками или скачайте весь текущий раздел.</span>
+              <button class="m3-btn filled" id="btn-start-download">Подготовить и скачать ▶</button>
             </div>
           </div>
         </div>
@@ -424,95 +1093,118 @@
 
       <!-- ==================== 3. АККАУНТ ==================== -->
       <section class="page" data-panel="account">
-        <div class="head">
-          <div>
-            <h1>Аккаунт iCloud</h1>
-            <p class="sub">Прямое соединение с Apple. Пароль никогда не сохраняется на диске.</p>
-          </div>
-        </div>
-
         <div id="acc-connected" class="grid-2" style="display:none;">
-          <div class="panel">
-            <div class="between"><strong id="acc-email"></strong><span class="badge ok">Сессия активна</span></div>
+          <div class="m3-card">
+            <div class="between">
+              <h2 class="m3-card-title" id="acc-email"></h2>
+              <span class="m3-chip ok">Сессия активна</span>
+            </div>
             <div id="acc-quota-block"></div>
             <div class="row">
-              <button class="btn sm" id="btn-refresh-auth">Обновить статус</button>
-              <button class="btn danger sm" id="btn-logout">Выйти</button>
+              <button class="m3-btn tonal sm" id="btn-refresh-auth">Обновить статус</button>
+              <button class="m3-btn danger sm" id="btn-logout">Выйти</button>
             </div>
           </div>
-          <div class="panel">
-            <strong>Диагностика доступа</strong>
+          <div class="m3-card">
+            <h2 class="m3-card-title">Диагностика доступа</h2>
             <div class="setting-row"><span class="muted">Веб-доступ iCloud Photos</span><strong id="acc-web-ok"></strong></div>
             <div class="setting-row"><span class="muted">Срок trust-токена</span><strong id="acc-expires"></strong></div>
-            <div class="setting-row"><span class="muted">Адаптер</span><strong class="mono" id="acc-backend"></strong></div>
+            <div class="setting-row"><span class="muted">Бэкенд-адаптер</span><strong class="mono" id="acc-backend"></strong></div>
           </div>
         </div>
 
-        <div id="acc-login" class="panel" style="max-width:440px; display:none;">
-          <strong>Вход в Apple ID</strong>
-          <div class="field"><label>Apple ID (Email)</label><input type="email" id="in-email" placeholder="user@icloud.com"></div>
-          <div class="field"><label>Пароль (не сохраняется)</label><input type="password" id="in-pass" placeholder="••••••••"></div>
-          <div class="row"><button class="btn primary" id="btn-login">Войти в iCloud</button></div>
+        <div id="acc-login" class="m3-card" style="max-width:30rem; display:none;">
+          <div>
+            <h2 class="m3-card-title">Вход в Apple ID</h2>
+            <p class="m3-subtitle">Прямое соединение с серверами Apple. Пароль никогда не сохраняется на диске.</p>
+          </div>
+          <div class="m3-field"><label for="in-email">Apple ID (Email)</label><input type="email" id="in-email" placeholder="user@icloud.com"></div>
+          <div class="m3-field"><label for="in-pass">Пароль</label><input type="password" id="in-pass" placeholder="••••••••"></div>
+          <div class="row"><button class="m3-btn filled" id="btn-login">Войти в iCloud</button></div>
         </div>
 
-        <div id="acc-2fa" class="panel" style="max-width:440px; display:none;">
-          <strong>Двухфакторная проверка (2FA)</strong>
-          <p class="muted" style="margin:0; font-size:12.5px;">Введите 6-значный код с вашего доверенного устройства Apple.</p>
-          <div class="field"><label>Код 2FA</label><input type="text" id="in-2fa" maxlength="6" placeholder="123456" class="mono"></div>
-          <div class="row"><button class="btn primary" id="btn-2fa">Подтвердить код</button></div>
+        <div id="acc-2fa" class="m3-card" style="max-width:30rem; display:none;">
+          <div>
+            <h2 class="m3-card-title">Двухфакторная проверка (2FA)</h2>
+            <p class="m3-subtitle">Введите 6-значный код с вашего доверенного устройства Apple.</p>
+          </div>
+          <div class="m3-field"><label for="in-2fa">Код 2FA</label><input type="text" id="in-2fa" maxlength="6" placeholder="123456" class="mono"></div>
+          <div class="row"><button class="m3-btn filled" id="btn-2fa">Подтвердить код</button></div>
         </div>
       </section>
 
       <!-- ==================== 4. НАСТРОЙКИ ==================== -->
       <section class="page" data-panel="settings">
-        <div class="head">
-          <div>
-            <h1>Настройки</h1>
-            <p class="sub">Безопасные параметры передачи и контроль служебного места на диске.</p>
-          </div>
-        </div>
         <div class="grid-2">
-          <div class="panel">
-            <strong>Передача и питание</strong>
+          <div class="m3-card">
+            <h2 class="m3-card-title">Передача и питание ПК</h2>
             <div class="setting-row">
-              <div><strong>Не давать ПК засыпать</strong><div class="muted" style="font-size:11.5px;">Во время активной очереди</div></div>
-              <input type="checkbox" id="set-sleep">
+              <div><strong>Не давать ПК засыпать</strong><div class="muted" style="font-size:0.82rem;">Удерживает Windows/macOS от сна во время передачи</div></div>
+              <label class="m3-switch"><input type="checkbox" id="set-sleep"><span class="m3-switch-track"></span></label>
             </div>
             <div class="setting-row">
-              <div><strong>Потоков одновременно</strong><div class="muted" style="font-size:11.5px;">Рекомендуется 1 для стабильности Apple API</div></div>
-              <select id="set-conc" style="width:90px;"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+              <div><strong>Потоков одновременно</strong><div class="muted" style="font-size:0.82rem;">Рекомендуется 1 для стабильности Apple API</div></div>
+              <select id="set-conc" style="width:6.5rem;"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
             </div>
             <div class="setting-row">
-              <div><strong>Лимит скорости (МБ/с)</strong><div class="muted" style="font-size:11.5px;">Пусто = без лимита</div></div>
-              <input type="number" id="set-speed" min="0.5" step="0.5" placeholder="Нет" style="width:100px;">
+              <div><strong>Лимит скорости (МБ/с)</strong><div class="muted" style="font-size:0.82rem;">Пусто = без ограничения</div></div>
+              <input type="number" id="set-speed" min="0.5" step="0.5" placeholder="Нет" style="width:7.5rem;">
             </div>
             <div class="setting-row">
-              <div><strong>Пары Live Photos</strong><div class="muted" style="font-size:11.5px;">Обработка HEIC + MOV</div></div>
-              <select id="set-live" style="width:155px;">
+              <div><strong>Пары Live Photos</strong><div class="muted" style="font-size:0.82rem;">Обработка HEIC + MOV</div></div>
+              <select id="set-live" style="width:12rem;">
                 <option value="pair">Парная загрузка</option>
                 <option value="still_only">Только фото</option>
-                <option value="separate">Как отдельные файлы</option>
+                <option value="separate">Отдельными файлами</option>
               </select>
             </div>
-            <div class="row"><button class="btn primary sm" id="btn-save-settings">Сохранить настройки</button></div>
+            <div class="setting-row">
+              <div><strong>Оформление и масштаб (4K)</strong><div class="muted" style="font-size:0.82rem;">Удобно регулировать на HiDPI мониторах</div></div>
+              <div class="row">
+                <select id="set-theme" style="width:8.5rem;">
+                  <option value="system">Системная</option>
+                  <option value="light">Светлая</option>
+                  <option value="dark">Тёмная</option>
+                </select>
+                <select id="set-scale" style="width:6.5rem;">
+                  <option value="90">90%</option>
+                  <option value="100">100%</option>
+                  <option value="115">115%</option>
+                  <option value="130">130%</option>
+                  <option value="145">145%</option>
+                </select>
+              </div>
+            </div>
+            <div class="row"><button class="m3-btn filled" id="btn-save-settings">Сохранить настройки</button></div>
           </div>
 
-          <div class="panel">
-            <div class="between"><strong>Контроль диска (Remote Drive)</strong><span class="badge ok" id="diag-db-badge"></span></div>
-            <div class="setting-row"><span class="muted">БД состояния (state.sqlite)</span><strong class="mono" id="diag-db"></strong></div>
-            <div class="setting-row"><span class="muted">Временные копии при загрузке</span><strong class="mono" style="color:var(--ok);">0 Б</strong></div>
-            <div class="setting-row"><span class="muted">Дисковый кэш миниатюр</span><strong class="mono" style="color:var(--ok);">0 Б (выкл.)</strong></div>
-            <div class="setting-row"><span class="muted">Папка логов</span><span class="mono muted" id="diag-logs" style="font-size:11px;"></span></div>
+          <div class="m3-card">
+            <div class="between">
+              <h2 class="m3-card-title">Контроль диска (Remote Drive)</h2>
+              <span class="m3-chip ok" id="diag-db-badge"></span>
+            </div>
+            <div class="setting-row"><span class="muted">БД состояния (state.sqlite WAL)</span><strong class="mono" id="diag-db"></strong></div>
+            <div class="setting-row"><span class="muted">Временные копии при загрузке</span><strong class="mono" style="color:var(--md-sys-color-tertiary);">0 Б</strong></div>
+            <div class="setting-row"><span class="muted">Дисковый кэш миниатюр</span><strong class="mono" style="color:var(--md-sys-color-tertiary);">0 Б (отключён)</strong></div>
+            <div class="setting-row"><span class="muted">Папка логов</span><span class="mono muted" id="diag-logs" style="font-size:0.78rem; word-break:break-all;"></span></div>
           </div>
         </div>
       </section>
+
     </main>
   </div>
 </div>
-<div class="toast" id="toast"></div>
+
+<div class="m3-snackbar" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const TOKEN = "__LLLARGE_SESSION_TOKEN__";
+const PAGE_TITLES = {
+  jobs: "Задачи переноса",
+  new: "Новая задача",
+  account: "Аккаунт iCloud",
+  settings: "Настройки",
+};
 const state = {
   jobs: [],
   selectedJobId: null,
@@ -520,7 +1212,20 @@ const state = {
   lastDryRunJobId: null,
   dlFilter: { album: null, year: null, media_type: null },
   selectedRemoteIds: new Set(),
+  theme: localStorage.getItem("lllarge_theme") || "system",
+  uiScale: parseInt(localStorage.getItem("lllarge_scale") || "100", 10),
 };
+
+function applyThemeAndScale() {
+  document.documentElement.setAttribute("data-theme", state.theme);
+  const clamped = Math.max(90, Math.min(150, state.uiScale || 100));
+  state.uiScale = clamped;
+  document.documentElement.style.setProperty("--ll-scale", String(clamped / 100));
+  document.getElementById("scale-cur").textContent = `${clamped}%`;
+  localStorage.setItem("lllarge_theme", state.theme);
+  localStorage.setItem("lllarge_scale", String(clamped));
+}
+applyThemeAndScale();
 
 function fmtBytes(b) {
   if (!b) return "0 Б";
@@ -535,7 +1240,7 @@ function toast(msg) {
   el.textContent = msg;
   el.style.display = "block";
   clearTimeout(window.__toastTimer);
-  window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 3200);
+  window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 3400);
 }
 
 async function api(path, opts = {}) {
@@ -554,22 +1259,45 @@ async function api(path, opts = {}) {
 }
 
 function openPage(name) {
-  document.querySelectorAll(".nav button").forEach(b => b.classList.toggle("active", b.dataset.page === name));
+  document.querySelectorAll(".m3-nav-btn").forEach(b => b.classList.toggle("active", b.dataset.page === name));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.dataset.panel === name));
+  document.getElementById("topbar-title").textContent = PAGE_TITLES[name] || "lllarge";
   if (name === "jobs") refreshJobs();
   if (name === "account") refreshAuth();
   if (name === "settings") refreshSettings();
 }
-document.querySelectorAll(".nav button").forEach(b => b.addEventListener("click", () => openPage(b.dataset.page)));
+document.querySelectorAll(".m3-nav-btn").forEach(b => b.addEventListener("click", () => openPage(b.dataset.page)));
 document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => openPage(b.dataset.jump)));
+
+// Quick Top Bar Scale & Theme Controls
+async function persistDisplayPrefs() {
+  applyThemeAndScale();
+  try {
+    const cur = await api("/api/settings");
+    await api("/api/settings", { method: "PUT", body: { ...cur, theme: state.theme, ui_scale: state.uiScale } });
+  } catch {}
+}
+document.getElementById("scale-dec").addEventListener("click", () => { state.uiScale = Math.max(90, state.uiScale - 10); persistDisplayPrefs(); });
+document.getElementById("scale-cur").addEventListener("click", () => { state.uiScale = 100; persistDisplayPrefs(); });
+document.getElementById("scale-inc").addEventListener("click", () => { state.uiScale = Math.min(150, state.uiScale + 10); persistDisplayPrefs(); });
+document.getElementById("btn-theme-toggle").addEventListener("click", () => {
+  const isDark = state.theme === "dark" || (state.theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  state.theme = isDark ? "light" : "dark";
+  persistDisplayPrefs();
+});
 
 async function refreshAuth() {
   const a = await api("/api/auth/status");
   const dot = document.getElementById("top-dot");
+  const ddot = document.getElementById("drawer-dot");
   const txt = document.getElementById("top-status");
+  const dtxt = document.getElementById("drawer-quota-text");
+  const dbar = document.getElementById("drawer-quota-bar");
+
   if (a.authenticated) {
-    dot.className = "dot";
-    txt.textContent = a.quota ? `iCloud · ${fmtBytes(a.quota.available_bytes)} свободно` : "iCloud подключён";
+    dot.className = "status-dot";
+    ddot.className = "status-dot";
+    txt.textContent = a.quota ? `iCloud · ${fmtBytes(a.quota.available_bytes)}` : "iCloud подключён";
     document.getElementById("acc-connected").style.display = "grid";
     document.getElementById("acc-login").style.display = "none";
     document.getElementById("acc-2fa").style.display = "none";
@@ -579,20 +1307,30 @@ async function refreshAuth() {
     document.getElementById("acc-backend").textContent = a.backend_name;
     if (a.quota && a.quota.total_bytes > 0) {
       const pct = Math.min(100, Math.round((a.quota.used_bytes / a.quota.total_bytes) * 100));
+      dbar.style.width = `${pct}%`;
+      dtxt.textContent = `Свободно ${fmtBytes(a.quota.available_bytes)} из ${fmtBytes(a.quota.total_bytes)}`;
       document.getElementById("acc-quota-block").innerHTML = `
-        <div class="between" style="font-size:12px;"><span>Хранилище iCloud</span><strong class="mono">${fmtBytes(a.quota.used_bytes)} / ${fmtBytes(a.quota.total_bytes)}</strong></div>
-        <div class="track" style="margin:5px 0;"><div class="fill ok" style="width:${pct}%;"></div></div>
-        <div class="muted" style="font-size:11.5px;">Свободно ${fmtBytes(a.quota.available_bytes)}</div>`;
+        <div class="between" style="font-size:0.875rem;"><span>Хранилище iCloud</span><strong class="mono">${fmtBytes(a.quota.used_bytes)} / ${fmtBytes(a.quota.total_bytes)}</strong></div>
+        <div class="m3-progress" style="margin:0.45rem 0;"><div class="m3-progress-bar ok" style="width:${pct}%;"></div></div>
+        <div class="muted" style="font-size:0.82rem;">Свободно ${fmtBytes(a.quota.available_bytes)}</div>`;
+    } else {
+      dbar.style.width = "0%";
+      dtxt.textContent = a.account_hint || "Сессия активна";
     }
   } else if (a.requires_2fa) {
-    dot.className = "dot warn";
+    dot.className = "status-dot warn";
+    ddot.className = "status-dot warn";
     txt.textContent = "Требуется 2FA";
+    dtxt.textContent = "Ожидается код 2FA";
     document.getElementById("acc-connected").style.display = "none";
     document.getElementById("acc-login").style.display = "none";
     document.getElementById("acc-2fa").style.display = "flex";
   } else {
-    dot.className = "dot err";
-    txt.textContent = "Не выполнен вход";
+    dot.className = "status-dot err";
+    ddot.className = "status-dot err";
+    txt.textContent = "Войти в iCloud";
+    dtxt.textContent = "Не выполнен вход";
+    dbar.style.width = "0%";
     document.getElementById("acc-connected").style.display = "none";
     document.getElementById("acc-login").style.display = "flex";
     document.getElementById("acc-2fa").style.display = "none";
@@ -627,23 +1365,24 @@ document.getElementById("btn-logout").addEventListener("click", async () => {
 });
 document.getElementById("btn-refresh-auth").addEventListener("click", refreshAuth);
 
-function statusBadge(st) {
+function statusChip(st) {
   const map = {
     running: ["info", "В работе"],
     paused: ["warn", "На паузе"],
     paused_auth: ["err", "Нужен 2FA"],
     completed: ["ok", "Завершена ✓"],
-    ready: ["muted", "Готова"],
-    cancelled: ["muted", "Отменена"],
+    ready: ["neutral", "Готова"],
+    cancelled: ["neutral", "Отменена"],
     scanning: ["info", "Анализ…"],
   };
-  const [cls, label] = map[st] || ["muted", st];
-  return `<span class="badge ${cls}">${label}</span>`;
+  const [cls, label] = map[st] || ["neutral", st];
+  return `<span class="m3-chip ${cls}">${label}</span>`;
 }
 
 async function refreshJobs() {
   const data = await api("/api/jobs");
   state.jobs = data.jobs;
+  document.getElementById("nav-jobs-count").textContent = String(state.jobs.length);
   const list = document.getElementById("jobs-list");
   if (!state.jobs.length) {
     list.innerHTML = "";
@@ -659,9 +1398,9 @@ async function refreshJobs() {
     const targetCnt = Math.max(1, j.total_items - j.skipped_items);
     const pct = Math.min(100, Math.round((j.completed_items / targetCnt) * 100));
     return `<button class="job-card ${j.id === state.selectedJobId ? "selected" : ""}" data-jid="${j.id}">
-      <div class="between">${statusBadge(j.status)}<span class="mono muted">#${j.id}</span></div>
+      <div class="between">${statusChip(j.status)}<span class="mono muted">#${j.id}</span></div>
       <div class="job-title">${j.direction === "upload" ? "↑" : "↓"} ${j.source_root}</div>
-      <div class="between muted" style="font-size:11.5px;"><span>${j.completed_items} / ${j.total_items - j.skipped_items} (${pct}%)</span><span>${fmtBytes(j.transfer_bytes)}</span></div>
+      <div class="between muted" style="font-size:0.82rem;"><span>${j.completed_items} / ${j.total_items - j.skipped_items} (${pct}%)</span><span>${fmtBytes(j.transfer_bytes)}</span></div>
     </button>`;
   }).join("");
   list.querySelectorAll("[data-jid]").forEach(el => el.addEventListener("click", () => {
@@ -709,13 +1448,13 @@ async function renderJobItems() {
     actions.innerHTML = "";
     thead.innerHTML = "<th>Формат</th><th>Описание</th><th>Скачать</th>";
     tbody.innerHTML = `
-      <tr><td><strong>CSV</strong></td><td class="muted">Таблица всех файлов, статусов, пропусков и ошибок для Excel</td><td><a class="btn sm" href="/api/jobs/${jid}/report?format=csv&token=${TOKEN}">Скачать CSV</a></td></tr>
-      <tr><td><strong>JSON</strong></td><td class="muted">Полный структурированный отчёт по задаче</td><td><a class="btn sm" href="/api/jobs/${jid}/report?format=json&token=${TOKEN}">Скачать JSON</a></td></tr>`;
+      <tr><td><strong>CSV</strong></td><td class="muted">Таблица всех файлов, статусов, пропусков и ошибок для Excel</td><td><a class="m3-btn tonal sm" href="/api/jobs/${jid}/report?format=csv&token=${TOKEN}">Скачать CSV</a></td></tr>
+      <tr><td><strong>JSON</strong></td><td class="muted">Полный структурированный отчёт по задаче</td><td><a class="m3-btn tonal sm" href="/api/jobs/${jid}/report?format=json&token=${TOKEN}">Скачать JSON</a></td></tr>`;
     return;
   }
 
   actions.innerHTML = state.subtab === "quarantine"
-    ? `<button class="btn primary sm" id="btn-retry-all-q">Повторить все ошибки</button>` : "";
+    ? `<button class="m3-btn filled sm" id="btn-retry-all-q">Повторить все ошибки</button>` : "";
   if (state.subtab === "quarantine") {
     document.getElementById("btn-retry-all-q").addEventListener("click", async () => {
       const res = await api(`/api/jobs/${jid}/retry-failed`, { method: "POST", body: {} });
@@ -731,7 +1470,7 @@ async function renderJobItems() {
     thead.innerHTML = "<th>Пропущенный файл</th><th>Причина</th><th>Оригинал</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
       <td class="mono">${it.primary_path}</td>
-      <td><span class="badge warn">${it.skip_reason || "duplicate"}</span></td>
+      <td><span class="m3-chip warn">${it.skip_reason || "duplicate"}</span></td>
       <td class="mono muted">${it.duplicate_of_path || "—"}</td>
     </tr>`).join("") || `<tr><td colspan="3" class="muted">Пропусков нет</td></tr>`;
   } else if (state.subtab === "quarantine") {
@@ -742,7 +1481,7 @@ async function renderJobItems() {
       <td><div><strong>${it.last_error_user_message || "Ошибка передачи"}</strong></div>
         <details class="tech"><summary>Технические детали</summary><div class="tech-box">${it.last_error_message || it.last_error_code || ""}</div></details>
       </td>
-      <td class="nowrap"><button class="btn sm" data-reveal="${it.primary_path}">Показать</button></td>
+      <td class="nowrap"><button class="m3-btn sm" data-reveal="${it.primary_path}">Показать</button></td>
     </tr>`).join("") || `<tr><td colspan="4" class="muted">Ошибок в карантине нет ✓</td></tr>`;
     tbody.querySelectorAll("[data-reveal]").forEach(b => b.addEventListener("click", () => {
       api("/api/fs/reveal", { method: "POST", body: { path: b.dataset.reveal } });
@@ -750,9 +1489,9 @@ async function renderJobItems() {
   } else {
     thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Статус</th><th>Детали</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td class="mono">${it.filename} ${it.item_kind === "live_photo_pair" ? '<span class="badge muted">Live</span>' : ""}</td>
+      <td class="mono">${it.filename} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Live</span>' : ""}</td>
       <td class="mono nowrap">${fmtBytes(it.total_size_bytes)}</td>
-      <td class="nowrap"><span class="badge ${it.status === "completed" ? "ok" : it.status === "failed" ? "err" : "info"}">${it.status}</span></td>
+      <td class="nowrap"><span class="m3-chip ${it.status === "completed" ? "ok" : it.status === "failed" ? "err" : "info"}">${it.status}</span></td>
       <td class="muted">${it.remote_asset_id || (it.captured_at ? it.captured_at.slice(0, 10) : "—")}</td>
     </tr>`).join("") || `<tr><td colspan="4" class="muted">Очередь пуста</td></tr>`;
   }
@@ -819,7 +1558,7 @@ document.getElementById("btn-run-dryrun").addEventListener("click", async () => 
     document.getElementById("dryrun-progress").style.display = "none";
     document.getElementById("dryrun-result").style.display = "flex";
     const qb = document.getElementById("dr-quota-badge");
-    qb.className = "badge " + (s.quota_sufficient ? "ok" : "err");
+    qb.className = "m3-chip " + (s.quota_sufficient ? "ok" : "err");
     qb.textContent = s.quota_available_bytes != null
       ? (s.quota_sufficient ? `Квота iCloud: ок (${fmtBytes(s.quota_available_bytes)} свободно)` : "Недостаточно места в iCloud!")
       : "Квота не проверялась";
@@ -912,12 +1651,20 @@ async function refreshSettings() {
   document.getElementById("set-conc").value = String(s.concurrency);
   document.getElementById("set-speed").value = s.speed_limit_mbps ?? "";
   document.getElementById("set-live").value = s.live_photo_mode;
+  document.getElementById("set-theme").value = s.theme || "system";
+  document.getElementById("set-scale").value = String(s.ui_scale || 100);
+  state.theme = s.theme || state.theme;
+  state.uiScale = s.ui_scale || state.uiScale;
+  applyThemeAndScale();
   document.getElementById("diag-db").textContent = fmtBytes(h.db_size_bytes);
   document.getElementById("diag-db-badge").textContent = `Всего ${fmtBytes(h.db_size_bytes)}`;
   document.getElementById("diag-logs").textContent = h.logs_dir;
 }
 document.getElementById("btn-save-settings").addEventListener("click", async () => {
   const speedRaw = document.getElementById("set-speed").value.trim();
+  state.theme = document.getElementById("set-theme").value;
+  state.uiScale = parseInt(document.getElementById("set-scale").value, 10);
+  applyThemeAndScale();
   await api("/api/settings", {
     method: "PUT",
     body: {
@@ -925,6 +1672,8 @@ document.getElementById("btn-save-settings").addEventListener("click", async () 
       speed_limit_mbps: speedRaw ? parseFloat(speedRaw) : null,
       prevent_sleep: document.getElementById("set-sleep").checked,
       live_photo_mode: document.getElementById("set-live").value,
+      theme: state.theme,
+      ui_scale: state.uiScale,
     },
   });
   toast("Настройки сохранены");
@@ -952,9 +1701,17 @@ function connectSSE() {
   es.addEventListener("auth_updated", () => refreshAuth());
 }
 
-refreshAuth();
-refreshJobs();
-connectSSE();
+(async function boot() {
+  try {
+    const s = await api("/api/settings");
+    if (s.theme) state.theme = s.theme;
+    if (s.ui_scale) state.uiScale = s.ui_scale;
+    applyThemeAndScale();
+  } catch {}
+  refreshAuth();
+  refreshJobs();
+  connectSSE();
+})();
 </script>
 </body>
 </html>

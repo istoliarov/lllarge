@@ -1,8 +1,9 @@
-"""CLI and native desktop window launcher for lllarge."""
+"""CLI and console-free native desktop window launcher for lllarge."""
 
 from __future__ import annotations
 
 import argparse
+import logging
 import shutil
 import socket
 import subprocess
@@ -14,10 +15,14 @@ from pathlib import Path
 
 import uvicorn
 
+from lllarge import __version__
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths, configure_logging
+from lllarge.platform.paths import enable_windows_dpi_awareness
 from lllarge.web.app import create_app
+
+logger = logging.getLogger("lllarge.cli")
 
 
 def _pick_free_port(host: str = "127.0.0.1") -> int:
@@ -26,8 +31,19 @@ def _pick_free_port(host: str = "127.0.0.1") -> int:
         return int(s.getsockname()[1])
 
 
-def _open_desktop_window(url: str) -> None:
-    """Open URL in native frameless Edge/Chrome app window on Windows/macOS, or default browser."""
+def _wait_for_port(host: str, port: int, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.2)
+            if s.connect_ex((host, port)) == 0:
+                return True
+        time.sleep(0.05)
+    return False
+
+
+def _open_browser_fallback(url: str) -> None:
+    """Fallback if native WebView2/WKWebView is unavailable."""
     if sys.platform == "win32":
         for exe in (
             r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -42,12 +58,51 @@ def _open_desktop_window(url: str) -> None:
         if chrome.exists():
             subprocess.Popen([str(chrome), f"--app={url}"])
             return
-    elif shutil.which("chromium") or shutil.which("google-chrome"):
+    elif shutil.which("google-chrome") or shutil.which("chromium"):
         exe = shutil.which("google-chrome") or shutil.which("chromium")
         assert exe is not None
         subprocess.Popen([exe, f"--app={url}"])
         return
     webbrowser.open(url)
+
+
+def _run_native_window(url: str, server: uvicorn.Server) -> bool:
+    """Open a native OS desktop window (WebView2 on Windows / WKWebView on macOS)."""
+    try:
+        import webview  # type: ignore[import-untyped]
+    except Exception as exc:
+        logger.warning("pywebview unavailable, falling back to browser: %s", exc)
+        return False
+
+    try:
+        webview.create_window(
+            title=f"lllarge {__version__} — iCloud Photos",
+            url=url,
+            width=1280,
+            height=840,
+            min_size=(380, 560),
+            resizable=True,
+        )
+        webview.start()
+        return True
+    except Exception as exc:
+        logger.warning("Native WebView failed to start, falling back to browser: %s", exc)
+        return False
+    finally:
+        server.should_exit = True
+
+
+def _build_uvicorn_config(app, host: str, port: int) -> uvicorn.Config:
+    """Create a uvicorn Config safe for PyInstaller --windowed builds (where stdout is None)."""
+    kwargs: dict[str, object] = {
+        "host": host,
+        "port": port,
+        "log_level": "warning",
+        "access_log": False,
+    }
+    if sys.stdout is None or sys.stderr is None:
+        kwargs["log_config"] = None
+    return uvicorn.Config(app, **kwargs)  # type: ignore[arg-type]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,11 +111,15 @@ def main(argv: list[str] | None = None) -> int:
         description="Надёжная утилита переноса больших медиаархивов с iCloud Photos",
     )
     parser.add_argument("--port", type=int, default=0, help="Порт на 127.0.0.1 (0 = авто)")
-    parser.add_argument("--no-browser", action="store_true", help="Не открывать окно автоматически")
+    parser.add_argument(
+        "--no-browser", action="store_true", help="Запустить только локальный сервер"
+    )
+    parser.add_argument("--browser", action="store_true", help="Открыть в браузере вместо окна")
     parser.add_argument("--mock", action="store_true", help="Запуск с локальным mock-бэкендом")
     parser.add_argument("--data-dir", type=Path, default=None, help="Каталог хранения state.sqlite")
     args = parser.parse_args(argv)
 
+    enable_windows_dpi_awareness()
     paths = AppPaths(args.data_dir).ensure()
     configure_logging(paths)
 
@@ -71,23 +130,42 @@ def main(argv: list[str] | None = None) -> int:
     )
     app = create_app(paths=paths, backend=backend)
 
-    port = args.port or _pick_free_port("127.0.0.1")
-    url = f"http://127.0.0.1:{port}"
-    print("=" * 56)
-    print(f"  lllarge — iCloud Photos Transfer ({url})")
-    print(f"  Данные и БД: {paths.root}")
-    print("  Окно приложения откроется автоматически.")
-    print("  Не закрывайте это окно во время работы (выход: Ctrl+C).")
-    print("=" * 56, flush=True)
+    host = "127.0.0.1"
+    port = args.port or _pick_free_port(host)
+    url = f"http://{host}:{port}"
+    logger.info("Starting lllarge %s on %s (data=%s)", __version__, url, paths.root)
 
-    if not args.no_browser:
-        def _launch() -> None:
-            time.sleep(0.7)
-            _open_desktop_window(url)
+    config = _build_uvicorn_config(app, host, port)
+    server = uvicorn.Server(config)
 
-        threading.Thread(target=_launch, daemon=True).start()
+    if args.no_browser:
+        if sys.stdout is not None:
+            print(f"lllarge {__version__}: {url} (data: {paths.root})", flush=True)
+        server.run()
+        return 0
 
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    server_thread = threading.Thread(target=server.run, name="lllarge-server", daemon=True)
+    server_thread.start()
+
+    if not _wait_for_port(host, port, timeout=15.0):
+        logger.error("Local server failed to bind on %s", url)
+        server.should_exit = True
+        return 1
+
+    if not args.browser:
+        opened = _run_native_window(url, server)
+        if opened:
+            server_thread.join(timeout=5.0)
+            return 0
+
+    # Browser fallback mode (keep server alive until terminated)
+    _open_browser_fallback(url)
+    try:
+        while server_thread.is_alive():
+            server_thread.join(timeout=0.5)
+    except KeyboardInterrupt:
+        server.should_exit = True
+        server_thread.join(timeout=5.0)
     return 0
 
 

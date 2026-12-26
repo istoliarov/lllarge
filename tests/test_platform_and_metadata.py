@@ -117,7 +117,11 @@ def test_error_formatter_human_and_technical() -> None:
 
 
 def test_cli_free_port() -> None:
-    from lllarge.cli import _pick_free_port
+    from lllarge.cli import _build_uvicorn_config, _pick_free_port
+    from lllarge.platform.paths import enable_windows_dpi_awareness
 
     port = _pick_free_port()
     assert 1024 <= port <= 65535
+    assert isinstance(enable_windows_dpi_awareness(), bool)
+    cfg = _build_uvicorn_config(app=None, host="127.0.0.1", port=port)
+    assert cfg.port == port

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import subprocess
@@ -67,6 +68,31 @@ def get_free_disk_bytes(target_path: Path | str) -> int:
         p = p.parent
     usage = shutil.disk_usage(p)
     return int(usage.free)
+
+
+def enable_windows_dpi_awareness() -> bool:
+    """Enable Per-Monitor DPI Awareness v2 on Windows for crisp rendering on 4K displays."""
+    if sys.platform != "win32":
+        return False
+    try:
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return False
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        res = windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        if res:
+            return True
+    except Exception:
+        pass
+    try:
+        windll = getattr(ctypes, "windll", None)
+        if windll is not None:
+            # PROCESS_PER_MONITOR_DPI_AWARE = 2
+            windll.shcore.SetProcessDpiAwareness(2)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def reveal_in_file_manager(path: Path | str) -> bool:

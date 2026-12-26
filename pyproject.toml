@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lllarge"
-version = "0.1.0"
+version = "0.2.0"
 description = "Resilient cross-platform utility for bulk & single-file upload/download with iCloud Photos"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -14,6 +14,7 @@ dependencies = [
     "platformdirs>=4.3,<5.0",
     "pydantic>=2.10,<3.0",
     "pyicloud>=1.0",
+    "pywebview>=6.2.1",
     "uvicorn>=0.32,<1.0",
 ]
 

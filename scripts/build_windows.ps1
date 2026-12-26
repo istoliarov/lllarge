@@ -1,10 +1,10 @@
 param(
-    [string]$Version = "0.1.0"
+    [string]$Version = "0.2.0"
 )
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "Building lllarge v$Version standalone Windows x64 executable..." -ForegroundColor Cyan
+Write-Host "Building lllarge v$Version standalone Windows x64 desktop executable (console-free)..." -ForegroundColor Cyan
 
 uv sync --group build
 
@@ -13,13 +13,16 @@ uv run pyinstaller `
     --noconfirm `
     --clean `
     --onefile `
-    --console `
+    --windowed `
     --name $exeBaseName `
     --paths src `
     --add-data "src\lllarge\web\static;lllarge\web\static" `
     --collect-all pyicloud `
     --collect-all keyring `
     --collect-all tzdata `
+    --collect-all webview `
+    --collect-all pythonnet `
+    --collect-all clr_loader `
     --collect-data fido2 `
     --collect-data certifi `
     --collect-submodules uvicorn `
