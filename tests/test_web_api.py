@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths
+from lllarge.platform import installation
 from lllarge.web.app import create_app
 
 
@@ -40,7 +44,8 @@ def test_security_token_and_ui_serving(tmp_path: Path) -> None:
         assert 'id="scale-dec"' in r_ui.text
         topbar_html = r_ui.text.split('<header class="m3-topbar">', 1)[1].split("</header>", 1)[0]
         assert 'id="scale-dec"' not in topbar_html
-        assert r"C:\Photos\iPhone_Archive" in r_ui.text
+        assert 'placeholder="Путь к папке или файлам"' in r_ui.text
+        assert 'class="m3-nav-label">Копирование</span>' in r_ui.text
 
         r_ico = client.get("/icon.png")
         assert r_ico.status_code == 200
@@ -65,6 +70,153 @@ def test_demo_never_checks_github_or_uses_credentials(tmp_path: Path):
         assert client.get("/api/updates/status", headers=headers).json()["state"] == "disabled"
         for route in ("check", "install", "token"):
             assert client.post(f"/api/updates/{route}", headers=headers, json={}).status_code == 409
+
+
+def test_login_remember_preference_survives_settings_changes_and_restart(tmp_path: Path):
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    credentials = {"apple_id": "demo@example.invalid", "password": "synthetic-password"}
+    app, client, _ = _make_client(tmp_path)
+    with client:
+        assert client.get("/api/settings", headers=headers).json()["remember_login"]
+        state = client.post(
+            "/api/auth/login", headers=headers, json={**credentials, "remember": False}
+        ).json()
+        assert not state["remember"] and state["requires_2fa"]
+        verified = client.post("/api/auth/2fa", headers=headers, json={"code": "123456"})
+        assert not verified.json()["auth"]["remember"]
+        client.put("/api/settings", headers=headers, json={"ui_scale": 110}).raise_for_status()
+        settings = app.state.ctx.paths.settings_path.read_text(encoding="utf-8")
+        assert all(value not in settings for value in credentials.values())
+    _, client, _ = _make_client(tmp_path)
+    with client:
+        assert not client.get("/api/settings", headers=headers).json()["remember_login"]
+        state = client.post("/api/auth/login", headers=headers, json=credentials).json()
+        assert state["remember"] is False
+
+
+def test_installation_disabled_in_demo(tmp_path: Path, monkeypatch):
+    _, client, _ = _make_client(tmp_path)
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    blocked = Mock(side_effect=AssertionError("Demo accessed the Windows profile"))
+    monkeypatch.setattr(installation, "install_status", blocked)
+    monkeypatch.setattr(installation, "install_for_current_user", blocked)
+    with client:
+        assert not client.get("/api/installation", headers=headers).json()["available"]
+        assert client.post("/api/installation/install", headers=headers).status_code == 409
+    blocked.assert_not_called()
+
+
+def test_installation_requires_token_and_explicit_action(tmp_path: Path, monkeypatch):
+    backend = MockFaultInjectionBackend()
+    backend.service_name = "icloud_photos"
+    _, client, _ = _make_client(tmp_path, backend)
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    status = {"available": True, "installed": False, "path": str(tmp_path / "lllarge.exe")}
+    inspect = Mock(return_value=status)
+    install = Mock(return_value={**status, "installed": True})
+    monkeypatch.setattr(installation, "install_status", inspect)
+    monkeypatch.setattr(installation, "install_for_current_user", install)
+    with client:
+        assert client.get("/api/installation").status_code == 401
+        assert client.post("/api/installation/install").status_code == 401
+        inspect.assert_not_called()
+        assert client.get("/api/installation", headers=headers).json()["available"]
+        prefs = {"show_install_offer": False}
+        client.put("/api/settings", headers=headers, json=prefs).raise_for_status()
+        client.put("/api/settings", headers=headers, json={"theme": "dark"}).raise_for_status()
+        assert not client.get("/api/settings", headers=headers).json()["show_install_offer"]
+        install.assert_not_called()
+        result = client.post("/api/installation/install", headers=headers, json={"path": "ignored"})
+        assert result.json()["installed"] and not result.json()["running_installed"]
+        install.assert_called_once_with()
+        install.side_effect = installation.InstallationError("Synthetic conflict")
+        conflict = client.post("/api/installation/install", headers=headers)
+        assert conflict.status_code == 409 and conflict.json()["detail"] == "Synthetic conflict"
+
+
+def test_installation_excludes_concurrent_work_and_restarts_once(tmp_path, monkeypatch):
+    backend = MockFaultInjectionBackend()
+    backend.service_name = "fake"
+    app, client, _ = _make_client(tmp_path, backend)
+    ctx = app.state.ctx
+    closed = threading.Event()
+    ctx.on_request_exit = Mock(side_effect=closed.set)
+    started, release = threading.Event(), threading.Event()
+    url = "/api/installation/install"
+    headers = {"X-LLLarge-Token": ctx.session_token}
+
+    def install():
+        started.set()
+        assert release.wait(timeout=5)
+        return {"available": True, "installed": True, "running_installed": False}
+
+    fake_install = Mock(side_effect=install)
+    monkeypatch.setattr(installation, "install_for_current_user", fake_install)
+    with client, ThreadPoolExecutor(max_workers=1) as pool:
+        monkeypatch.setattr(ctx.engine, "has_running_jobs", lambda: True)
+        assert client.post(url, headers=headers).status_code == 409
+        monkeypatch.setattr(ctx.engine, "has_running_jobs", lambda: False)
+        ctx.updater.last_info.state = "applying"
+        assert client.post(url, headers=headers).status_code == 409
+        ctx.updater.last_info.state = "idle"
+        fake_install.assert_not_called()
+        installing = pool.submit(client.post, url, headers=headers)
+        try:
+            assert started.wait(timeout=5)
+            assert client.post(url, headers=headers).status_code == 409
+            assert client.post("/api/auth/logout", headers=headers).status_code == 409
+            assert not ctx.restart_after_install
+        finally:
+            release.set()
+        assert installing.result().json()["will_restart"]
+        assert ctx.restart_after_install and not ctx.shutdown_complete
+        assert client.post(url, headers=headers).status_code == 409
+        assert closed.wait(timeout=3)
+    fake_install.assert_called_once()
+    ctx.on_request_exit.assert_called_once()
+    assert ctx.shutdown_complete
+
+
+def test_repair_and_failed_installation_never_close_the_app(tmp_path, monkeypatch):
+    backend = MockFaultInjectionBackend()
+    backend.service_name = "fake"
+    app, client, _ = _make_client(tmp_path, backend)
+    ctx = app.state.ctx
+    ctx.on_request_exit = Mock()
+    install = Mock(side_effect=[
+        installation.InstallationError("conflict"),
+        {"installed": False},
+        {"installed": True, "running_installed": True, "available": True},
+    ])
+    monkeypatch.setattr(installation, "install_for_current_user", install)
+    with client:
+        for expected in (409, 409, 200):
+            response = client.post(
+                "/api/installation/install", headers={"X-LLLarge-Token": ctx.session_token}
+            )
+            assert response.status_code == expected
+            assert not response.json().get("will_restart")
+            assert not ctx.restart_after_install
+    ctx.on_request_exit.assert_not_called()
+
+
+def test_2fa_resend_is_local_protected_and_does_not_authorize(tmp_path: Path):
+    _, client, _ = _make_client(tmp_path)
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    route = "/api/auth/2fa/resend"
+    with client:
+        assert client.post(route).status_code == 401
+        assert client.post(route, headers=headers).status_code == 409
+        login = {"apple_id": "test@example.invalid", "password": "synthetic"}
+        client.post("/api/auth/login", headers=headers, json=login).raise_for_status()
+        state = client.post(route, headers=headers).json()
+        assert state["requires_2fa"] and not state["authenticated"]
+        assert state["two_factor_delivery"] == "mock"
+        for code in ("123", "12345a", "１２３４５６"):
+            invalid = client.post("/api/auth/2fa", headers=headers, json={"code": code})
+            assert invalid.status_code == 400 and code not in invalid.text
+        client.post("/api/auth/2fa", headers=headers, json={"code": "654321"}).raise_for_status()
+        assert client.post(route, headers=headers).status_code == 409
 
 
 def test_auth_login_2fa_remote_browse_and_download_flow(tmp_path: Path) -> None:
@@ -196,8 +348,81 @@ def test_upload_dry_run_execution_reports_and_settings(
         )
         assert client.post(f"/api/jobs/{jid}/pause", headers=hdr).status_code == 200
         assert client.post(f"/api/jobs/{jid}/cancel", headers=hdr).status_code == 200
-        assert client.post(f"/api/jobs/{jid}/retry-failed", headers=hdr).status_code == 200
+        assert client.post(f"/api/jobs/{jid}/retry-failed", headers=hdr).status_code == 409
+        assert client.get(f"/api/jobs/{jid}", headers=hdr).json()["status"] == "cancelled"
         assert client.post("/api/auth/logout", headers=hdr).status_code == 200
+
+
+def test_ui_previews_do_not_start_transfers_or_hide_existing_jobs(tmp_path: Path):
+    backend = MockFaultInjectionBackend(authenticated=True)
+    app, client, _ = _make_client(tmp_path, backend)
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    source = tmp_path / "synthetic;frame.jpg"
+    source.write_bytes(b"synthetic" * 160)
+    stamp = source.stat().st_mtime_ns
+    with client:
+        store = app.state.ctx.store
+        endpoint = "/api/jobs/dry-run/upload"
+        normal = client.post(endpoint, headers=headers, json={"paths": [str(source)]}).json()
+        for _ in range(2):
+            preview = client.post(
+                endpoint, headers=headers, json={"paths": [str(source)], "preview": True}
+            ).json()
+        assert preview["catalog_total"] == 0
+        assert preview["to_transfer_count"] == 1
+        assert [j.id for j in store.list_jobs(limit=1)] == [normal["job_id"]]
+        assert store.get_job(preview["job_id"]).status == "ready"
+        assert not backend.remote_assets
+        assert client.post(f"/api/jobs/{preview['job_id']}/start", headers=headers).is_success
+        assert store.list_jobs(limit=1)[0].id == preview["job_id"]
+        assert source.read_bytes() == b"synthetic" * 160
+        assert source.stat().st_mtime_ns == stamp
+
+
+def test_partial_settings_keep_other_choices(tmp_path: Path):
+    _, client, _ = _make_client(tmp_path)
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    with client:
+        settings = "/api/settings"
+        assert client.get(settings, headers=headers).json()["check_remote"] is True
+        original = client.put(
+            settings, headers=headers, json={
+                "check_remote": False, "speed_limit_mbps": 2.5, "concurrency": 2,
+                "remember_login": False, "show_install_offer": False, "ui_scale": 130,
+            },
+        ).json()
+        changed = client.put(settings, headers=headers, json={"theme": "dark"}).json()
+        assert changed == {**original, "theme": "dark"}
+        cleared = client.put(settings, headers=headers, json={"speed_limit_mbps": None}).json()
+        assert cleared == {**changed, "speed_limit_mbps": None}
+        assert client.put(settings, headers=headers, json={"concurrency": 0}).status_code == 422
+        assert client.get(settings, headers=headers).json() == cleared
+
+
+def test_account_change_waits_for_catalog_refresh(tmp_path: Path):
+    started, resume = threading.Event(), threading.Event()
+
+    class SlowCatalog(MockFaultInjectionBackend):
+        async def iter_remote_assets(self):
+            started.set()
+            assert await asyncio.to_thread(resume.wait, 5)
+            async for asset in super().iter_remote_assets():
+                yield asset
+
+    backend = SlowCatalog(authenticated=True)
+    backend.seed_remote_asset(asset_id="demo", filename="frame.jpg", payload=b"demo")
+    _, client, _ = _make_client(tmp_path, backend)
+    headers = {"X-LLLarge-Token": "test-secret-token"}
+    with client, ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(client.post, "/api/remote/sync-index", headers=headers)
+        try:
+            assert started.wait(5)
+            assert client.post("/api/auth/logout", headers=headers).status_code == 409
+        finally:
+            resume.set()
+        assert pending.result(timeout=5).is_success
+        assert client.post("/api/auth/logout", headers=headers).is_success
+        assert client.get("/api/remote/browse", headers=headers).json()["total"] == 0
 
 
 def test_updates_api_endpoints(tmp_path: Path) -> None:

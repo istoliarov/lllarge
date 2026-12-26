@@ -20,6 +20,7 @@ from lllarge import __version__
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths, configure_logging, load_settings
+from lllarge.platform import installation
 from lllarge.platform.paths import detect_system_dark_mode, enable_windows_dpi_awareness
 from lllarge.web.app import STATIC_DIR, create_app
 
@@ -192,10 +193,37 @@ def _build_uvicorn_config(app, host: str, port: int) -> uvicorn.Config:
     return uvicorn.Config(app, **kwargs)  # type: ignore[arg-type]
 
 
+def _finish_run(app: Any, args: argparse.Namespace) -> int:
+    """Never start a second owner of the database while the first one is closing."""
+    ctx = app.state.ctx
+    if not ctx.restart_after_install:
+        return 0
+    try:
+        if not ctx.shutdown_complete:
+            raise installation.InstallationError(
+                "Приложение не завершило работу штатно. После закрытия запустите lllarge "
+                "из меню «Пуск»."
+            )
+        installation.launch_installed(
+            data_dir=ctx.paths.root if args.data_dir else None,
+            port=args.port,
+            browser=args.browser,
+            no_browser=args.no_browser,
+        )
+    except installation.InstallationError as exc:
+        logger.error("Installed application did not start: %s", exc)
+        if sys.platform == "win32" and not args.no_browser:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(0, str(exc), "lllarge — Запуск после установки", 0x30)
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="lllarge",
-        description="Надёжная утилита переноса больших медиаархивов с iCloud Photos",
+        description="Копирование фото и видео в iCloud Photos и на компьютер",
     )
     parser.add_argument("--port", type=int, default=0, help="Порт на 127.0.0.1 (0 = авто)")
     parser.add_argument(
@@ -253,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         if sys.stdout is not None:
             print(f"lllarge {__version__}: {url} (data: {paths.root})", flush=True)
         server.run()
-        return 0
+        return _finish_run(app, args)
 
     server_thread = threading.Thread(target=server.run, name="lllarge-server", daemon=True)
     server_thread.start()
@@ -269,8 +297,8 @@ def main(argv: list[str] | None = None) -> int:
         bg_color = _resolve_window_bg(user_settings.theme)
         opened = _run_native_window(url, server, bg_color=bg_color)
         if opened:
-            server_thread.join(timeout=5.0)
-            return 0
+            server_thread.join(timeout=None if app.state.ctx.restart_after_install else 5.0)
+            return _finish_run(app, args)
 
     # Browser fallback mode (keep server alive until terminated)
     if splash := _active_splash():
@@ -284,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         server.should_exit = True
         server_thread.join(timeout=5.0)
-    return 0
+    return _finish_run(app, args)
 
 
 if __name__ == "__main__":

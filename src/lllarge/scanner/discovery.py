@@ -79,7 +79,9 @@ def _iter_source_files(
                     if allowed_extensions and fp.suffix.lower() not in allowed_extensions:
                         continue
                     collected.append(fp.resolve())
-    return collected
+    # A folder and one of its children may both be selected. Pair each resolved
+    # path only once, or a repeated still can also be uploaded as a standalone file.
+    return list(dict.fromkeys(collected))
 
 
 def _group_live_photos(files: list[Path], live_photo_mode: str) -> list[_CandidateUnit]:
@@ -181,6 +183,7 @@ def run_upload_dry_run(
     settings: UserSettings,
     quota_available_bytes: int | None = None,
     check_remote: bool = True,
+    preview: bool = False,
     account_key: str | None = None,
     on_progress: DryRunProgressCallback | None = None,
 ) -> tuple[JobRecord, DryRunSummary]:
@@ -209,7 +212,7 @@ def run_upload_dry_run(
         source_root=source_label,
         target_root=service,
         status="scanning",
-        config={**settings.model_dump(), "account_key": account_key},
+        config={**settings.model_dump(), "account_key": account_key, "preview": preview},
     )
 
     discovered_files = len(raw_files)
@@ -365,6 +368,8 @@ def run_upload_dry_run(
     store.update_job_status(job.id, "ready")
 
     warnings: list[str] = []
+    total: int | None = None
+    missing = 0
     if check_remote and to_transfer_count:
         total, missing = store.remote_hash_coverage(service, account_key)
         if not total:
@@ -409,6 +414,10 @@ def run_upload_dry_run(
         to_transfer_count=to_transfer_count,
         to_transfer_bytes=to_transfer_bytes,
         live_photo_pairs=live_pairs_to_transfer,
+        live_pairs_to_transfer=live_pairs_to_transfer,
+        unreadable_count=unreadable,
+        catalog_total=total,
+        catalog_missing_hashes=missing,
         max_file_bytes=max_file_bytes,
         quota_available_bytes=quota_available_bytes,
         quota_sufficient=quota_sufficient,
@@ -476,6 +485,7 @@ def run_download_dry_run(
     target_dir: Path,
     settings: UserSettings,
     remote_asset_ids: list[str] | None = None,
+    preview: bool = False,
     album: str | None = None,
     year: str | None = None,
     media_type: str | None = None,
@@ -495,7 +505,7 @@ def run_download_dry_run(
         source_root=f"{service}:{scope_desc}",
         target_root=str(resolved_target),
         status="scanning",
-        config={**settings.model_dump(), "account_key": account_key},
+        config={**settings.model_dump(), "account_key": account_key, "preview": preview},
     )
 
     _, all_assets = store.browse_remote_index(
@@ -522,6 +532,7 @@ def run_download_dry_run(
 
     reserved: set[str] = set()
     live_pairs = 0
+    live_pairs_to_transfer = 0
     for asset in selected:
         variants = [("file", asset)]
         if asset.is_live_photo and settings.live_photo_mode != "still_only":
@@ -534,6 +545,8 @@ def run_download_dry_run(
             for variant, original in variants
         ]
         targets = _download_targets(resolved_target, resources, reserved)
+        if len(variants) == 2 and not all(identical for _, identical in targets):
+            live_pairs_to_transfer += 1
         for (kind, original), resource, (dest, identical) in zip(
             variants, resources, targets, strict=True
         ):
@@ -580,6 +593,7 @@ def run_download_dry_run(
         discovered_files=len(items_to_insert),
         discovered_bytes=local_dup_bytes + to_transfer_bytes,
         live_photo_pairs=live_pairs,
+        live_pairs_to_transfer=live_pairs_to_transfer,
         local_db_duplicate_count=local_dup_count,
         local_db_duplicate_bytes=local_dup_bytes,
         to_transfer_count=to_transfer_count,

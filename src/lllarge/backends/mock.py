@@ -58,6 +58,7 @@ class MockFaultInjectionBackend:
     ) -> None:
         self.bandwidth = BandwidthLimiter()
         self._authenticated = authenticated
+        self._remember = True
         self._requires_2fa = False
         self._require_2fa_on_login = require_2fa_on_login
         self._account_hint = "user@icloud.com" if authenticated else None
@@ -146,7 +147,9 @@ class MockFaultInjectionBackend:
         )
         return AuthState(
             authenticated=self._authenticated,
+            remember=self._remember,
             requires_2fa=self._requires_2fa,
+            two_factor_delivery="mock" if self._requires_2fa else None,
             account_hint=self._account_hint,
             web_access_ok=True if self._authenticated else None,
             session_expires_at="2027-01-25T00:00:00Z" if self._authenticated else None,
@@ -154,10 +157,11 @@ class MockFaultInjectionBackend:
             backend_name=self.service_name,
         )
 
-    async def login(self, apple_id: str, password: str) -> AuthState:
+    async def login(self, apple_id: str, password: str, *, remember: bool = True) -> AuthState:
         if not apple_id or not password:
             raise AuthExpiredError("Неверный Apple ID или пароль.", http_status=401)
         self._account_hint = apple_id
+        self._remember = remember
         if self._require_2fa_on_login:
             self._authenticated = False
             self._requires_2fa = True
@@ -166,8 +170,15 @@ class MockFaultInjectionBackend:
             self._requires_2fa = False
         return await self.get_auth_state()
 
+    async def resend_2fa_code(self) -> AuthState:
+        if not self._requires_2fa:
+            raise AuthExpiredError("Нет активной проверки.", http_status=409)
+        return await self.get_auth_state()
+
     async def submit_2fa_code(self, code: str) -> AuthState:
-        if len(code.strip()) != 6 or not code.strip().isdigit():
+        if not self._requires_2fa:
+            raise AuthExpiredError("Нет активной проверки.", http_status=409)
+        if len(code.strip()) != 6 or not code.strip().isascii() or not code.strip().isdigit():
             raise AuthExpiredError("Код 2FA должен состоять из 6 цифр.", http_status=401)
         self._authenticated = True
         self._requires_2fa = False
@@ -177,6 +188,9 @@ class MockFaultInjectionBackend:
         self._authenticated = False
         self._requires_2fa = False
         self._account_hint = None
+
+    async def close(self) -> None:
+        await self.logout()
 
     async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
         if not self._authenticated:

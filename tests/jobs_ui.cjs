@@ -1,0 +1,114 @@
+// Exercise the real job handlers with synthetic JSON, a fake DOM and no network.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const html = fs.readFileSync(process.argv[2], "utf8");
+const controls = new Map();
+function element(id) {
+  if (!controls.has(id)) {
+    assert.ok(html.includes(`id="${id}"`), id);
+    const classes = new Set();
+    controls.set(id, {
+      classList: {add: x => classes.add(x), remove: x => classes.delete(x), contains: x => classes.has(x)},
+      style: {}, value: "", focus() {}, querySelectorAll() { return []; },
+      replaceChildren() { this.innerHTML = ""; },
+      addEventListener(name, callback) { this[name] = callback; },
+      setAttribute(key, value) { this[key] = String(value); },
+    });
+  }
+  return controls.get(id);
+}
+const upload = {
+  id: "job1", direction: "upload", source_root: "Demo\\Лето", target_root: "mock",
+  status: "running", total_items: 248, skipped_items: 8, completed_items: 144, failed_items: 0,
+  transfer_bytes: 2400, transferred_bytes: 1440, created_at: "2026-01-01T01:02:03Z",
+  runtime: {current_file: "demo.mov"},
+};
+const download = {
+  ...upload, id: "job2", direction: "download", target_root: "Demo/<demo>", total_items: 1,
+  completed_items: 0, skipped_items: 0, transferred_bytes: 0,
+  runtime: {current_file: "demo.mov", current_file_bytes: 40, current_file_total: 100},
+};
+const state = {jobs: []}, posts = [];
+let jobs = [], items = [], reads = 0, delayed = null;
+const context = vm.createContext({
+  state, TOKEN: "synthetic",
+  document: {
+    getElementById: element, addEventListener() {}, querySelectorAll: () => [],
+    querySelector: () => ({focus() {}}),
+  },
+  toast() {}, renderPages() {},
+  async api(path, options) {
+    if (options?.method === "POST") { posts.push(path); return {}; }
+    if (path === "/api/jobs") return {jobs};
+    assert.match(path, /^\/api\/jobs\/job\d\/items\?/);
+    reads++;
+    return delayed || {items, total: items.length};
+  },
+});
+const start = html.indexOf("function statusChip(");
+const end = html.indexOf('document.querySelectorAll("#dir-seg button")', start);
+assert.ok(start > 0 && end > start);
+vm.runInContext(html.slice(html.indexOf("function fmtBytes("), html.indexOf("function renderPages(")), context);
+vm.runInContext(html.slice(start, end), context);
+
+async function test() {
+  await context.refreshJobs();
+  assert.equal(element("jobs-empty").hidden, false);
+  jobs = [upload];
+  await context.refreshJobs();
+  assert.equal(element("jobs-list").hidden, true);
+  assert.equal(element("jd-title").textContent, "Лето → iCloud");
+  assert.equal(element("jd-percent").textContent, "60%");
+  assert.equal(element("jd-remaining").textContent, "Осталось 96");
+  assert.equal(reads, 0);
+
+  await element("jd-toggle-btn").click();
+  assert.deepEqual(posts, ["/api/jobs/job1/pause"]);
+  element("jd-cancel").click();
+  assert.equal(posts.length, 1);
+  element("jd-cancel-no").click();
+  element("jd-cancel-yes").click();
+  assert.equal(posts.length, 1);
+
+  upload.status = "completed";
+  upload.failed_items = 1;
+  jobs.push(download);
+  await context.refreshJobs();
+  assert.equal(element("jd-errors").hidden, false);
+  assert.equal(element("jobs-list").hidden, false);
+  assert.match(element("jobs-list").innerHTML, /&lt;demo&gt;/);
+  items = [{filename: "<file>", primary_path: "demo", last_error_user_message: "Нет места", last_error_message: "debug"}];
+  element("jd-show-errors").click();
+  await context.renderJobItems();
+  assert.equal(state.subtab, "quarantine");
+  assert.match(element("jd-tbody").innerHTML, /Нет места/);
+  assert.doesNotMatch(element("jd-tbody").innerHTML, /debug|<file>/);
+
+  let release;
+  delayed = new Promise(resolve => { release = resolve; });
+  const stale = context.renderJobItems();
+  context.selectJob("job2");
+  await context.refreshJobs();
+  release({items, total: 1});
+  await stale;
+  delayed = null;
+  assert.equal(element("jd-tbody").innerHTML, "");
+  assert.equal(element("jd-files").open, false);
+  assert.equal(element("jd-title").textContent, "iCloud → <demo>");
+  assert.equal(element("jd-percent").textContent, "40%");
+  context.jdActivity("demo.mov", 100, 100);
+  assert.equal(element("jd-percent").textContent, "99%");
+  items = [{filename: "demo.mov", status: "queued", remote_asset_id: "technical-id"}];
+  element("jd-files").open = true;
+  await context.renderJobItems();
+  assert.match(element("jd-tbody").innerHTML, /В очереди/);
+  assert.doesNotMatch(element("jd-tbody").innerHTML, /technical-id|queued/);
+  element("jd-report").click();
+  assert.match(element("jd-tbody").innerHTML, /format=csv/);
+  assert.match(element("jd-tbody").innerHTML, /format=json/);
+  element("jd-cancel").click();
+  element("jd-cancel-yes").click();
+  assert.deepEqual(posts, ["/api/jobs/job1/pause", "/api/jobs/job2/cancel"]);
+}
+test().catch(error => { console.error(error); process.exitCode = 1; });

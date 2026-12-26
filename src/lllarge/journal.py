@@ -1,0 +1,219 @@
+"""Bounded diagnostics for the UI. Never ingest raw logs or event text."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections import deque
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import RLock
+from typing import Any
+
+from lllarge import __version__
+from lllarge.config import AppPaths
+from lllarge.db.store import StateStore
+from lllarge.models import DryRunSummary
+
+_LIMIT = 200
+_START = "Версия {}.{}.{} · SQLite с WAL и SHM при запуске {:,} Б · Возвращено в очередь {}"
+_PLAN = "Найдено {} · К копированию {} ({:,} Б) · Пар Live Photos {} · Макс. размер {:,} Б"
+_JOB = "Скопировано {} из {} ({:,} Б) · Пропущено {} · Ошибок {}"
+# Only these constants and validated integers may reach the file or the UI.
+_EVENTS = {
+    "start": ("info", "Приложение", "Приложение запущено", "iCloud Photos · " + _START),
+    "demo": ("info", "Приложение", "Приложение запущено в деморежиме", _START),
+    "auth": ("info", "Аккаунт", "Вход выполнен", "Веб-доступ подтверждён"),
+    "auth_unknown": ("info", "Аккаунт", "Вход выполнен", "Веб-доступ не подтверждён"),
+    "code": ("info", "Аккаунт", "Требуется код подтверждения", "Двухфакторная проверка"),
+    "logout": ("info", "Аккаунт", "Выход выполнен", ""),
+    "auth_error": ("error", "Аккаунт", "Не удалось войти", ""),
+    "auth_expired": ("warning", "Аккаунт", "Для продолжения нужен повторный вход", ""),
+    "index": ("info", "Каталог", "Каталог обновлён", "Объектов в каталоге {}"),
+    "index_error": ("error", "Каталог", "Не удалось обновить каталог", ""),
+    "empty_index": ("warning", "Каталог", "Каталог пуст", "Сверить файлы с iCloud не удалось"),
+    "missing_hash": (
+        "warning", "Каталог", "Возможны повторы в iCloud", "Нет SHA-256 у {} из {} объектов",
+    ),
+    "coverage": ("info", "Каталог", "Для сверки доступны все хеши", "Объектов с SHA-256 {}"),
+    "upload": (
+        "info", "Проверка", "Проверены файлы для копирования в iCloud",
+        _PLAN + " · Повторы в папке {} · В базе {} · В iCloud {}",
+    ),
+    "download": (
+        "info", "Проверка", "Проверены файлы для копирования на ПК",
+        _PLAN + " · Уже на диске {}",
+    ),
+    "unreadable": ("warning", "Проверка", "Часть файлов недоступна", "Не прочитано {}"),
+    "space": ("warning", "Проверка", "Недостаточно места", "Нужно {:,} Б · Доступно {:,} Б"),
+    "read_error": ("error", "Проверка", "Не удалось прочитать исходные файлы", ""),
+    "running": ("info", "Копирование", "Копирование начато", _JOB),
+    "paused": ("info", "Копирование", "Копирование приостановлено", _JOB),
+    "cancelled": ("info", "Копирование", "Копирование отменено", _JOB),
+    "completed": ("info", "Копирование", "Копирование завершено", _JOB),
+    "partial": ("warning", "Копирование", "Копирование завершено с ошибками", _JOB),
+    "item_failed": ("error", "Копирование", "Не удалось скопировать файл", ""),
+    "network_offline": (
+        "warning", "Сеть", "Временный сбой. Повторим автоматически",
+        "Попытка {} · Ожидание {} мс",
+    ),
+    "network_online": ("info", "Сеть", "Связь восстановлена", ""),
+}
+
+
+def _render(row: list[Any]) -> dict[str, str]:
+    # Validate records on *both* write and reload. A malformed or edited log
+    # cannot provide free-form strings, HTML or a path for the viewer to read.
+    timestamp, kind, http, *counts = row
+    if any(type(n) is not int or not 0 <= n < 2**63 for n in (timestamp, http, *counts)):
+        raise ValueError
+    level, category, message, template = _EVENTS[kind]
+    if len(counts) != template.count("{") or (http and not 100 <= http <= 599):
+        raise ValueError
+    when = datetime.fromtimestamp(timestamp / 1000, UTC)
+    detail = template.format(*counts).replace(",", "\u202f")
+    if http:
+        detail = f"HTTP {http}" + (f" · {detail}" if detail else "")
+    return {
+        "timestamp": when.isoformat(timespec="milliseconds"),
+        "level": level,
+        "category": category,
+        "message": message,
+        "detail": detail,
+    }
+
+
+class Journal:
+    """Store only small numeric summaries. Persistence is best effort."""
+
+    def __init__(self, paths: AppPaths, store: StateStore, *, demo: bool, recovered: int) -> None:
+        self._store = store
+        self._path = paths.logs_dir / ("journal-demo.jsonl" if demo else "journal.jsonl")
+        self._rows: deque[list[Any]] = deque(maxlen=_LIMIT)
+        self._lock = RLock()
+        self._recent: dict[str, float] = {}
+        self._account_state = ""
+        self._persisted = False
+        with suppress(OSError):
+            if self._path.is_file() and not self._path.is_symlink():
+                self._load()
+        with suppress(OSError, ValueError):
+            version = [int(part) for part in __version__.split(".")]
+            self.record("demo" if demo else "start", *version, paths.db_size_bytes(), recovered)
+
+    def _load(self) -> None:
+        with self._path.open("rb") as stream:
+            for line in stream.read(128 * 1024).splitlines()[-_LIMIT:]:
+                with suppress(ValueError, KeyError, TypeError, OverflowError, RecursionError):
+                    row = json.loads(line)
+                    if isinstance(row, list):
+                        _render(row)
+                        self._rows.append(row)
+
+    def _save(self) -> None:
+        # Replace the whole, small ring atomically so a crash leaves the last
+        # complete snapshot. No database, raw log or user file is opened here.
+        if self._path.is_symlink():
+            raise OSError
+        tmp = NamedTemporaryFile(dir=self._path.parent, mode="w", encoding="ascii", delete=False)
+        try:
+            with tmp:
+                for row in self._rows:
+                    tmp.write(json.dumps(row) + "\n")
+            Path(tmp.name).replace(self._path)
+        except OSError:
+            Path(tmp.name).unlink(missing_ok=True)
+            raise
+
+    def record(self, kind: str, *counts: int, http: int | None = None) -> None:
+        with self._lock, suppress(ValueError, KeyError, TypeError, OSError, OverflowError):
+            row = [time.time_ns() // 1_000_000, kind, http or 0, *counts]
+            _render(row)
+            self._rows.append(row)
+            self._persisted = False
+            self._save()
+            self._persisted = True
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "items": [_render(row) for row in reversed(self._rows)],
+                "persisted": self._persisted,
+            }
+
+    def plan(self, summary: DryRunSummary) -> None:
+        counts = (
+            summary.discovered_files, summary.to_transfer_count, summary.to_transfer_bytes,
+            summary.live_pairs_to_transfer, summary.max_file_bytes,
+        )
+        if summary.direction == "upload":
+            self.record(
+                "upload", *counts, summary.in_batch_duplicate_count,
+                summary.local_db_duplicate_count, summary.remote_duplicate_count,
+            )
+            if summary.catalog_total == 0:
+                self.record("empty_index")
+            elif summary.catalog_total:
+                if summary.catalog_missing_hashes:
+                    self.record(
+                        "missing_hash", summary.catalog_missing_hashes, summary.catalog_total
+                    )
+                else:
+                    self.record("coverage", summary.catalog_total)
+        else:
+            self.record("download", *counts, summary.local_db_duplicate_count)
+        if summary.unreadable_count:
+            self.record("unreadable", summary.unreadable_count)
+        if not summary.quota_sufficient and summary.quota_available_bytes is not None:
+            self.record("space", summary.to_transfer_bytes, summary.quota_available_bytes)
+
+    def account(
+        self, *, authenticated: bool, requires_2fa: bool, web_access_ok: bool | None
+    ) -> None:
+        kind = "code" if requires_2fa else "logout"
+        if authenticated:
+            kind = "auth" if web_access_ok else "auth_unknown"
+        if kind != self._account_state:
+            if kind != "logout" or self._account_state:
+                self.record(kind)
+            self._account_state = kind
+
+    def observe(self, event: str, data: dict[str, Any]) -> None:
+        if event == "job_status":
+            status = data["status"]
+            if status not in ("running", "paused", "cancelled", "completed"):
+                return
+            job = self._store.get_job(data["job_id"])
+            if job is not None:
+                self.record(
+                    "partial" if status == "completed" and job.failed_items else status,
+                    job.completed_items, job.total_items - job.skipped_items,
+                    job.transferred_bytes, job.skipped_items, job.failed_items,
+                )
+        elif event == "auth_updated":
+            self.account(
+                authenticated=data["authenticated"], requires_2fa=data.get("requires_2fa", False),
+                web_access_ok=data.get("web_access_ok"),
+            )
+        elif event == "auth_expired":
+            self._account_state = ""
+            self.record("auth_expired", http=data.get("http_status"))
+        elif event == "remote_index_synced":
+            self.record("index", data["indexed"])
+        elif event in ("item_failed", "network_offline", "network_online"):
+            # Bound disk writes even if every file in a large
+            # batch fails. Job summaries above still include exact totals.
+            now = time.monotonic()
+            if now < self._recent.get(event, 0):
+                return
+            self._recent[event] = now + 10
+            if event == "network_online":
+                self.record(event)
+                return
+            http = data.get("http_status")
+            if event == "item_failed":
+                self.record(event, http=http)
+            else:
+                self.record(event, data["attempt"], round(data["retry_in_sec"] * 1000), http=http)

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,12 +13,23 @@ from typing import Any
 class EventBus:
     """Broadcasts structured JSON events to all connected SSE subscribers."""
 
-    def __init__(self, max_queue: int = 256) -> None:
+    def __init__(
+        self,
+        max_queue: int = 256,
+        *,
+        observer: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> None:
+        self._observer = observer
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._max_queue = max_queue
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def publish(self, event_type: str, data: dict[str, Any]) -> None:
+        # Job diagnostics must work with the window closed and without an SSE
+        # subscriber. A broken observer must never interrupt a running job.
+        if self._observer is not None:
+            with suppress(Exception):
+                self._observer(event_type, data)
         payload = {
             "type": event_type,
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),

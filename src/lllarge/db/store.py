@@ -293,9 +293,17 @@ class StateStore:
             return self._hydrate_job(row, self._conn)
 
     def list_jobs(self, limit: int = 50) -> list[JobRecord]:
+        """Keep unconfirmed UI previews out of the job list, except for scan errors."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
+                """
+                SELECT * FROM jobs
+                WHERE status NOT IN ('scanning', 'ready')
+                   OR COALESCE(json_extract(config_json, '$.preview'), 0) = 0
+                   OR EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id AND status = 'failed')
+                ORDER BY created_at DESC, rowid DESC LIMIT ?
+                """,
+                (limit,),
             ).fetchall()
             return [self._hydrate_job(r, self._conn) for r in rows]
 

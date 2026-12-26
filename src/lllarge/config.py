@@ -17,10 +17,13 @@ class UserSettings(BaseModel):
     concurrency: int = Field(default=1, ge=1, le=3)
     speed_limit_mbps: float | None = Field(default=None, ge=0.5, le=1000.0)
     prevent_sleep: bool = True
+    check_remote: bool = True
     live_photo_mode: str = Field(default="pair", pattern="^(pair|still_only|separate)$")
     ignore_system_files: bool = True
     theme: str = Field(default="system", pattern="^(system|light|dark)$")
     ui_scale: int = Field(default=100, ge=90, le=150)
+    remember_login: bool = True
+    show_install_offer: bool = True
     update_repo: str = Field(default="istoliarov/lllarge")
     auto_check_updates: bool = True
     auto_install_updates: bool = False

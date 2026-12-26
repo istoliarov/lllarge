@@ -83,5 +83,7 @@ nav:
           - ADR-0002 Транспорт и отказоустойчивость: adr/0002-transport-and-reliability.md
           - ADR-0003 Стек и UI: adr/0003-tech-stack-and-ui.md
           - ADR-0004 Метаданные, дедупликация и безопасность: adr/0004-metadata-dedup-and-safety.md
-          - ADR-0005 Подтверждение переноса и конфликты имён: adr/0005-transfer-confirmation.md
+          - ADR-0005 Подтверждение копирования и конфликты имён: adr/0005-transfer-confirmation.md
           - ADR-0006 Передача Live Photos и общий лимит скорости: adr/0006-live-photos-and-bandwidth.md
+          - ADR-0007 Установка для пользователя Windows и повторный вход: adr/0007-installation-and-session.md
+          - ADR-0008 Безопасное копирование и журнал событий: adr/0008-copy-safety-and-journal.md

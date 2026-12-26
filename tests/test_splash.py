@@ -1,6 +1,7 @@
 """Exercise both sides of the bootloader handoff without opening a window."""
 
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -8,26 +9,95 @@ from unittest.mock import Mock
 import pytest
 
 from lllarge import cli
+from scripts.package_windows import splash_script
 
 
-@pytest.mark.parametrize("ready_ms", [16, 2496, 15008])
-def test_boot_animation_paints_full_frame_before_reply(ready_ms):
-    # Run the actual splash script with a virtual clock, canvas and IPC caller.
+def test_windows_bootloader_declares_dpi_awareness():
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    root = ET.parse(scripts / "windows.manifest")
+    settings = root.find(".//{urn:schemas-microsoft-com:asm.v3}windowsSettings")
+    schema = "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}"
+    assert settings.findtext(schema + "dpiAwareness").split(",")[0] == "PerMonitorV2"
+    assert settings.findtext(schema + "longPathAware") == "true"
+    build = (scripts / "build_windows.ps1").read_text(encoding="utf-8")
+    assert '--manifest "scripts\\windows.manifest"' in build
+
+
+def _splash(dpi):
+    # Run the packaged script with a virtual screen, clock, canvas and IPC caller.
     tcl = pytest.importorskip("tkinter").Tcl()
+    tcl.setvar("dpi", dpi)
     tcl.eval("""
+        package provide Tk 8.6
+        proc winfo {kind args} {
+            switch $kind {
+                fpixels {return $::dpi}
+                screenwidth {return 3840}
+                screenheight {return 2160}
+            }
+        }
+        proc frame args {}
+        proc canvas {name args} {array set ::canvas $args}
+        proc image args {}
+        proc backdrop {cmd args} {
+            if {$cmd eq "copy"} {set ::copy $args}
+        }
         set ::now 0
         proc clock {kind} {return $::now}
         proc after {delay callback} {set ::delay $delay; set ::next $callback}
         proc .root.canvas {cmd args} {
             if {$cmd eq "coords"} {set ::right [lindex $args 3]}
+            if {$cmd eq "create" && [lindex $args 0] eq "text"} {
+                set options [lrange $args 3 end]
+                lappend ::labels [dict get $options -text]
+                lappend ::sizes [lindex [dict get $options -font] 1]
+            }
         }
         proc update {kind} {set ::painted $::right}
         proc _ipc_caller {channel msg} {global status_text; set status_text $msg}
     """)
-    script = Path(__file__).resolve().parents[1] / "scripts" / "splash_progress.tcl"
-    tcl.eval(script.read_text(encoding="utf-8"))
+    script = splash_script(
+        "{300 0 0 270} {250 270 0 225} {200 495 0 180} {225 0 270 202} "
+        "{175 202 270 158} {150 360 270 135} {125 495 270 112} {100 607 270 90}"
+    )
+    assert script.isascii()
+    tcl.eval(script)
     tcl.eval("proc startup::acknowledge {client} {set ::ack $client}")
     tcl.eval("_ipc_caller ipc unpacking")
+    return tcl
+
+
+@pytest.mark.parametrize(
+    "dpi,width,height,title_px,logo_px",
+    [
+        (96, 540, 300, 30, 90),
+        (120, 675, 375, 38, 112),
+        (144, 810, 450, 45, 135),
+        (167.96, 945, 525, 53, 158),
+        (180, 1013, 563, 56, 180),
+        (192, 1080, 600, 60, 180),
+        (216, 1215, 675, 68, 202),
+        (240, 1350, 750, 75, 225),
+        (288, 1620, 900, 90, 270),
+    ],
+)
+def test_splash_renders_at_device_resolution(dpi, width, height, title_px, logo_px):
+    tcl = _splash(dpi)
+    assert int(tcl.eval("set canvas(-width)")) == width
+    assert int(tcl.eval("set canvas(-height)")) == height
+    assert int(tcl.eval("set x_position")) == (3840 - width) // 2
+    assert int(tcl.eval("set y_position")) == (2160 - height) // 2
+    assert int(tcl.eval("expr {[lindex $copy 4] - [lindex $copy 2]}")) == logo_px
+    assert int(tcl.eval("expr {[lindex $copy 5] - [lindex $copy 3]}")) == logo_px
+    assert int(tcl.eval("lindex $sizes 0")) == -title_px
+    assert tcl.eval("lindex $labels 2") == "Запуск приложения…"
+    assert "· Безопасное копирование" in tcl.eval("lindex $labels 1")
+
+
+@pytest.mark.parametrize("ready_ms", [16, 2496, 15008])
+@pytest.mark.parametrize("dpi,left,right", [(96, 143, 397), (168, 250, 695)])
+def test_boot_animation_paints_full_frame_before_reply(ready_ms, dpi, left, right):
+    tcl = _splash(dpi)
 
     def step():
         tcl.eval("incr ::now $::delay; eval $::next")
@@ -36,8 +106,8 @@ def test_boot_animation_paints_full_frame_before_reply(ready_ms):
     positions = [float(tcl.eval("set ::right"))]
     for _ in range(ready_ms // 16):
         positions.append(step())
-    assert positions[0] == 143
-    assert 143 < positions[-1] <= 143 + 254 * 0.95
+    assert positions[0] == left
+    assert left < positions[-1] <= left + (right - left) * 0.95
     tcl.eval("_ipc_caller ipc lllarge-ready")
     for _ in range(32):
         positions.append(step())
@@ -45,7 +115,7 @@ def test_boot_animation_paints_full_frame_before_reply(ready_ms):
             break
     assert positions == sorted(positions)
     assert len(set(positions)) > 25
-    assert float(tcl.eval("set ::painted")) == positions[-1] == 397
+    assert float(tcl.eval("set ::painted")) == positions[-1] == right
     assert 180 <= int(tcl.eval("set ::now")) - ready_ms <= 496
     assert tcl.eval("info exists ::ack") == "0"
     assert tcl.eval("set ::delay") == "120"

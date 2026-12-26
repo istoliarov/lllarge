@@ -739,7 +739,7 @@ wheels = [
 
 [[package]]
 name = "lllarge"
-version = "0.4.1"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
@@ -773,7 +773,7 @@ docs = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115,<1.0" },
     { name = "httpx", specifier = ">=0.28,<1.0" },
-    { name = "platformdirs", specifier = ">=4.3,<5.0" },
+    { name = "platformdirs", specifier = ">=4.16,<5.0" },
     { name = "pydantic", specifier = ">=2.10,<3.0" },
     { name = "pyicloud", specifier = ">=2026.12.4" },
     { name = "pywebview", specifier = ">=6.2.1" },

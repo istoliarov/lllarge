@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import secrets
 import sys
-from collections.abc import Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -22,7 +22,9 @@ from lllarge.db.store import StateStore
 from lllarge.engine.events import EventBus
 from lllarge.engine.runner import TransferEngine
 from lllarge.errors import AuthExpiredError, LLLargeError, format_error
+from lllarge.journal import Journal
 from lllarge.models import AuthState, DryRunSummary, JobRecord, PaginatedItems
+from lllarge.platform import installation
 from lllarge.platform.paths import reveal_in_file_manager
 from lllarge.scanner.discovery import run_download_dry_run, run_upload_dry_run
 from lllarge.updater import GitHubUpdater, UpdateInfo
@@ -43,6 +45,15 @@ STATIC_DIR = _resolve_static_dir()
 class LoginRequest(BaseModel):
     apple_id: str
     password: str
+    remember: bool | None = None
+
+
+class InstallationStatus(BaseModel):
+    available: bool = False
+    installed: bool = False
+    running_installed: bool = False
+    will_restart: bool = False
+    path: str | None = None
 
 
 class TwoFactorRequest(BaseModel):
@@ -52,10 +63,12 @@ class TwoFactorRequest(BaseModel):
 class UploadDryRunRequest(BaseModel):
     paths: list[str] = Field(min_length=1)
     check_remote: bool = True
+    preview: bool = False
 
 
 class DownloadDryRunRequest(BaseModel):
     target_dir: str = Field(pattern=r"\S")
+    preview: bool = False
     search: str | None = None
     remote_asset_ids: list[str] | None = None
     album: str | None = None
@@ -104,6 +117,8 @@ class AppContext:
         self.updater = updater
         self.session_token = session_token
         self.on_request_exit = on_request_exit
+        self.restart_after_install = False
+        self.shutdown_complete = False
 
 
 def _native_pick_dialog(mode: str) -> list[str]:
@@ -141,9 +156,10 @@ def create_app(
     """Build configured FastAPI application with token guard and lifecycle management."""
     paths.ensure()
     db = store or StateStore(paths.db_path)
-    db.recover_interrupted_jobs()
+    recovered = db.recover_interrupted_jobs()
     settings = load_settings(paths)
-    events = EventBus()
+    journal = Journal(paths, db, demo=backend.service_name == "mock", recovered=recovered)
+    events = EventBus(observer=journal.observe)
     engine = TransferEngine(
         store=db,
         backend=backend,
@@ -170,6 +186,11 @@ def create_app(
         on_request_exit=on_request_exit,
     )
 
+    install_lock = asyncio.Lock()
+    active_changes = 0
+    account_change = False
+    copy_requests = 0
+
     async def _run_startup_update_check() -> None:
         await asyncio.sleep(2.0)
         if not ctx.settings.auto_check_updates:
@@ -180,6 +201,8 @@ def create_app(
             info.update_available
             and ctx.settings.auto_install_updates
             and not ctx.engine.has_running_jobs()
+            and not install_lock.locked()
+            and not ctx.restart_after_install
         ):
             try:
                 downloaded = await ctx.updater.download_update(
@@ -188,7 +211,10 @@ def create_app(
                     )
                 )
                 ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
-                if ctx.engine.has_running_jobs() or not ctx.settings.auto_install_updates:
+                if (
+                    ctx.engine.has_running_jobs() or not ctx.settings.auto_install_updates
+                    or install_lock.locked() or ctx.restart_after_install
+                ):
                     return
                 if ctx.updater.launch_self_replace(downloaded):
                     await ctx.engine.shutdown()
@@ -199,29 +225,60 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        bg_check: asyncio.Task[None] | None = None
-        if auto_check_on_startup and not offline_demo:
-            bg_check = asyncio.create_task(_run_startup_update_check())
-        yield
-        if bg_check is not None and not bg_check.done():
-            bg_check.cancel()
-        await ctx.engine.shutdown()
-        if store is None:
-            ctx.store.close()
+        async with AsyncExitStack() as cleanup:
+            if store is None:
+                cleanup.callback(ctx.store.close)
+            cleanup.push_async_callback(ctx.backend.close)
+            cleanup.push_async_callback(ctx.engine.shutdown)
+            if auto_check_on_startup and not offline_demo:
+                bg_check = asyncio.create_task(_run_startup_update_check())
+                cleanup.callback(bg_check.cancel)
+            yield
+        ctx.shutdown_complete = True
 
     app = FastAPI(title="lllarge", version=__version__, lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     app.state.ctx = ctx
 
-    def verify_token(
+    async def verify_token(
+        request: Request,
         x_lllarge_token: str | None = Header(default=None),
         token_q: str | None = Query(default=None, alias="token"),
-    ) -> None:
+    ) -> AsyncIterator[None]:
+        nonlocal active_changes, account_change, copy_requests
         provided = x_lllarge_token or token_q
         if not provided or not secrets.compare_digest(
             provided.encode(), ctx.session_token.encode()
         ):
             raise HTTPException(status_code=401, detail="Invalid local session token")
+        if request.method == "GET":
+            yield
+            return
+        # Count in-flight scans, sign-ins and job starts, including time spent
+        # awaiting a worker before a transfer becomes visible to the engine.
+        if install_lock.locked() or ctx.restart_after_install:
+            raise HTTPException(status_code=409, detail="Дождитесь завершения установки.")
+        # A catalog refresh from the previous account must not finish after
+        # logout has cleared the index. Also serialize job starts with login.
+        changing = request.url.path.startswith("/api/auth/")
+        copying = request.url.path.startswith(("/api/jobs/", "/api/remote/"))
+        if changing and (account_change or copy_requests):
+            raise HTTPException(status_code=409, detail="Дождитесь завершения текущей операции.")
+        if copying and account_change:
+            raise HTTPException(status_code=409, detail="Дождитесь завершения входа или выхода.")
+        if changing:
+            account_change = True
+        if copying:
+            copy_requests += 1
+        active_changes += 1
+        try:
+            yield
+        finally:
+            active_changes -= 1
+            if changing:
+                account_change = False
+            if copying:
+                copy_requests -= 1
 
     # ------------------------------------------------------------------
     # Static UI entry
@@ -268,35 +325,65 @@ def create_app(
             "thumbnail_cache_bytes": 0,
         }
 
+    @app.get("/api/journal", dependencies=[Depends(verify_token)])
+    async def get_journal(response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        return journal.snapshot()
+
     # ------------------------------------------------------------------
     # Auth & iCloud Session
     # ------------------------------------------------------------------
     @app.get("/api/auth/status", response_model=AuthState, dependencies=[Depends(verify_token)])
     async def auth_status() -> AuthState:
-        return await ctx.backend.get_auth_state()
+        state = await ctx.backend.get_auth_state()
+        journal.account(
+            authenticated=state.authenticated,
+            requires_2fa=state.requires_2fa,
+            web_access_ok=state.web_access_ok,
+        )
+        return state
+
+    def auth_failure(exc: LLLargeError) -> HTTPException:
+        journal.record("auth_error", http=exc.http_status)
+        status = exc.http_status or (401 if isinstance(exc, AuthExpiredError) else 503)
+        return HTTPException(status_code=status, detail=exc.user_message)
 
     @app.post("/api/auth/login", response_model=AuthState, dependencies=[Depends(verify_token)])
     async def auth_login(req: LoginRequest) -> AuthState:
         if ctx.engine.has_running_jobs():
             raise HTTPException(status_code=409, detail="Сначала приостановите передачу.")
         try:
-            state = await ctx.backend.login(req.apple_id, req.password)
+            remember = req.remember if req.remember is not None else ctx.settings.remember_login
+            state = await ctx.backend.login(req.apple_id, req.password, remember=remember)
+            if ctx.settings.remember_login != remember:
+                ctx.settings.remember_login = remember
+                save_settings(ctx.paths, ctx.settings)
             ctx.store.clear_remote_index(ctx.backend.service_name)
             if state.authenticated and state.account_key:
                 await ctx.engine.resume_paused_auth_jobs(state.account_key)
             ctx.events.publish("auth_updated", state.model_dump())
             return state
-        except AuthExpiredError as exc:
-            raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
         except LLLargeError as exc:
-            raise HTTPException(status_code=400, detail=format_error(exc).user_message) from exc
+            raise auth_failure(exc) from exc
+
+    @app.post("/api/auth/2fa/resend", dependencies=[Depends(verify_token)])
+    async def auth_resend() -> AuthState:
+        try:
+            state = await ctx.backend.resend_2fa_code()
+        except LLLargeError as exc:
+            raise auth_failure(exc) from exc
+        ctx.events.publish("auth_updated", state.model_dump())
+        return state
 
     @app.post("/api/auth/2fa", dependencies=[Depends(verify_token)])
     async def auth_2fa(req: TwoFactorRequest) -> dict[str, Any]:
+        code = req.code.strip()
+        if len(code) != 6 or not code.isascii() or not code.isdigit():
+            raise HTTPException(status_code=400, detail="Введите шесть цифр кода.")
         try:
-            state = await ctx.backend.submit_2fa_code(req.code)
-        except AuthExpiredError as exc:
-            raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
+            state = await ctx.backend.submit_2fa_code(code)
+        except LLLargeError as exc:
+            raise auth_failure(exc) from exc
         resumed = []
         if state.authenticated and state.account_key:
             resumed = await ctx.engine.resume_paused_auth_jobs(state.account_key)
@@ -323,8 +410,10 @@ def create_app(
                 ctx.store.upsert_remote_assets, ctx.backend.service_name, assets, replace=True
             )
         except AuthExpiredError as exc:
+            journal.record("auth_expired", http=exc.http_status)
             raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
         except LLLargeError as exc:
+            journal.record("index_error", http=exc.http_status)
             raise HTTPException(status_code=503, detail=format_error(exc).user_message) from exc
 
         facets = ctx.store.get_remote_facets(ctx.backend.service_name)
@@ -403,6 +492,7 @@ def create_app(
         source_paths = [Path(p) for p in req.paths]
         missing = [str(p) for p in source_paths if not p.exists()]
         if missing:
+            journal.record("read_error")
             raise HTTPException(
                 status_code=400, detail=f"Путь не найден: {', '.join(missing)}"
             )
@@ -411,6 +501,11 @@ def create_app(
         if not auth.authenticated or not auth.account_key:
             raise HTTPException(status_code=401, detail="Перед анализом войдите в аккаунт.")
         quota_avail = auth.quota.available_bytes if auth.quota else None
+        check_remote = (
+            req.check_remote
+            if "check_remote" in req.model_fields_set
+            else ctx.settings.check_remote
+        )
 
         def _on_progress(step: int, label: str, pct: float, detail: str) -> None:
             ctx.events.publish(
@@ -427,13 +522,16 @@ def create_app(
                 settings=ctx.settings,
                 quota_available_bytes=quota_avail,
                 account_key=auth.account_key,
-                check_remote=req.check_remote,
+                check_remote=check_remote,
+                preview=req.preview,
                 on_progress=_on_progress,
             )
         except OSError as exc:
+            journal.record("read_error")
             raise HTTPException(
                 status_code=400, detail=f"Не удалось прочитать путь: {exc.filename or exc}"
             ) from exc
+        journal.plan(summary)
         return summary
 
     @app.post(
@@ -456,11 +554,13 @@ def create_app(
             account_key=auth.account_key,
             settings=ctx.settings,
             remote_asset_ids=req.remote_asset_ids,
+            preview=req.preview,
             album=req.album,
             year=req.year,
             media_type=req.media_type,
             search=req.search,
         )
+        journal.plan(summary)
         return summary
 
     @app.post(
@@ -560,10 +660,45 @@ def create_app(
 
     @app.put("/api/settings", response_model=UserSettings, dependencies=[Depends(verify_token)])
     async def put_settings(updated: UserSettings) -> UserSettings:
-        ctx.settings = save_settings(ctx.paths, updated)
+        merged = ctx.settings.model_copy(update=updated.model_dump(exclude_unset=True))
+        ctx.settings = save_settings(ctx.paths, merged)
         ctx.engine.update_settings(ctx.settings)
         ctx.updater.repo = ctx.settings.update_repo
         return ctx.settings
+
+    # Only the running standalone EXE can be installed. The client supplies no paths.
+    @app.get("/api/installation", dependencies=[Depends(verify_token)])
+    async def installation_status() -> InstallationStatus:
+        if ctx.backend.service_name == "mock":
+            return InstallationStatus()
+        try:
+            result = await asyncio.to_thread(installation.install_status)
+        except installation.InstallationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return InstallationStatus(**result, will_restart=ctx.restart_after_install)
+
+    @app.post("/api/installation/install", dependencies=[Depends(verify_token)])
+    async def install_application() -> InstallationStatus:
+        if ctx.backend.service_name == "mock":
+            raise HTTPException(status_code=409, detail="В деморежиме установка недоступна.")
+        if ctx.engine.has_running_jobs():
+            raise HTTPException(status_code=409, detail="Перед установкой приостановите передачу.")
+        if active_changes > 1 or ctx.updater.last_info.state in {"downloading", "applying"}:
+            raise HTTPException(status_code=409, detail="Дождитесь завершения текущей операции.")
+        async with install_lock:
+            try:
+                result = await asyncio.to_thread(installation.install_for_current_user)
+            except installation.InstallationError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            status = InstallationStatus(**result)
+            if not status.installed:
+                raise HTTPException(status_code=409, detail="Не удалось проверить установку.")
+            if not status.running_installed and ctx.on_request_exit is not None:
+                ctx.restart_after_install = status.will_restart = True
+                # Wake idle SSE subscribers before Uvicorn drains connections.
+                ctx.events.publish("restarting", {})
+                asyncio.get_running_loop().call_later(0.4, ctx.on_request_exit)
+            return status
 
     # ------------------------------------------------------------------
     # GitHub Releases Updater & Self-Update
@@ -645,8 +780,12 @@ def create_app(
     async def sse_events() -> StreamingResponse:
         async def _stream():
             yield 'event: connected\ndata: {"ok": true}\n\n'
+            if ctx.restart_after_install:
+                return
             async for chunk in ctx.events.subscribe():
                 yield chunk
+                if ctx.restart_after_install:
+                    return
 
         return StreamingResponse(_stream(), media_type="text/event-stream")
 

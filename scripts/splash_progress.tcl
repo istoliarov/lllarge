@@ -1,8 +1,10 @@
-# Cover the decorative stripe in the 540 x 300 splash artwork before its first paint.
-.root.canvas create line 143 235 397 235 -width 8 -capstyle round -fill #2c3544
-.root.canvas create line 143 235 143 235 -width 8 -capstyle round -fill #518fff -tags bootFill
-
 namespace eval startup {
+    variable left [px 143]
+    variable right [px 397]
+    variable y [px 235]
+    .root.canvas create line $left $y $right $y -width [px 8] -capstyle round -fill #2c3544
+    .root.canvas create line $left $y $left $y -width [px 8] -capstyle round -fill #518fff -tags bootFill
+
     variable started [clock milliseconds]
     variable fraction 0.0
     variable finishing 0
@@ -36,7 +38,10 @@ namespace eval startup {
             set next [expr {$from + (1.0 - $from) * $t * $t * (3.0 - 2.0 * $t)}]
         }
         set fraction [expr {max($fraction, $next)}]
-        .root.canvas coords bootFill 143 235 [expr {143 + 254 * $fraction}] 235
+        variable left
+        variable right
+        variable y
+        .root.canvas coords bootFill $left $y [expr {$left + ($right - $left) * $fraction}] $y
         if {$finishing && $t >= 1.0} {
             variable reply
             update idletasks

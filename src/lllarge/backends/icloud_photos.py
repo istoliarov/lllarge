@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import requests
@@ -21,8 +24,11 @@ from pyicloud.exceptions import (
     PyiCloudConnectionException,
     PyiCloudException,
     PyiCloudFailedLoginException,
+    PyiCloudNoTrustedNumberAvailable,
     PyiCloudServiceNotActivatedException,
     PyiCloudServiceUnavailable,
+    PyiCloudTrustedDeviceChallengeRequiredException,
+    PyiCloudTrustedDevicePromptException,
 )
 from pyicloud.services.photos.exceptions import PhotosApiError, PhotosAuthError, PhotosRateLimited
 
@@ -36,12 +42,32 @@ from lllarge.errors import (
     RateLimitError,
     TransientNetworkError,
 )
-from lllarge.models import AuthState, RemoteAsset, ServiceName, StorageQuota
+from lllarge.models import AuthState, RemoteAsset, ServiceName, StorageQuota, TwoFactorDelivery
 from lllarge.platform.paths import to_os_path
 
 logger = logging.getLogger("lllarge.icloud")
 
 DOWNLOAD_CHUNK_BYTES = 64 * 1024
+RESEND_INTERVAL = 30
+
+
+def _auth_error(message: str, status: int = 401) -> AuthExpiredError:
+    return AuthExpiredError(message, user_message=message, http_status=status)
+
+
+def _login_error(exc: Exception) -> LLLargeError:
+    """Never expose account details, verification codes or Apple response bodies."""
+    if isinstance(exc, PyiCloudNoTrustedNumberAvailable):
+        return _auth_error("Apple не предоставила доверенный номер для отправки SMS.")
+    error = _classify_icloud_exception(exc)
+    if isinstance(error, RateLimitError):
+        error.user_message = "Apple временно ограничила запросы. Повторите попытку позже."
+        return error
+    if isinstance(exc, PyiCloudTrustedDevicePromptException):
+        return _auth_error("Не удалось запросить уведомление на доверенном устройстве.", 502)
+    if isinstance(error, (TransientNetworkError, AuthExpiredError)):
+        return error
+    return _auth_error("Не удалось завершить проверку Apple. Попробуйте войти заново.", 502)
 
 
 def _classify_icloud_exception(exc: Exception) -> Exception:
@@ -114,7 +140,7 @@ class ICloudPhotosBackend:
     """
     Production iCloud Photos adapter:
       - Apple ID + 2FA via pyicloud (password is NEVER persisted on disk)
-      - Session cookies/trust tokens persisted in isolated sessions_dir
+      - Remembered sessions in sessions_dir, single-use sessions in fresh private subdirectories
       - Real iCloud+ storage quota inspection
       - Streaming upload (zero temp disk copies)
       - Streaming Range-resumable download directly into target *.part file
@@ -134,6 +160,11 @@ class ICloudPhotosBackend:
         self._meta_path = self.sessions_dir / "account_meta.json"
         self._service_factory = service_factory
         self._api: Any | None = None
+        self._auth_lock = asyncio.Lock()
+        self._remember = True
+        self._temporary_session: TemporaryDirectory[str] | None = None
+        self._delivery: TwoFactorDelivery | None = None
+        self._next_request = 0.0
         self._account_hint: str | None = self._load_account_hint()
         self._asset_cache: dict[str, Any] = {}
 
@@ -157,22 +188,39 @@ class ICloudPhotosBackend:
             encoding="utf-8",
         )
 
+    def _cached_service(self) -> Any:
+        # A passive session lookup must not consult the OS keyring or send a login request.
+        return self._service_factory(
+            self._account_hint,
+            password=None,
+            cookie_directory=str(self.sessions_dir),
+            authenticate=False,
+            pause_2fa=True,
+        )
+
+    def _forget_saved_session(self) -> None:
+        if not self._remember:
+            return
+        self._meta_path.unlink(missing_ok=True)
+        if self._account_hint:
+            # Let pyicloud remove only the cookie jar and token for the previous account.
+            api = self._api if self._api is not None else self._cached_service()
+            clear = getattr(getattr(api, "session", None), "clear_persistence", None)
+            if clear is not None:
+                clear()
+
     def _try_restore_session_sync(self) -> None:
-        if self._api is not None or not self._account_hint:
+        if self._api is not None or not self._remember or not self._account_hint:
             return
         try:
-            api = self._service_factory(
-                self._account_hint,
-                password=None,
-                cookie_directory=str(self.sessions_dir),
-                authenticate=False,
-                pause_2fa=True,
-            )
-            # Automatic construction with password=None consults the OS keyring.
-            # Reuse an existing session only, otherwise wait for an explicit login.
+            api = self._cached_service()
             if not api.session.data.get("session_token"):
                 return
             api.authenticate(pause_2fa=True)
+            # A paused token does not carry the live challenge from a previous process.
+            # Status polling must never trigger a notification or show a stale code form.
+            if api.requires_2fa or not api.is_trusted_session:
+                return
             self._api = api
         except Exception as exc:
             logger.info("Cached iCloud session not active yet: %s", type(exc).__name__)
@@ -197,18 +245,22 @@ class ICloudPhotosBackend:
         if self._api is None:
             return AuthState(
                 authenticated=False,
+                remember=self._remember,
                 requires_2fa=False,
                 account_hint=self._account_hint,
                 backend_name=self.service_name,
             )
         requires_2fa = bool(getattr(self._api, "requires_2fa", False))
-        authenticated = not requires_2fa
+        authenticated = not requires_2fa and self._api.is_trusted_session
         webservices = getattr(self._api, "webservices", {}) or {}
         web_ok = bool(webservices.get("ckdatabasews") or webservices.get("photos"))
         quota = self._extract_quota_sync(self._api) if authenticated else None
         return AuthState(
             authenticated=authenticated,
+            remember=self._remember,
             requires_2fa=requires_2fa,
+            two_factor_delivery=self._delivery if requires_2fa else None,
+            two_factor_retry_after=self._retry_after() if requires_2fa else 0,
             account_hint=self._account_hint,
             web_access_ok=web_ok,
             quota=quota,
@@ -216,61 +268,161 @@ class ICloudPhotosBackend:
         )
 
     async def get_auth_state(self) -> AuthState:
-        return await asyncio.to_thread(self._build_auth_state_sync)
+        async with self._auth_lock:
+            return await asyncio.to_thread(self._build_auth_state_sync)
 
-    async def login(self, apple_id: str, password: str) -> AuthState:
+    def _retry_after(self) -> int:
+        return max(0, math.ceil(self._next_request - time.monotonic()))
+
+    @staticmethod
+    def _request_code(api: Any) -> TwoFactorDelivery:
+        # pyicloud may have already initiated delivery during sign-in. Its public
+        # request method reuses that challenge without sending a duplicate.
+        if not api.request_2fa_code():
+            if api.two_factor_delivery_method == "security_key":
+                raise _auth_error("Вход с аппаратным ключом Apple пока не поддерживается.")
+            raise _auth_error("Apple не предложила способ отправки кода. Войдите заново.")
+        method = api.two_factor_delivery_method
+        return method if method in ("trusted_device", "sms") else "unknown"
+
+    async def login(self, apple_id: str, password: str, *, remember: bool = True) -> AuthState:
         def _do_login() -> AuthState:
+            temporary = None
             try:
+                # pyicloud writes tokens during its constructor. Isolate the directory
+                # before login, never discover or reuse previous temporary directories.
+                if not remember:
+                    temporary = TemporaryDirectory(dir=self.sessions_dir, prefix="once-")
                 api = self._service_factory(
                     apple_id.strip(),
                     password,
-                    cookie_directory=str(self.sessions_dir),
-                    pause_2fa=True,
+                    cookie_directory=temporary.name if temporary else str(self.sessions_dir),
+                    # Interactive login must initiate Apple's challenge. A paused
+                    # login can return an untrusted token without requesting a code.
+                    pause_2fa=False,
                 )
-                self._asset_cache.clear()
+                delivery = self._request_code(api) if api.requires_2fa else None
+                if not delivery and not api.is_trusted_session:
+                    raise _auth_error("Apple не подтвердила вход. Попробуйте войти заново.")
+                if not remember:
+                    self._forget_saved_session()
+                self._release_session()
+                self._remember = remember
+                self._temporary_session = temporary
+                temporary = None
                 self._api = api
-                self._save_account_hint(apple_id.strip())
+                self._delivery = delivery
+                self._next_request = time.monotonic() + RESEND_INTERVAL if delivery else 0.0
+                self._account_hint = apple_id.strip()
+                if remember:
+                    self._save_account_hint(self._account_hint)
                 return self._build_auth_state_sync()
+            except LLLargeError:
+                raise
             except Exception as exc:
-                raise _classify_icloud_exception(exc) from exc
+                raise _login_error(exc) from exc
+            finally:
+                if temporary is not None:
+                    temporary.cleanup()
 
-        return await asyncio.to_thread(_do_login)
+        async with self._auth_lock:
+            return await asyncio.to_thread(_do_login)
+
+    def _pending_2fa(self) -> Any:
+        if self._api is None or not self._api.requires_2fa:
+            raise _auth_error("Нет активной проверки. Войдите в аккаунт заново.", 409)
+        return self._api
+
+    async def resend_2fa_code(self) -> AuthState:
+        def _resend() -> AuthState:
+            api = self._pending_2fa()
+            if wait := self._retry_after():
+                raise _auth_error(f"Новый код можно запросить через {wait} с.", 429)
+            self._next_request = time.monotonic() + RESEND_INTERVAL
+            # Retire the pending prompt first. Otherwise pyicloud reports success
+            # for the existing request. Never validate against the interim route.
+            self._delivery = None
+            try:
+                api.use_existing_trusted_device_code()
+                self._delivery = self._request_code(api)
+            except LLLargeError:
+                raise
+            except Exception as exc:
+                error = _login_error(exc)
+                if isinstance(error, RateLimitError) and error.retry_after:
+                    self._next_request = max(
+                        self._next_request, time.monotonic() + error.retry_after
+                    )
+                raise error from exc
+            return self._build_auth_state_sync()
+
+        async with self._auth_lock:
+            return await asyncio.to_thread(_resend)
 
     async def submit_2fa_code(self, code: str) -> AuthState:
         def _do_2fa() -> AuthState:
-            if self._api is None:
-                raise AuthExpiredError("Сначала выполните вход по Apple ID и паролю.")
+            api = self._pending_2fa()
+            if self._delivery is None:
+                raise _auth_error("Сначала запросите новый код.", 409)
             cleaned = code.strip()
+            if not re.fullmatch("[0-9]{6}", cleaned):
+                raise _auth_error("Введите шесть цифр кода.", 400)
             try:
-                ok = self._api.validate_2fa_code(cleaned)
+                ok = api.validate_2fa_code(cleaned)
                 if not ok:
-                    raise AuthExpiredError("Неверный 6-значный код 2FA.", http_status=401)
-                if not getattr(self._api, "is_trusted_session", True):
-                    self._api.trust_session()
+                    raise _auth_error("Код не принят. Проверьте его или запросите новый.")
+                if not api.is_trusted_session:
+                    api.trust_session()
+                if api.requires_2fa or not api.is_trusted_session:
+                    raise _auth_error("Apple не подтвердила вход. Войдите заново.")
+                self._delivery = None
                 return self._build_auth_state_sync()
+            except PyiCloudTrustedDeviceChallengeRequiredException as exc:
+                self._delivery = None
+                raise _auth_error("Этот код больше не действует. Запросите новый.") from exc
             except AuthExpiredError:
                 raise
             except Exception as exc:
-                raise _classify_icloud_exception(exc) from exc
+                self._delivery = None
+                raise _login_error(exc) from exc
 
-        return await asyncio.to_thread(_do_2fa)
+        async with self._auth_lock:
+            return await asyncio.to_thread(_do_2fa)
+
+    def _release_session(self) -> None:
+        """Drop in-process state without revoking a remembered login on normal exit."""
+        self._api = None
+        self._account_hint = None
+        self._delivery = None
+        self._next_request = 0.0
+        self._asset_cache.clear()
+        if self._temporary_session is not None:
+            self._temporary_session.cleanup()
+            self._temporary_session = None
+
+    async def close(self) -> None:
+        async with self._auth_lock:
+            await asyncio.to_thread(self._release_session)
 
     async def logout(self) -> None:
         def _do_logout() -> None:
-            if self._api is not None:
-                try:
+            try:
+                if self._api is not None:
                     self._api.logout()
-                except Exception:
-                    pass
-                self._api = None
-            self._asset_cache.clear()
-            self._save_account_hint(None)
+            except Exception as exc:
+                logger.info("Remote logout could not be confirmed: %s", type(exc).__name__)
+            finally:
+                try:
+                    self._forget_saved_session()
+                finally:
+                    self._release_session()
 
-        await asyncio.to_thread(_do_logout)
+        async with self._auth_lock:
+            await asyncio.to_thread(_do_logout)
 
     def _require_api(self) -> Any:
         self._try_restore_session_sync()
-        if self._api is None or getattr(self._api, "requires_2fa", False):
+        if self._api is None or self._api.requires_2fa or not self._api.is_trusted_session:
             raise AuthExpiredError("Сессия iCloud не активна или требует 2FA.", http_status=401)
         return self._api
 

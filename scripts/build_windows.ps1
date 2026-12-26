@@ -18,6 +18,8 @@ if ($Version -and $Version -cne $projectVersion) {
 $Version = $projectVersion
 Write-Host "Building lllarge v$Version standalone Windows x64 desktop executable..." -ForegroundColor Cyan
 $exeBaseName = "lllarge-v$Version-windows-x64"
+$splash = "build\lllarge-splash-icons.png"
+& "$PSScriptRoot\build_splash.ps1" -OutputPath $splash
 uv run --no-sync python scripts/package_windows.py `
     --noconfirm `
     --clean `
@@ -25,7 +27,8 @@ uv run --no-sync python scripts/package_windows.py `
     --windowed `
     --distpath $DistPath `
     --icon "assets\lllarge.ico" `
-    --splash "assets\lllarge-splash.png" `
+    --manifest "scripts\windows.manifest" `
+    --splash $splash `
     --name $exeBaseName `
     --paths src `
     --add-data "src\lllarge\web\static;lllarge\web\static" `

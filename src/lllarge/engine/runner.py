@@ -9,6 +9,7 @@ import os
 import random
 import re
 import stat
+import tempfile
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,6 +32,73 @@ from lllarge.platform.power import SleepInhibitor
 from lllarge.scanner.metadata import compute_sha256_streaming
 
 logger = logging.getLogger("lllarge.engine")
+
+
+def _check_part(path: Path, original: os.stat_result | None = None) -> os.stat_result:
+    current = path.lstat()
+    if (
+        not stat.S_ISREG(current.st_mode)
+        or current.st_nlink != 1
+        or (original is not None and not os.path.samestat(original, current))
+    ):
+        raise PermanentAssetError(
+            "Unsafe partial file",
+            user_message="Временный файл изменился. Повторите анализ папки.",
+        )
+    return current
+
+
+def _publish_download(
+    part: Path, dest: Path, original: os.stat_result, captured_at: str | None
+) -> None:
+    # os.replace must never target a user-chosen name: another program can
+    # create it even after our last check. Rename inside a private directory
+    # on the same volume, then expose the verified file only if the name is free.
+    private = Path(tempfile.mkdtemp(prefix=".lllarge-", dir=dest.parent))
+    verified = private / "verified.lllarge.part"
+
+    def publish_as(target: Path) -> None:
+        if os.name == "nt":
+            os.rename(verified, target)  # Windows rename fails if target exists.
+        else:
+            os.link(verified, target, follow_symlinks=False)
+            try:
+                verified.unlink()
+            except OSError:
+                logger.warning("Could not remove the private link after publishing the download")
+
+    try:
+        os.replace(part, verified)
+        try:
+            moved = _check_part(verified, original)
+            if moved.st_size != original.st_size or moved.st_mtime_ns != original.st_mtime_ns:
+                raise PermanentAssetError(
+                    "Partial changed during verification",
+                    user_message="Временный файл изменился. Повторите анализ папки.",
+                )
+            # Adjust the timestamp before exposing the name to other programs.
+            if captured_at:
+                try:
+                    ts = datetime.fromisoformat(captured_at.replace("Z", "+00:00")).timestamp()
+                    os.utime(verified, (ts, ts))
+                except (ValueError, OSError, OverflowError):
+                    logger.warning("Could not restore the original capture timestamp")
+            publish_as(dest)
+        except (OSError, PermanentAssetError):
+            # Use the same no-clobber operation on rollback. Never replace a
+            # different partial created in the meantime.
+            publish_as(part)
+            raise
+    except FileExistsError as exc:
+        raise PermanentAssetError(
+            "Destination already exists",
+            user_message="Файл уже существует. Повторите анализ для выбора свободного имени.",
+        ) from exc
+    finally:
+        try:
+            private.rmdir()
+        except OSError:
+            logger.warning("Could not remove the private download directory")
 
 
 class TransferEngine:
@@ -167,6 +235,9 @@ class TransferEngine:
 
     async def retry_failed(self, job_id: str, item_ids: list[int] | None = None) -> int:
         await self._validate_account(job_id)
+        job = self.store.get_job(job_id)
+        if job is None or job.status == "cancelled" or self._cancel_flags.get(job_id):
+            raise ValueError("Задача отменена. Создайте новую задачу копирования.")
         count = self.store.requeue_failed_items(job_id, item_ids)
         if count > 0 and not self.is_running(job_id):
             await self.start_job(job_id)
@@ -236,7 +307,11 @@ class TransferEngine:
                     self._runtime_stats[job_id]["network_state"] = "auth_expired"
                     self.events.publish(
                         "auth_expired",
-                        {"job_id": job_id, "message": fmt.user_message},
+                        {
+                            "job_id": job_id,
+                            "message": fmt.user_message,
+                            "http_status": fmt.http_status,
+                        },
                     )
                     stop_ev.set()
 
@@ -451,6 +526,7 @@ class TransferEngine:
                         "item_id": item.id,
                         "filename": item.filename,
                         "user_message": fmt.user_message,
+                        "http_status": fmt.http_status,
                     },
                 )
             else:
@@ -482,6 +558,7 @@ class TransferEngine:
                         "attempt": attempt_no,
                         "retry_in_sec": round(delay, 1),
                         "message": fmt.user_message,
+                        "http_status": fmt.http_status,
                     },
                 )
 
@@ -512,6 +589,7 @@ class TransferEngine:
                     "item_id": item.id,
                     "filename": item.filename,
                     "user_message": fmt.user_message,
+                    "http_status": fmt.http_status,
                 },
             )
 
@@ -564,35 +642,39 @@ class TransferEngine:
                 user_message="Файл уже существует. Повторите анализ для выбора свободного имени.",
             )
         try:
-            part_path.touch(exist_ok=False)
+            guard = part_path.open("xb")
         except FileExistsError:
+            _check_part(part_path)
+            guard = part_path.open("rb")
             created = False
         else:
             created = True
-        part = part_path.lstat()
-        identity = f"{part.st_dev}:{part.st_ino}"
-        if not stat.S_ISREG(part.st_mode) or part.st_nlink != 1 or part_path.is_symlink():
-            raise PermanentAssetError("Unsafe partial file")
-        if created:
-            self.store.remember_download_part(item.id, identity)
-        elif not part.st_ino or not self.store.owns_download_part(item.id, identity):
-            raise PermanentAssetError(
-                "Unknown partial file",
-                user_message="Найдена чужая часть загрузки. Повторите анализ папки.",
-            )
-        resume_offset = part.st_size if part.st_size < item.total_size_bytes else 0
+        # Bind ownership to the opened file, not a second lookup of its name.
+        # Keeping the handle open also prevents replacement on Windows.
+        with guard:
+            part = _check_part(part_path, os.fstat(guard.fileno()))
+            identity = f"{part.st_dev}:{part.st_ino}"
+            if created:
+                self.store.remember_download_part(item.id, identity)
+            elif not part.st_ino or not self.store.owns_download_part(item.id, identity):
+                raise PermanentAssetError(
+                    "Unknown partial file",
+                    user_message="Найдена чужая часть загрузки. Повторите анализ папки.",
+                )
+            resume_offset = part.st_size if part.st_size < item.total_size_bytes else 0
 
-        written = await self.backend.download_asset(
-            item.remote_asset_id,
-            part_path,
-            resume_offset=resume_offset,
-            live_video=item.item_kind == "live_photo_video",
-            expected_fingerprint=item.remote_fingerprint,
-            on_progress=on_progress,
-        )
+            written = await self.backend.download_asset(
+                item.remote_asset_id,
+                part_path,
+                resume_offset=resume_offset,
+                live_video=item.item_kind == "live_photo_video",
+                expected_fingerprint=item.remote_fingerprint,
+                on_progress=on_progress,
+            )
 
         # Verify expected size when known
-        actual = part_path.stat().st_size
+        received = _check_part(part_path, part)
+        actual = received.st_size
         if actual != written or not actual or (
             item.total_size_bytes > 0 and actual != item.total_size_bytes
         ):
@@ -601,28 +683,24 @@ class TransferEngine:
                 f"got {actual}."
             )
         comparable = item.sha256 and re.fullmatch(r"[0-9a-fA-F]{64}", item.sha256)
+        digest = None
         if comparable or item.remote_fingerprint:
             digest = await asyncio.to_thread(compute_sha256_streaming, part_path)
             if comparable and item.sha256 and digest != item.sha256.lower():
                 raise TransientNetworkError("Downloaded SHA-256 mismatch")
-            if item.remote_fingerprint and not comparable:
-                self.store.remember_resource_hash(item, actual, digest)
 
         # Atomic rename into final path
-        if os.path.lexists(dest) or not os.path.samestat(part, part_path.lstat()):
+        if (
+            os.path.lexists(dest)
+            or dest.parent.resolve() != target_root
+            or _check_part(part_path, part).st_size != actual
+        ):
             raise PermanentAssetError(
                 "Download target changed during transfer",
                 user_message="Путь назначения изменился. Повторите анализ папки.",
             )
-        os.replace(to_os_path(part_path), to_os_path(dest))
-
-        # Restore original capture timestamp onto file mtime
-        if item.captured_at:
-            try:
-                dt = datetime.fromisoformat(item.captured_at.replace("Z", "+00:00"))
-                ts = dt.timestamp()
-                os.utime(to_os_path(dest), (ts, ts))
-            except Exception:
-                pass
+        _publish_download(part_path, dest, received, item.captured_at)
+        if digest and item.remote_fingerprint and not comparable:
+            self.store.remember_resource_hash(item, actual, digest)
 
         return written

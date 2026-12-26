@@ -84,6 +84,7 @@ class _FakePyiCloudService:
         self.apple_id = apple_id
         self.requires_2fa = password is not None
         self.is_trusted_session = not self.requires_2fa
+        self.two_factor_delivery_method = "trusted_device"
         self.trusted_called = False
         self.logged_out = False
         self.webservices = {"ckdatabasews": {"url": "https://p61-ckdatabasews.icloud.com"}}
@@ -112,6 +113,9 @@ class _FakePyiCloudService:
             upload=_upload,
             session=self.session_obj,
         )
+
+    def request_2fa_code(self) -> bool:
+        return self.requires_2fa
 
     def validate_2fa_code(self, code: str) -> bool:
         if code == "654321":

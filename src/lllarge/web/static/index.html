@@ -193,7 +193,6 @@
   .m3-boot-logo {
     width: 4.25rem;
     height: 4.25rem;
-    animation: m3-boot-pulse 1.8s ease-in-out infinite;
   }
   .m3-boot-title {
     font-size: 1.4rem;
@@ -223,12 +222,7 @@
     transform: scaleX(0);
   }
   @media (prefers-reduced-motion: reduce) {
-    .m3-boot-logo { animation: none; }
     .m3-boot-splash { transition: none; }
-  }
-  @keyframes m3-boot-pulse {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.04); }
   }
 
   button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible {
@@ -587,6 +581,69 @@
   }
   .m3-btn:hover { background: var(--md-sys-color-surface-container); }
   .m3-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  /* Reserve both labels so the action row stays still during a request. */
+  .m3-btn.auth-action { display: inline-grid; max-width: 100%; white-space: normal; }
+  .auth-action > span { grid-area: 1 / 1; }
+  .auth-wait {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    visibility: hidden;
+  }
+  .m3-btn[aria-busy="true"] { opacity: 1; cursor: progress; }
+  .auth-action[aria-busy="true"] > :first-child { visibility: hidden; }
+  .auth-action[aria-busy="true"] .auth-wait { visibility: visible; }
+  .auth-wait::before, .m3-btn:not(.auth-action)[aria-busy="true"]::before {
+    content: "";
+    flex: none;
+    width: 1.05em;
+    height: 1.05em;
+    border: 0.15em solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .auth-action[aria-busy="true"] .auth-wait::before,
+    .m3-btn:not(.auth-action)[aria-busy="true"]::before { animation: auth-spin 0.8s linear infinite; }
+  }
+  @keyframes auth-spin { to { transform: rotate(1turn); } }
+  .auth-elapsed { margin: 0; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+  #auth-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .auth-error { color: var(--md-sys-color-error); font-size: 0.875rem; margin: 0; }
+  .auth-error:empty { display: none; }
+  #btn-cancel-2fa { border-color: transparent; }
+  .remember-login {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .remember-login input {
+    margin: 0.08rem 0 0;
+    accent-color: var(--md-sys-color-primary);
+    width: 1.15rem;
+    height: 1.15rem;
+    flex: none;
+  }
+  .remember-login small {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.82rem;
+  }
+  #windows-install { gap: 0.75rem; }
+  #windows-install .install-summary { flex: 1 1 20rem; min-width: 0; }
+  #windows-install .install-heading { display: flex; gap: 0.6rem; align-items: center; }
+  #windows-install .ico { color: var(--md-sys-color-primary); }
+  #windows-install .m3-btn { white-space: normal; }
+  #install-path { overflow-wrap: anywhere; font-size: 0.8rem; }
   .m3-btn.filled {
     background: var(--md-sys-color-primary);
     border-color: transparent;
@@ -709,7 +766,7 @@
   /* M3 Outlined Inputs */
   .m3-field { display: flex; flex-direction: column; gap: 0.35rem; }
   .m3-field label { font-size: 0.82rem; font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
-  input[type="text"], input[type="email"], input[type="password"], input[type="number"], select {
+  input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="number"], select {
     width: 100%;
     min-height: 2.75rem;
     padding: 0.5rem 0.85rem;
@@ -790,22 +847,41 @@
   }
   .job-title { font-weight: 600; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* KPI Cards */
-  .kpi {
-    background: var(--md-sys-color-surface-container-low);
-    border-radius: var(--md-sys-shape-md);
-    padding: 0.9rem 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-  }
-  .kpi.accent {
-    background: var(--md-sys-color-primary-container);
-    color: var(--md-sys-color-on-primary-container);
-  }
-  .kpi-k { font-size: 0.78rem; opacity: 0.85; }
-  .kpi-v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .kpi-s { font-size: 0.8rem; font-family: var(--md-font-mono); opacity: 0.85; }
+  /* Copy jobs */
+  .jd-page [hidden] { display: none !important; }
+  .jd-page svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .jd-picker { max-height: 13rem; overflow: auto; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+  .jd-picker .job-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 0.75rem 1rem; }
+  .jd-picker .job-card.selected { border-width: 1px; }
+  .jd-picker .muted { font-size: 0.8rem; }
+  .jd-detail { padding: 1.4rem 1.5rem 0; gap: 1.5rem; }
+  .jd-heading { display: flex; gap: 0.75rem; align-items: center; min-width: 0; flex: 1 1 13rem; }
+  .jd-heading h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
+  .jd-direction { display: grid; place-items: center; flex: none; width: 2.9rem; height: 2.9rem; border-radius: 0.85rem; color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
+  .jd-direction svg { width: 1.5rem; height: 1.5rem; }
+  .jd-actions { position: relative; margin-left: auto; }
+  .jd-more { position: absolute; z-index: 2; right: 0; top: calc(100% + 0.25rem); padding: 0.35rem; gap: 0; box-shadow: var(--md-sys-elevation-1); border-radius: var(--md-sys-shape-md); }
+  .jd-more .m3-btn { justify-content: flex-start; border: none; border-radius: 0.5rem; }
+  .jd-stats { align-items: baseline; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+  .jd-stats strong { font-size: 1.7rem; margin-right: 0.75rem; letter-spacing: -0.03em; font-weight: 600; }
+  .jd-detail .m3-progress { height: 0.56rem; margin-top: 0.6rem; }
+  .jd-activity { font-size: 0.875rem; margin-top: 0.75rem; overflow-wrap: anywhere; }
+  .jd-files { min-width: 0; border-top: 1px solid var(--md-sys-color-outline-variant); }
+  .jd-files > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; cursor: pointer; padding: 1.1rem 0; font-size: 0.9375rem; font-weight: 600; list-style: none; }
+  .jd-files > summary::-webkit-details-marker { display: none; }
+  .jd-files > summary span.muted { margin-left: auto; font-size: 0.8375rem; font-weight: 400; }
+  .jd-files[open] .jd-chevron { transform: rotate(180deg); }
+  .jd-files[open] { padding-bottom: 1.25rem; }
+  .jd-files .between, .jd-files .table-wrap { margin-top: 0.875rem; }
+  .jd-files input { max-width: 20rem; }
+  .jd-files td { overflow-wrap: anywhere; }
+  .jd-files .m3-btn { text-decoration: none; }
+  .jd-empty { align-items: center; text-align: center; padding: 3rem 1.5rem; }
+  .jd-empty svg { width: 3rem; height: 3rem; color: var(--md-sys-color-primary); }
+
+  #dr-kpis { margin-bottom: 0; }
+  #dr-kpis .kpi-v { font-weight: 600; margin-right: .75rem; }
+  #dr-kpis .kpi-s { color: var(--md-sys-color-on-surface-variant); }
 
   /* Banners & Activity */
   .m3-banner {
@@ -854,57 +930,121 @@
     letter-spacing: 0.04em;
   }
 
-  /* Download Media Browser */
-  .browser-grid { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 1rem; }
-  .browser-grid > * { max-height: clamp(13rem, 36vh, 30rem); overflow: auto; }
-  .browser-grid th { position: sticky; top: 0; }
-  .browser-grid table { min-width: 0; }
-  .browser-grid td:nth-child(2), .m3-tree button { overflow-wrap: anywhere; }
+  /* Copy, account and settings */
+  [hidden] { display: none !important; }
+  .m3-content { max-width: 66rem; }
+  .line-icon {
+    display: inline-block; width: 1.28em; height: 1.28em; flex: none;
+    fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .simple-card {
+    --rule: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent);
+    border: var(--rule); gap: 0; padding: 0 1.45rem; font-size: .94rem;
+    min-width: 0; overflow-wrap: anywhere;
+  }
+  .simple-card > :not(details) { padding-block: 1.35rem; }
+  .simple-card > :not([hidden]) ~ :not([hidden]), .inset > * + *, .log-event + .log-event { border-top: var(--rule); }
+  .simple-card .muted, .safety, .copy-status { font-size: .88rem; }
+  .copy-stack { display: flex; flex-direction: column; gap: .95rem; }
+  .copy-label, .copy-status, .safety, #dir-seg button, .symbol {
+    display: inline-flex; align-items: center; min-width: 0; gap: .65rem;
+  }
+  .copy-label { font-weight: 500; }
+  .copy-label > .line-icon, .safety, #dr-volume { color: var(--md-sys-color-on-surface-variant); }
+  .copy-label .m3-card-title { font-size: 1.18rem; margin-bottom: .12rem; }
+  .symbol {
+    width: 2.9rem; height: 2.9rem; border-radius: .85rem; flex: none; justify-content: center;
+    color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container);
+    font-size: 1.18rem;
+  }
+  .copy-status { gap: .35rem; color: var(--md-sys-color-tertiary); font-weight: 500; }
+  .copy-status.unknown { color: var(--md-sys-color-warning); }
+  .copy-status.short { color: var(--md-sys-color-error); }
+  .copy-status:is(.unknown,.short) svg { display: none; }
+  .copy-alert {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; justify-content: space-between;
+    padding: .8rem 1rem; font-size: .91rem; border-radius: .75rem; overflow-wrap: anywhere;
+    color: var(--md-sys-color-on-warning-container); background: var(--md-sys-color-warning-container);
+  }
+  .copy-alert > span { flex: 1 1 15rem; }
+  .copy-alert .m3-btn { border-color: currentColor; color: inherit; }
+  .copy-alert .m3-btn:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+  #dr-total { font-size: 1.75rem; line-height: 1.4; letter-spacing: -.035em; font-weight: 600; }
+  #dr-volume { font-size: 1.16rem; margin-left: .35rem; }
+  #btn-start-from-dryrun, #btn-start-download { min-width: 9rem; }
+  .copy-path input, .copy-filter input { flex: 1 1 10rem; min-width: 0; }
+  .copy-filter select { width: auto; max-width: min(100%, 16rem); }
+  .copy-path .line-icon { flex: none; }
+  #dl-list, #log-entries { padding: 0; }
+  #dl-list .table-wrap { max-height: clamp(12rem, 41vh, 32rem); border: none; border-radius: 0; }
+  #dl-list table { min-width: 0; }
+  #dl-list td { padding: .65rem .25rem; border-bottom: var(--rule); }
+  #dl-list td:last-child { text-align: right; }
+  #dl-list td:only-child { text-align: center; padding-block: 2rem; }
+  #dl-list label { display: flex; align-items: center; gap: .85rem; cursor: pointer; }
+  #dl-list input { flex: none; width: 1.1rem; height: 1.1rem; cursor: pointer; }
+  #dl-pages:not(:empty) { display: flex; align-items: center; gap: .8rem; justify-content: center; padding-block: .7rem; font-size: .85rem; }
+  #dl-info { display: block; margin-bottom: .3rem; font-weight: 500; }
+  #confirm-download {
+    color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container);
+    border: none; border-radius: var(--md-sys-shape-lg); padding: 1.4rem;
+    width: min(27rem, 94%); overflow-wrap: anywhere;
+  }
+  #confirm-download::backdrop { background: rgb(0 0 0 / .45); }
+  #confirm-download .row { justify-content: flex-end; }
+  .group-title { margin: 0 0 .5rem .5rem; font-size: .9rem; color: var(--md-sys-color-on-surface-variant); font-weight: 600; }
+  [data-panel="settings"] .simple-card > .between { min-height: 3.85rem; padding-block: .65rem; }
+  [data-panel="settings"] label:first-child { flex: 1 1 10rem; }
+  .disclosure > summary {
+    display: flex; align-items: center; gap: .75rem; list-style: none; cursor: pointer;
+    min-height: 3.65rem; font-weight: 500; justify-content: space-between;
+  }
+  .disclosure > summary::-webkit-details-marker { display: none; }
+  .disclosure > summary::after {
+    content: ""; flex: none; width: .45rem; height: .45rem; margin: -.22rem .3rem 0;
+    border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(45deg);
+  }
+  .disclosure[open] > summary::after { transform: rotate(225deg); margin-top: .25rem; }
+  .disclosure > summary:hover, .compact > summary { color: var(--md-sys-color-primary); }
+  .compact > summary { width: fit-content; min-height: 1.6rem; font-size: .9rem; }
+  .compact > :not(summary) { margin-top: .75rem; }
+  .inset { background: var(--md-sys-color-surface-container-low); border-radius: .8rem; padding: .4rem 1rem; }
+  .inset > * { padding-block: .7rem; }
+  .inset, #install-slot { margin-bottom: 1rem; }
+  .inset select, #set-speed { width: auto; max-width: 100%; }
+  .m3-switch:focus-within .m3-switch-track { outline: 2px solid var(--md-sys-color-primary); outline-offset: 3px; }
+  #upd-status-chip { margin-left: auto; white-space: normal; }
+  #settings-feedback { margin: 0; color: var(--md-sys-color-on-surface-variant); font-size: .9rem; }
+  #settings-feedback:empty { display: none; }
+  .log-event > summary { display: grid; grid-template-columns: 8rem 9rem 1fr auto; font-size: .88rem; font-weight: 400; }
+  .log-event time { font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--md-sys-color-on-surface-variant); }
+  .log-category { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
+  .log-category .status-dot { flex: none; }
+  .log-category .status-dot.info { background: var(--md-sys-color-primary); }
+  .log-event code { display: block; padding: .8rem; font-family: var(--md-font-mono); font-size: .81rem; white-space: pre-wrap; }
+  @media (max-width: 1023px) and (min-width: 640px) {
+    .m3-nav-drawer { width: 6.25rem; }
+  }
   @media (max-width: 800px) {
-    .browser-grid { grid-template-columns: minmax(0, 1fr); }
-    .browser-grid th, .browser-grid td { padding: 0.6rem 0.35rem; }
-    #dir-seg button { padding-inline: 0.65rem; white-space: normal; }
+    .simple-card { padding-inline: .9rem; }
+    .log-event > summary { grid-template-columns: auto 1fr auto; gap: .5rem; padding: .75rem 0; }
+    .log-event > summary .log-message { grid-area: 2 / 1 / 3 / -1; }
+    #dir-seg button, #set-theme-seg button { padding-inline: .65rem; white-space: normal; }
+    #dl-list .dl-date { display: none; }
+    .m3-nav-label { font-size: min(.72rem, 3.05vw); }
+    .copy-filter select { flex: 1 1 8rem; }
   }
-  .m3-tree {
-    background: var(--md-sys-color-surface-container-low);
-    border-radius: var(--md-sys-shape-md);
-    padding: 0.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
+  @media (max-width: 480px) {
+    .m3-nav-btn { min-width: 0; }
+    .m3-nav-pill { max-width: 100%; }
+    .m3-topbar-title { font-size: 1.08rem; }
+    .m3-topbar { padding-inline: .8rem; gap: .25rem; }
+    .m3-topbar-actions { gap: 0; }
+    #top-account-btn { padding-inline: .5rem; }
+    #dir-seg button { gap: .2rem; }
+    #dir-seg svg { display: none; }
+    .copy-toolbar { gap: .25rem; }
   }
-  .m3-tree button {
-    appearance: none;
-    border: none;
-    background: transparent;
-    color: var(--md-sys-color-on-surface);
-    font: inherit;
-    font-size: 0.875rem;
-    padding: 0.55rem 0.85rem;
-    border-radius: var(--md-sys-shape-full);
-    cursor: pointer;
-    display: flex;
-    justify-content: space-between;
-    gap: 0.5rem;
-    text-align: left;
-  }
-  .m3-tree button:hover { background: var(--md-sys-color-surface-container-high); }
-  .m3-tree button.active {
-    background: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-    font-weight: 600;
-  }
-
-  .setting-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.75rem 0;
-    border-bottom: 1px solid var(--md-sys-color-outline-variant);
-  }
-  .setting-row:first-child { padding-top: 0; }
-  .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
 
   .mono { font-family: var(--md-font-mono); font-size: 0.84rem; }
   .muted { color: var(--md-sys-color-on-surface-variant); }
@@ -924,7 +1064,7 @@
   .m3-snackbar {
     position: fixed;
     bottom: 1.5rem;
-    left: 1.5rem;
+    right: 1.5rem;
     background: var(--md-sys-color-inverse-surface);
     color: var(--md-sys-color-inverse-on-surface);
     padding: 0.8rem 1.25rem;
@@ -971,7 +1111,7 @@
 
       <button class="m3-nav-btn" data-page="new">
         <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4v6Zm-4 2h14v2H5v-2Z"/></svg></span>
-        <span class="m3-nav-label">Перенос</span>
+        <span class="m3-nav-label">Копирование</span>
       </button>
 
       <button class="m3-nav-btn" data-page="account">
@@ -999,7 +1139,7 @@
   <!-- ==================== MAIN CONTENT COLUMN ==================== -->
   <div class="m3-main-col">
     <header class="m3-topbar">
-      <h1 class="m3-topbar-title" id="topbar-title">Задачи переноса</h1>
+      <h1 class="m3-topbar-title" id="topbar-title">Задачи</h1>
       <div class="m3-topbar-actions">
         <button class="m3-btn icon-only" id="btn-theme-toggle" title="Тема: Авто (системная)">
           <svg class="ico" id="theme-icon-svg" viewBox="0 0 24 24"><path d="M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10Zm0-18c4.41 0 8 3.59 8 8s-3.59 8-8 8V4Z"/></svg>
@@ -1034,62 +1174,103 @@
       </div>
 
       <!-- ==================== 1. ЗАДАЧИ ==================== -->
-      <section class="page active" data-panel="jobs">
-        <div class="grid-3" id="jobs-list" style="max-height:24rem;overflow:auto;"></div>
-
-        <div class="m3-card" id="job-detail-panel" style="display:none;">
-          <div class="between">
-            <div>
-              <h2 class="m3-card-title" id="jd-title"></h2>
-              <p class="m3-subtitle" id="jd-meta"></p>
+      <section class="m3-card-tonal" id="windows-install" style="display:none" aria-labelledby="install-title">
+        <div class="between">
+          <div class="install-summary">
+            <div class="install-heading">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2h2v8h3l-4 4-4-4h3zM4 5h4v2H4v10h16V7h-4V5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2H10v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></svg>
+              <h2 class="m3-card-title" id="install-title">Установить lllarge для Windows</h2>
             </div>
-            <div class="row">
-              <button class="m3-btn filled sm" id="jd-toggle-btn">Пауза</button>
-              <button class="m3-btn sm" id="jd-more-btn" title="Отмена задачи">Отменить…</button>
+            <p class="m3-subtitle" id="install-description" role="status"></p>
+          </div>
+          <div class="row">
+            <button class="m3-btn sm" id="btn-portable">Без установки</button>
+            <button class="m3-btn filled sm" id="btn-install-app">Установить</button>
+          </div>
+        </div>
+        <div class="mono muted" id="install-path"></div>
+        <p class="auth-error" id="install-error" role="alert"></p>
+      </section>
+
+      <section class="page active jd-page" data-panel="jobs">
+        <div class="grid-3 jd-picker" id="jobs-list" hidden></div>
+        <div class="m3-card jd-detail" id="job-detail-panel" hidden>
+          <div class="between">
+            <div class="jd-heading">
+              <span class="jd-direction" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5"/><path id="jd-arrow" d="M12 15V4m-5 5 5-5 5 5"/></svg>
+              </span>
+              <div>
+                <h2 class="m3-card-title" id="jd-title"></h2>
+                <p class="m3-subtitle" id="jd-meta"></p>
+              </div>
+            </div>
+            <div class="row jd-actions">
+              <button class="m3-btn tonal" id="jd-toggle-btn">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path id="jd-toggle-icon"/></svg>
+                <span id="jd-toggle-label">Пауза</span>
+              </button>
+              <button class="m3-btn icon-only" id="jd-more-btn" aria-label="Действия с задачей" aria-controls="jd-more" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+              </button>
+              <div class="m3-card jd-more" id="jd-more" hidden>
+                <button class="m3-btn sm" id="jd-report">Скачать отчёт</button>
+                <button class="m3-btn sm" data-jump="journal">Журнал</button>
+                <button class="m3-btn sm" id="jd-cancel">Отменить задачу…</button>
+              </div>
             </div>
           </div>
 
           <div class="confirm-box" id="jd-cancel-box">
-            <span>Отменить эту задачу? Уже загруженные файлы останутся в iCloud и не будут загружаться повторно.</span>
+            <span>Отменить копирование? Оригиналы и готовые копии сохранятся.</span>
             <div class="row">
-              <button class="m3-btn sm" id="jd-cancel-no">Оставить</button>
-              <button class="m3-btn danger sm" id="jd-cancel-yes">Да, отменить</button>
+              <button class="m3-btn sm" id="jd-cancel-no">Оставить задачу</button>
+              <button class="m3-btn danger sm" id="jd-cancel-yes">Отменить задачу</button>
             </div>
           </div>
 
           <div>
-            <div class="between" style="margin-bottom:0.45rem;">
-              <span id="jd-prog-left"></span>
-              <span class="mono muted" id="jd-prog-right"></span>
+            <div class="between jd-stats">
+              <div><strong id="jd-percent"></strong><span id="jd-prog-left" class="muted"></span></div>
+              <span id="jd-prog-right" class="muted"></span>
             </div>
-            <div class="m3-progress"><div class="m3-progress-bar" id="jd-prog-fill" style="width:0%;"></div></div>
+            <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="Скопировано файлов">
+              <div class="m3-progress-bar" id="jd-prog-fill" style="width:0%"></div>
+            </div>
+            <div class="jd-activity muted" id="jd-activity-text" hidden></div>
           </div>
 
-          <div class="m3-banner calm" id="jd-activity">
-            <span id="jd-activity-text">Готово к запуску</span>
-            <span class="m3-chip ok">Read-Only · 0 МБ доп. диска</span>
+          <div class="m3-banner warn" id="jd-offline-banner" role="status" hidden>
+            Нет связи с iCloud. Повторим попытку автоматически.
+          </div>
+          <div class="m3-banner err" id="jd-auth-banner" hidden>
+            <span>Чтобы продолжить, войдите в iCloud.</span>
+            <button class="m3-btn filled sm" data-jump="account">Войти</button>
+          </div>
+          <div class="m3-banner err" id="jd-errors" hidden>
+            <span id="jd-failed-count" role="status"></span>
+            <button class="m3-btn sm" id="jd-show-errors">Показать ошибки</button>
           </div>
 
-          <div class="m3-banner warn" id="jd-offline-banner" style="display:none;">
-            <span id="jd-offline-text">Потеряна связь с iCloud. Автоповтор…</span>
-          </div>
-
-          <div class="m3-banner err" id="jd-auth-banner" style="display:none;">
-            <span><strong>Сессия Apple ID истекла — очередь на паузе.</strong> Подтвердите 2FA для продолжения.</span>
-            <button class="m3-btn filled sm" data-jump="account">Ввести код 2FA</button>
-          </div>
-
-          <div class="m3-tabs" id="jd-subtabs">
-            <button class="active" data-sub="queue">Очередь</button>
-            <button data-sub="skips">Пропуски (дубли)</button>
-            <button data-sub="quarantine">Карантин ошибок</button>
-            <button data-sub="report">Отчёт</button>
-          </div>
-
-          <div>
-            <div class="between" style="margin-bottom:0.75rem;">
-              <input type="text" id="jd-search" placeholder="Поиск по имени файла…" style="max-width:20rem;">
-              <div class="row" id="jd-sub-actions"></div>
+          <details class="jd-files" id="jd-files">
+            <summary>
+              <svg viewBox="0 0 24 24" class="muted" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></svg>
+              Очередь файлов
+              <span id="jd-remaining" class="muted"></span>
+              <svg viewBox="0 0 24 24" class="jd-chevron muted" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </summary>
+            <div class="m3-tabs" id="jd-subtabs">
+              <button class="active" data-sub="queue" aria-pressed="true">Очередь</button>
+              <button data-sub="skips">Дубли</button>
+              <button data-sub="quarantine">Ошибки</button>
+              <button data-sub="report">Отчёт</button>
+            </div>
+            <div class="between">
+              <input type="text" id="jd-search" aria-label="Поиск по имени файла" placeholder="Поиск по имени файла">
+              <div class="row" id="jd-sub-actions">
+                <button class="m3-btn tonal sm" data-jump="journal">Журнал</button>
+                <button class="m3-btn filled sm" id="btn-retry-all-q">Повторить все</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table>
@@ -1098,247 +1279,318 @@
               </table>
             </div>
             <div class="row" id="jd-pages"></div>
-          </div>
+          </details>
         </div>
-
-        <div class="m3-card-tonal" id="jobs-empty" style="display:flex; align-items:center; text-align:center; padding:3rem 1.5rem;">
-          <svg class="ico" style="width:3rem;height:3rem;color:var(--md-sys-color-primary);" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96ZM14 13v4h-4v-4H7l5-5 5 5h-3Z"/></svg>
-          <h2 class="m3-card-title">Пока нет задач переноса</h2>
-          <p class="m3-subtitle" style="max-width:34rem;">Создайте первую задачу, чтобы безопасно загрузить папки с фото и видео с iPhone в iCloud Photos (0 байт лишнего места на диске) или скачать оригиналы обратно.</p>
-          <button class="m3-btn filled" data-jump="new">Создать первую задачу</button>
+        <div class="m3-card-tonal jd-empty" id="jobs-empty" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18H6a5 5 0 0 1-.5-10 7 7 0 0 1 13.2 1.5A4.3 4.3 0 0 1 18 18h-1M12 21V11m-4 4 4-4 4 4"/></svg>
+          <h2 class="m3-card-title">Пока нет задач</h2>
+          <button class="m3-btn filled" data-jump="new">Выбрать файлы</button>
         </div>
       </section>
 
       <!-- ==================== 2. НОВАЯ ЗАДАЧА ==================== -->
       <section class="page" data-panel="new">
-        <div class="between">
-          <div>
-            <p class="m3-subtitle" style="margin:0;">Перед отправкой утилита проверит дубликаты и свободное место.</p>
+        <div class="m3-banner calm" id="copy-signin" hidden>
+          <span>Для копирования нужен вход в iCloud.</span>
+          <button class="m3-btn filled sm" data-jump="account">Войти</button>
+        </div>
+        <div class="between copy-toolbar">
+          <div class="m3-seg" id="dir-seg" role="group" aria-label="Куда копировать">
+            <button class="active" data-dir="upload" aria-pressed="true"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg> В iCloud</button>
+            <button data-dir="download" aria-pressed="false"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> На компьютер</button>
           </div>
-          <div class="m3-seg" id="dir-seg">
-            <button class="active" data-dir="upload">ПК → iCloud (Загрузить)</button>
-            <button data-dir="download">iCloud → ПК (Скачать)</button>
+          <button id="copy-settings" class="m3-btn sm"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> Параметры</button>
+        </div>
+        <div id="new-upload" class="copy-stack">
+          <div class="m3-card" id="up-source">
+            <div class="copy-label">
+              <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg></span>
+              <div><h2 class="m3-card-title">Что загрузить в iCloud?</h2>
+                <p class="m3-subtitle">Сначала проверим файлы. Загрузка начнётся после вашего подтверждения.</p>
+              </div>
+            </div>
+            <div class="row">
+              <button class="m3-btn filled" id="btn-pick-folder">Выбрать папку</button>
+              <button class="m3-btn tonal" id="btn-pick-files">Выбрать файлы</button>
+            </div>
+            <details class="disclosure compact">
+              <summary>Указать путь вручную</summary>
+              <div class="row copy-path">
+                <input type="text" id="up-path" aria-label="Пути через точку с запятой" placeholder="Путь к папке или файлам">
+                <button class="m3-btn tonal sm" id="btn-run-dryrun">Проверить</button>
+              </div>
+            </details>
+          </div>
+
+          <div id="dryrun-progress" class="m3-card" role="status" hidden>
+            <div class="between"><strong id="dr-step-label">Проверяем файлы…</strong><span id="dr-step-detail"></span></div>
+            <div class="m3-progress"><div class="m3-progress-bar" id="dr-step-fill"></div></div>
+          </div>
+          <div id="dryrun-result" class="m3-card simple-card" hidden>
+            <div class="between">
+              <div class="copy-label">
+                <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg></span>
+                <div><h2 class="m3-card-title" id="dr-source"></h2><span class="muted" id="dr-found"></span></div>
+              </div>
+              <button class="m3-btn tonal sm" id="btn-change-source">Изменить</button>
+            </div>
+            <div class="copy-stack">
+              <div class="between">
+                <div>
+                  <span class="muted">К загрузке</span>
+                  <div aria-live="polite"><strong id="dr-total"></strong> <span id="dr-volume"></span></div>
+                </div>
+                <span class="copy-status" id="dr-quota-badge"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3 3 5-6 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></svg><span></span></span>
+              </div>
+              <details class="disclosure compact" id="dr-duplicates">
+                <summary id="dr-skipped"></summary>
+                <div id="dr-kpis" class="inset"></div>
+              </details>
+              <div class="copy-alert" id="dr-extra" hidden>
+                <span id="dr-warning"></span>
+                <button class="m3-btn sm outlined" id="btn-refresh-plan">Обновить каталог</button>
+              </div>
+            </div>
+            <div class="between">
+              <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Оригиналы останутся на компьютере</span>
+              <button class="m3-btn filled" id="btn-start-from-dryrun" disabled><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg> Загрузить</button>
+            </div>
           </div>
         </div>
 
-        <!-- UPLOAD -->
-        <div id="new-upload" style="display:flex; flex-direction:column; gap:1rem;">
-          <div class="m3-card">
-            <div class="m3-field">
-              <label for="up-path">Папка или файлы на компьютере (строго Read-Only — исходники не изменяются)</label>
-              <div class="row">
-                <input type="text" id="up-path" placeholder="Например: C:\Photos\iPhone_Archive" style="flex:1; min-width:14rem;">
-                <button class="m3-btn tonal" id="btn-pick-folder">Выбрать папку…</button>
-                <button class="m3-btn" id="btn-pick-files">Выбрать файлы…</button>
-              </div>
-            </div>
-            <div class="between">
-              <label class="row" style="cursor:pointer;">
-                <input type="checkbox" id="up-check-remote" checked style="width:1.15rem;height:1.15rem;">
-                <span>Сверять SHA-256 с сохранённым каталогом iCloud, если хеш доступен</span>
-              </label>
-              <button class="m3-btn filled" id="btn-run-dryrun">Проанализировать (Dry Run)</button>
-            </div>
+        <div id="new-download" class="m3-card simple-card" hidden>
+          <div class="row copy-filter">
+            <select id="dl-facets" aria-label="Фильтр медиатеки"><option>Все файлы</option></select>
+            <input type="search" id="dl-search" placeholder="Поиск по имени" aria-label="Поиск по имени">
+            <button class="m3-btn sm" id="btn-sync-remote" title="Обновить каталог iCloud"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> Обновить</button>
           </div>
-
-          <div class="m3-card-tonal" id="dryrun-progress" style="display:none;">
-            <strong id="dr-step-label">Идёт анализ…</strong>
-            <div class="m3-progress"><div class="m3-progress-bar" id="dr-step-fill" style="width:15%;"></div></div>
-            <div class="muted" id="dr-step-detail"></div>
+          <div id="dl-list">
+            <div class="table-wrap">
+              <table aria-label="Файлы в iCloud"><tbody id="dl-tbody"></tbody></table>
+            </div>
+            <div id="dl-pages" class="pagination"></div>
           </div>
-
-          <div class="m3-card" id="dryrun-result" style="display:none;">
-            <div class="between">
-              <h2 class="m3-card-title">Результат анализа (Dry Run)</h2>
-              <span class="m3-chip ok" id="dr-quota-badge"></span>
+          <div class="row copy-path">
+            <label for="dl-target" class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg> Куда сохранить</label>
+            <input type="text" id="dl-target" placeholder="Папка на компьютере">
+            <button class="m3-btn tonal sm" id="btn-pick-dl-dir">Выбрать папку</button>
+          </div>
+          <div class="between">
+            <div><strong id="dl-info" aria-live="polite"></strong>
+              <div class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Оригиналы останутся в iCloud</div>
+              <div id="dl-still-only" class="muted" hidden>Для Live Photos выбрано только фото.</div>
             </div>
-            <div class="grid-4" id="dr-kpis"></div>
-            <div class="between">
-              <span class="muted" id="dr-extra"></span>
-              <button class="m3-btn filled" id="btn-start-from-dryrun">Начать загрузку ▶</button>
-            </div>
+            <button class="m3-btn filled" id="btn-start-download" disabled><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> <span>Скачать</span></button>
           </div>
         </div>
-
-        <!-- DOWNLOAD -->
-        <div id="new-download" style="display:none; flex-direction:column; gap:1rem;">
-          <div class="m3-card">
-            <div class="between">
-              <h2 class="m3-card-title">Обозреватель медиатеки iCloud Photos</h2>
-              <div class="row">
-                <input type="text" id="dl-search" placeholder="Поиск по имени…" style="width:14rem;">
-                <button class="m3-btn tonal sm" id="btn-sync-remote">Обновить каталог iCloud</button>
-              </div>
-            </div>
-            <div class="browser-grid">
-              <div class="m3-tree" id="dl-facets"></div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr><th style="width:2.5rem;">✓</th><th>Файл</th><th>Дата</th><th>Размер</th></tr>
-                  </thead>
-                  <tbody id="dl-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-            <div class="m3-field">
-              <div class="row" id="dl-pages"></div>
-              <label for="dl-target">Папка назначения на компьютере</label>
-              <div class="row">
-                <input type="text" id="dl-target" placeholder="Например: C:\Photos\iCloud_Export" style="flex:1; min-width:14rem;">
-                <button class="m3-btn tonal" id="btn-pick-dl-dir">Выбрать папку…</button>
-              </div>
-            </div>
-            <div class="between">
-              <span class="muted" id="dl-info">Отметьте нужные файлы галочками или скачайте весь текущий раздел.</span>
-              <button class="m3-btn filled" id="btn-start-download">Подготовить и скачать ▶</button>
-            </div>
-          </div>
+        <div class="copy-alert" role="alert" id="copy-error" hidden>
+          <span></span><button class="m3-btn sm outlined" id="copy-login" data-jump="account">Войти в iCloud</button>
         </div>
+        <dialog id="confirm-download" aria-labelledby="dl-heading">
+          <form method="dialog" class="copy-stack">
+            <h2 class="m3-card-title" id="dl-heading"></h2>
+            <div id="dl-destination" class="muted"></div>
+            <div class="row">
+              <button class="m3-btn tonal" value="cancel" autofocus>Отмена</button>
+              <button class="m3-btn filled" value="start">Скачать</button>
+            </div>
+          </form>
+        </dialog>
       </section>
 
       <!-- ==================== 3. АККАУНТ ==================== -->
       <section class="page" data-panel="account">
-        <div id="acc-connected" class="grid-2" style="display:none;">
-          <div class="m3-card">
+        <span id="auth-announcement" role="status" aria-atomic="true"></span>
+        <div id="acc-connected" class="m3-card simple-card" style="display:none;">
+          <div class="between">
+            <div class="copy-label">
+              <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 20a7 5 0 0 0-14 0M12 3a4 4 0 0 0 0 8 4 4 0 0 0 0-8"/></svg></span>
+              <div><h2 class="m3-card-title" id="acc-email"></h2>
+                <span class="copy-status"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3 3 5-6 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></svg> iCloud подключён</span>
+              </div>
+            </div>
+            <button class="m3-btn sm auth-action" id="btn-logout">
+              <span>Выйти</span><span class="auth-wait">Выходим…</span>
+            </button>
+          </div>
+          <div>
             <div class="between">
-              <h2 class="m3-card-title" id="acc-email"></h2>
-              <span class="m3-chip ok">Сессия активна</span>
+              <strong>Хранилище iCloud</strong>
+              <button class="m3-btn sm auth-action" id="btn-refresh-auth">
+                <span>Обновить</span><span class="auth-wait">Обновляем…</span>
+              </button>
             </div>
             <div id="acc-quota-block"></div>
-            <div class="row">
-              <button class="m3-btn tonal sm" id="btn-refresh-auth">Обновить статус</button>
-              <button class="m3-btn danger sm" id="btn-logout">Выйти</button>
-            </div>
+            <p id="acc-warning" class="copy-alert" role="alert" hidden>Веб-доступ к iCloud Photos не подтверждён.</p>
           </div>
-          <div class="m3-card">
-            <h2 class="m3-card-title">Диагностика доступа</h2>
-            <div class="setting-row"><span class="muted">Веб-доступ iCloud Photos</span><strong id="acc-web-ok"></strong></div>
-            <div class="setting-row"><span class="muted">Срок trust-токена</span><strong id="acc-expires"></strong></div>
-            <div class="setting-row"><span class="muted">Бэкенд-адаптер</span><strong class="mono" id="acc-backend"></strong></div>
+          <div class="between">
+            <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Вход при запуске</span>
+            <span class="muted" id="acc-remember"></span>
           </div>
         </div>
 
         <div id="acc-login" class="m3-card" style="max-width:30rem; display:none;">
           <div>
             <h2 class="m3-card-title">Вход в Apple ID</h2>
-            <p class="m3-subtitle">Прямое соединение с серверами Apple. Пароль никогда не сохраняется на диске.</p>
+            <p class="m3-subtitle">Пароль передаётся напрямую Apple и не сохраняется на диске.</p>
           </div>
           <div class="m3-field"><label for="in-email">Apple ID (Email)</label><input type="email" id="in-email" placeholder="user@icloud.com"></div>
-          <div class="m3-field"><label for="in-pass">Пароль</label><input type="password" id="in-pass" placeholder="••••••••"></div>
-          <div class="row"><button class="m3-btn filled" id="btn-login">Войти в iCloud</button></div>
+          <div class="m3-field"><label for="in-pass">Пароль</label><input type="password" id="in-pass" autocomplete="off" placeholder="••••••••"></div>
+          <label class="remember-login" for="remember-login">
+            <input type="checkbox" id="remember-login" checked>
+            <span>Запомнить меня на этом компьютере
+              <small class="muted" id="remember-hint">При следующем запуске войдём автоматически, если сессия Apple ещё действует.</small>
+            </span>
+          </label>
+          <p class="auth-error" id="login-error" role="alert"></p>
+          <div class="row">
+            <button class="m3-btn filled auth-action" id="btn-login">
+              <span>Войти в iCloud</span><span class="auth-wait">Входим в iCloud…</span>
+            </button>
+          </div>
         </div>
 
         <div id="acc-2fa" class="m3-card" style="max-width:30rem; display:none;">
           <div>
             <h2 class="m3-card-title">Двухфакторная проверка (2FA)</h2>
-            <p class="m3-subtitle">Введите 6-значный код с вашего доверенного устройства Apple.</p>
+            <p class="m3-subtitle" id="delivery-2fa" role="status"></p>
           </div>
-          <div class="m3-field"><label for="in-2fa">Код 2FA</label><input type="text" id="in-2fa" maxlength="6" placeholder="123456" class="mono"></div>
-          <div class="row"><button class="m3-btn filled" id="btn-2fa">Подтвердить код</button></div>
+          <div class="m3-field">
+            <label for="in-2fa">Код 2FA</label>
+            <input type="text" id="in-2fa" inputmode="numeric" autocomplete="one-time-code"
+              maxlength="6" placeholder="6 цифр" class="mono" aria-describedby="delivery-2fa error-2fa">
+          </div>
+          <p class="auth-error" id="error-2fa" role="alert"></p>
+          <div class="row">
+            <button class="m3-btn filled auth-action" id="btn-2fa">
+              <span>Подтвердить код</span><span class="auth-wait">Проверяем код…</span>
+            </button>
+            <button class="m3-btn sm auth-action" id="btn-cancel-2fa">
+              <span>Отменить вход</span><span class="auth-wait">Отменяем…</span>
+            </button>
+          </div>
+          <div class="row">
+            <span class="m3-subtitle">Код не пришёл?</span>
+            <button class="m3-btn tonal sm auth-action" id="btn-resend-2fa">
+              <span>Запросить новый код</span><span class="auth-wait">Запрашиваем код…</span>
+            </button>
+          </div>
         </div>
       </section>
 
       <!-- ==================== 4. НАСТРОЙКИ ==================== -->
       <section class="page" data-panel="settings">
-        <div class="grid-2">
-          <div class="m3-card">
-            <h2 class="m3-card-title">Передача и питание ПК</h2>
-            <div class="setting-row">
-              <div><strong>Не давать ПК засыпать</strong><div class="muted" style="font-size:0.82rem;">Удерживает Windows/macOS от сна во время передачи</div></div>
-              <label class="m3-switch"><input type="checkbox" id="set-sleep"><span class="m3-switch-track"></span></label>
-            </div>
-            <div class="setting-row">
-              <div><strong>Потоков одновременно</strong><div class="muted" style="font-size:0.82rem;">Рекомендуется 1 для стабильности Apple API</div></div>
-              <select id="set-conc" style="width:6.5rem;"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
-            </div>
-            <div class="setting-row">
-              <div><strong>Общий лимит скорости (МиБ/с)</strong><div class="muted" style="font-size:0.82rem;">На все передачи вместе. Оставьте пустым для работы без ограничения.</div></div>
-              <input type="number" id="set-speed" min="0.5" max="1000" step="any" placeholder="Нет" style="width:7.5rem;">
-            </div>
-            <div class="setting-row">
-              <div><strong>Пары Live Photos</strong><div class="muted" style="font-size:0.82rem;">При скачивании сохраняются фото и MOV. «Только фото» действует в обе стороны. При отправке iCloud может показать два отдельных файла.</div></div>
-              <select id="set-live" style="width:12rem;">
-                <option value="pair">Вместе в очереди</option>
-                <option value="still_only">Только фото</option>
-                <option value="separate">Отдельными файлами</option>
-              </select>
-            </div>
-            <div class="setting-row">
-              <div>
-                <strong>Тема оформления</strong>
-                <div class="muted" id="theme-active-hint" style="font-size:0.82rem;">По умолчанию: авто по теме системы</div>
-              </div>
-              <div class="m3-seg" id="set-theme-seg" role="radiogroup" aria-label="Тема оформления">
-                <button type="button" class="active" data-theme-opt="system">Авто</button>
-                <button type="button" data-theme-opt="light">Светлая</button>
-                <button type="button" data-theme-opt="dark">Тёмная</button>
-              </div>
-            </div>
-            <div class="setting-row">
-              <div>
-                <strong>Размер шрифта и масштаб (4K)</strong>
-                <div class="muted" style="font-size:0.82rem;">Регулирует размер текста и элементов (90% – 150%)</div>
-              </div>
-              <div class="m3-seg" aria-label="Размер шрифта и масштаб интерфейса">
-                <button type="button" id="scale-dec" title="Уменьшить шрифт">A−</button>
-                <button type="button" id="scale-cur" title="Сбросить масштаб до 100%">100%</button>
-                <button type="button" id="scale-inc" title="Увеличить шрифт">A+</button>
-              </div>
-            </div>
-            <div class="row"><button class="m3-btn filled" id="btn-save-settings">Сохранить настройки</button></div>
-          </div>
-
-          <div class="m3-card">
+        <div>
+          <h2 class="group-title">Оформление</h2>
+          <div class="m3-card simple-card">
             <div class="between">
-              <h2 class="m3-card-title">Контроль диска (Remote Drive)</h2>
-              <span class="m3-chip ok" id="diag-db-badge"></span>
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4 8.7 8.7 0 1 0 20 14z"/></svg> Тема</span>
+              <div class="m3-seg" id="set-theme-seg" role="group" aria-label="Тема оформления">
+                <button data-theme-opt="system">Авто</button>
+                <button data-theme-opt="light">Светлая</button>
+                <button data-theme-opt="dark">Тёмная</button>
+              </div>
             </div>
-            <div class="setting-row"><span class="muted">БД состояния (state.sqlite WAL)</span><strong class="mono" id="diag-db"></strong></div>
-            <div class="setting-row"><span class="muted">Временные копии при загрузке</span><strong class="mono" style="color:var(--md-sys-color-tertiary);">0 Б</strong></div>
-            <div class="setting-row"><span class="muted">Дисковый кэш миниатюр</span><strong class="mono" style="color:var(--md-sys-color-tertiary);">0 Б (отключён)</strong></div>
-            <div class="setting-row"><span class="muted">Папка логов</span><span class="mono muted" id="diag-logs" style="font-size:0.78rem; word-break:break-all;"></span></div>
+            <div class="between">
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l6-15 6 15M6 14h8m3-1h5m-2.5-2.5v5"/></svg> Масштаб</span>
+              <div class="m3-seg" role="group" aria-label="Размер шрифта и масштаб интерфейса">
+                <button id="scale-dec" title="Уменьшить шрифт">−</button>
+                <button id="scale-cur" title="Сбросить масштаб до 100%">100%</button>
+                <button id="scale-inc" title="Увеличить шрифт">+</button>
+              </div>
+            </div>
           </div>
         </div>
-
-        <!-- ==================== ОБНОВЛЕНИЯ ИЗ GITHUB ==================== -->
-        <div class="m3-card">
-          <div class="between">
-            <div>
-              <h2 class="m3-card-title">Обновления из GitHub Releases</h2>
-              <p class="m3-subtitle" id="upd-settings-sub">Проверка новых версий с верификацией SHA-256 и автоперезапуском</p>
+        <div>
+          <h2 class="group-title">Копирование</h2>
+          <div class="m3-card simple-card">
+            <div class="between">
+              <label for="set-sleep" class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3M8 20h8"/></svg> Не давать компьютеру засыпать при копировании</label>
+              <label class="m3-switch"><input type="checkbox" id="set-sleep" aria-label="Не давать компьютеру засыпать" disabled><span class="m3-switch-track"></span></label>
             </div>
-            <span class="m3-chip neutral" id="upd-status-chip">Версия …</span>
-          </div>
-
-          <div class="grid-2">
-            <div>
-              <div class="setting-row">
-                <div><strong>Проверять обновления при запуске</strong><div class="muted" style="font-size:0.82rem;">Показывает баннер при выходе нового релиза</div></div>
-                <label class="m3-switch"><input type="checkbox" id="set-auto-check"><span class="m3-switch-track"></span></label>
-              </div>
-              <div class="setting-row">
-                <div><strong>Автообновление</strong><div class="muted" style="font-size:0.82rem;">Автоматически скачивает, проверяет SHA-256 и перезапускает (если нет активной передачи)</div></div>
-                <label class="m3-switch"><input type="checkbox" id="set-auto-install"><span class="m3-switch-track"></span></label>
-              </div>
-              <div class="row" style="margin-top:0.85rem;">
-                <button class="m3-btn tonal sm" id="btn-upd-check">Проверить сейчас</button>
-                <button class="m3-btn filled sm" id="btn-upd-install-set" style="display:none;">Установить обновление</button>
-              </div>
-            </div>
-
-            <div>
-              <div class="m3-field">
-                <label for="in-gh-token">GitHub токен (для приватного репо · <code>Contents: Read-only</code>)</label>
-                <div class="row">
-                  <input type="password" id="in-gh-token" placeholder="github_pat_…" style="flex:1; min-width:11rem;">
-                  <button class="m3-btn tonal sm" id="btn-save-gh-token">Сохранить</button>
-                  <button class="m3-btn sm" id="btn-clear-gh-token">Удалить</button>
+            <details class="disclosure" id="copy-options">
+              <summary><span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> Параметры копирования</span></summary>
+              <div class="inset">
+                <div class="between"><label for="up-check-remote">Проверять копии по каталогу iCloud</label>
+                  <label class="m3-switch"><input type="checkbox" id="up-check-remote" aria-label="Проверять копии в iCloud" disabled><span class="m3-switch-track"></span></label>
+                </div>
+                <div class="between"><label for="set-conc">Одновременные передачи</label>
+                  <select id="set-conc" disabled><option>1</option><option>2</option><option>3</option></select>
+                </div>
+                <div class="between"><label for="set-speed">Скорость, МиБ/с</label>
+                  <input type="number" id="set-speed" min="0.5" max="1000" step="any" placeholder="Без лимита" disabled>
+                </div>
+                <div class="between"><label for="set-live">Live Photos</label>
+                  <select id="set-live" disabled>
+                    <option value="pair">Фото и видео вместе</option>
+                    <option value="still_only">Только фото</option>
+                    <option value="separate">Отдельными файлами</option>
+                  </select>
                 </div>
               </div>
-              <div class="muted" id="upd-token-hint" style="font-size:0.82rem; margin-top:0.5rem;">Хранится в Windows Credential Manager, не сохраняется в открытом виде.</div>
+            </details>
+          </div>
+        </div>
+        <div>
+          <h2 class="group-title">Приложение</h2>
+          <div class="m3-card simple-card">
+            <details class="disclosure" id="upd-settings" hidden>
+              <summary><span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> Обновления</span>
+                <span class="m3-chip neutral" id="upd-status-chip"></span>
+              </summary>
+              <div class="inset">
+                <div class="between"><label for="set-auto-check">Проверять при запуске</label>
+                  <label class="m3-switch"><input type="checkbox" id="set-auto-check" aria-label="Проверять обновления при запуске" disabled><span class="m3-switch-track"></span></label>
+                </div>
+                <div class="between"><label for="set-auto-install">Устанавливать и перезапускать автоматически</label>
+                  <label class="m3-switch"><input type="checkbox" id="set-auto-install" aria-label="Устанавливать обновления автоматически" disabled><span class="m3-switch-track"></span></label>
+                </div>
+                <div class="copy-stack">
+                  <div class="muted" id="upd-settings-sub"></div>
+                  <div class="row">
+                    <button class="m3-btn tonal sm" id="btn-upd-check">Проверить сейчас</button>
+                    <button class="m3-btn filled sm" id="btn-upd-install-set" style="display:none;">Установить обновление</button>
+                  </div>
+                  <details class="disclosure compact">
+                    <summary>Доступ к GitHub</summary>
+                    <div class="row copy-path">
+                      <input type="password" id="in-gh-token" placeholder="Токен GitHub" aria-label="Токен GitHub" autocomplete="off">
+                      <button class="m3-btn tonal sm" id="btn-save-gh-token">Сохранить</button>
+                      <button class="m3-btn sm" id="btn-clear-gh-token">Удалить токен</button>
+                    </div>
+                    <div class="muted" id="upd-token-hint"></div>
+                  </details>
+                </div>
+              </div>
+            </details>
+            <details class="disclosure" id="install-settings" hidden>
+              <summary><span class="copy-label" id="windows-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3M8 20h8"/></svg> <span>Установка в Windows</span></span></summary>
+              <div id="install-slot"></div>
+            </details>
+            <div class="between">
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4M3 7h3m-3 5h3m-3 5h3"/></svg> Диагностика</span>
+              <button class="m3-btn tonal sm" data-jump="journal">Посмотреть журнал</button>
             </div>
           </div>
+        </div>
+        <p id="settings-feedback" role="status"></p>
+      </section>
+
+      <section class="page" data-panel="journal">
+        <div class="between">
+          <button class="m3-btn sm" data-jump="settings"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg> Настройки</button>
+          <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Личные данные скрыты</span>
+        </div>
+        <div class="m3-card simple-card">
+          <div class="row copy-filter">
+            <input type="search" id="log-search" aria-label="Поиск по журналу" placeholder="Поиск по журналу">
+            <select id="log-filter" aria-label="Уровень событий">
+              <option value="">Все события</option><option value="warning">Предупреждения</option><option value="error">Ошибки</option>
+            </select>
+            <button class="m3-btn sm" id="log-refresh"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> Обновить</button>
+          </div>
+          <div id="log-notice" class="muted" role="status" hidden></div>
+          <div id="log-entries"></div>
         </div>
       </section>
 
@@ -1352,10 +1604,11 @@
 <script>
 const TOKEN = "__LLLARGE_SESSION_TOKEN__";
 const PAGE_TITLES = {
-  jobs: "Задачи переноса",
-  new: "Новая задача",
-  account: "Аккаунт iCloud",
+  jobs: "Задачи",
+  new: "Копирование",
+  account: "Аккаунт",
   settings: "Настройки",
+  journal: "Журнал",
 };
 const state = {
   jobs: [],
@@ -1365,7 +1618,7 @@ const state = {
   dlFilter: { album: null, year: null, media_type: null },
   dlOffset: 0,
   itemOffset: 0,
-  selectedRemoteIds: new Set(),
+  selectedRemoteIds: new Map(),
   theme: localStorage.getItem("lllarge_theme") || "system",
   uiScale: parseInt(localStorage.getItem("lllarge_scale") || "100", 10),
 };
@@ -1392,18 +1645,11 @@ function applyThemeAndScale() {
   const toggleBtn = document.getElementById("btn-theme-toggle");
   if (toggleBtn) toggleBtn.title = `Тема: ${THEME_LABELS[state.theme]} (нажмите для смены)`;
 
-  // Sync Settings segmented control & live status hint
+  // Sync Settings segmented control
   document.querySelectorAll("#set-theme-seg button").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.themeOpt === state.theme);
+    btn.setAttribute("aria-pressed", String(btn.dataset.themeOpt === state.theme));
   });
-  const hint = document.getElementById("theme-active-hint");
-  if (hint) {
-    const resolvedDark = state.theme === "dark" || (state.theme === "system" && osDarkMedia.matches);
-    const activeName = resolvedDark ? "Тёмная" : "Светлая";
-    hint.textContent = state.theme === "system"
-      ? `Авто по системе · сейчас активна: ${activeName}`
-      : `Выбрана вручную: ${activeName}`;
-  }
 
   localStorage.setItem("lllarge_theme", state.theme);
   localStorage.setItem("lllarge_scale", String(clamped));
@@ -1461,29 +1707,29 @@ async function api(path, opts = {}) {
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;
     try { const d = await r.json(); msg = d.detail || msg; } catch {}
-    throw new Error(msg);
+    throw Object.assign(new Error(typeof msg === "string" ? msg : "Проверьте введённые данные"), {status: r.status});
   }
   return r.json();
 }
 
 function openPage(name) {
-  document.querySelectorAll(".m3-nav-btn").forEach(b => b.classList.toggle("active", b.dataset.page === name));
+  const navPage = name === "journal" ? "settings" : name;
+  document.querySelectorAll(".m3-nav-btn").forEach(b => b.classList.toggle("active", b.dataset.page === navPage));
+  document.querySelector(".m3-scroll-area").scrollTop = 0;
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.dataset.panel === name));
   document.getElementById("topbar-title").textContent = PAGE_TITLES[name] || "lllarge";
+  renderInstallation();
   if (name === "jobs") refreshJobs();
   if (name === "account") refreshAuth();
   if (name === "settings") refreshSettings();
+  if (name === "journal") refreshJournal();
 }
 document.querySelectorAll(".m3-nav-btn").forEach(b => b.addEventListener("click", () => openPage(b.dataset.page)));
 document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => openPage(b.dataset.jump)));
 
-// Quick Top Bar Scale & Theme Controls
-async function persistDisplayPrefs() {
+function persistDisplayPrefs() {
   applyThemeAndScale();
-  try {
-    const cur = await api("/api/settings");
-    await api("/api/settings", { method: "PUT", body: { ...cur, theme: state.theme, ui_scale: state.uiScale } });
-  } catch {}
+  savePreference({theme: state.theme, ui_scale: state.uiScale});
 }
 document.getElementById("scale-dec").addEventListener("click", () => { state.uiScale = Math.max(90, state.uiScale - 10); persistDisplayPrefs(); });
 document.getElementById("scale-cur").addEventListener("click", () => { state.uiScale = 100; persistDisplayPrefs(); });
@@ -1502,8 +1748,56 @@ document.querySelectorAll("#set-theme-seg button").forEach(btn => {
   });
 });
 
-async function refreshAuth() {
+const codeInput = document.getElementById("in-2fa");
+const emailInput = document.getElementById("in-email");
+const passwordInput = document.getElementById("in-pass");
+const rememberLogin = document.getElementById("remember-login");
+function updateRememberHint() {
+  document.getElementById("remember-hint").textContent = rememberLogin.checked
+    ? "При следующем запуске войдём автоматически, если сессия Apple ещё действует."
+    : "После закрытия приложения потребуется войти заново.";
+}
+rememberLogin.addEventListener("change", updateRememberHint);
+const codeError = document.getElementById("error-2fa");
+const loginError = document.getElementById("login-error");
+const resendButton = document.getElementById("btn-resend-2fa");
+const authAnnouncement = document.getElementById("auth-announcement");
+const authButtons = document.querySelectorAll(".auth-action");
+let authRequest = 0, authBusy = false, canVerify = false, retryAt = 0, retryTimer, copyAccount;
+
+function updateAuthControls() {
+  clearTimeout(retryTimer);
+  const seconds = Math.max(0, Math.ceil((retryAt - performance.now()) / 1000));
+  authButtons.forEach(button => { button.disabled = authBusy; });
+  resendButton.firstElementChild.textContent = seconds ? `Повторить через ${seconds} с` : "Запросить новый код";
+  resendButton.disabled = authBusy || seconds > 0;
+  codeInput.disabled = authBusy || !canVerify;
+  document.getElementById("btn-2fa").disabled = codeInput.disabled;
+  emailInput.disabled = passwordInput.disabled = rememberLogin.disabled = authBusy;
+  if (seconds) retryTimer = setTimeout(updateAuthControls, 1000);
+}
+
+async function loadAuthStatus() {
+  const request = ++authRequest;
   const a = await api("/api/auth/status");
+  if (request === authRequest) renderAuth(a);
+}
+
+function refreshAuth() {
+  // An auth_updated event can arrive before the corresponding POST response.
+  if (!authBusy) loadAuthStatus().catch(() => toast("Не удалось обновить статус входа."));
+}
+
+function renderAuth(a) {
+  ++authRequest;
+  const account = a.authenticated ? a.account_hint || a.backend_name : null;
+  if (copyAccount !== undefined && account !== copyAccount) clearCopySelection();
+  copyAccount = account;
+  document.getElementById("copy-signin").hidden = a.authenticated;
+  canVerify = a.requires_2fa && !!a.two_factor_delivery;
+  retryAt = performance.now() + (a.two_factor_retry_after || 0) * 1000;
+  if (!canVerify) codeInput.value = "";
+  updateAuthControls();
   const dot = document.getElementById("top-dot");
   const ddot = document.getElementById("drawer-dot");
   const txt = document.getElementById("top-status");
@@ -1513,32 +1807,40 @@ async function refreshAuth() {
   if (a.authenticated) {
     dot.className = "status-dot";
     ddot.className = "status-dot";
-    txt.textContent = a.backend_name === "mock" ? "Деморежим" :
-      (a.quota ? `iCloud · ${fmtBytes(a.quota.available_bytes)}` : "iCloud подключён");
+    txt.textContent = a.backend_name === "mock" ? "Деморежим" : "iCloud";
     document.getElementById("acc-connected").style.display = "grid";
     document.getElementById("acc-login").style.display = "none";
     document.getElementById("acc-2fa").style.display = "none";
     document.getElementById("acc-email").textContent = a.account_hint || "Apple ID";
-    document.getElementById("acc-web-ok").textContent = a.web_access_ok ? "Активен ✓" : "Не подтверждён";
-    document.getElementById("acc-expires").textContent = a.session_expires_at ? a.session_expires_at.slice(0, 10) : "—";
-    document.getElementById("acc-backend").textContent = a.backend_name;
+    document.getElementById("acc-warning").hidden = a.web_access_ok !== false;
+    document.getElementById("acc-remember").textContent = a.backend_name === "mock"
+      ? "Деморежим" : a.remember ? "Автоматически" : "Только до закрытия";
     if (a.quota && a.quota.total_bytes > 0) {
       const pct = Math.min(100, Math.round((a.quota.used_bytes / a.quota.total_bytes) * 100));
       dbar.style.width = `${pct}%`;
       dtxt.textContent = `Свободно ${fmtBytes(a.quota.available_bytes)} из ${fmtBytes(a.quota.total_bytes)}`;
       document.getElementById("acc-quota-block").innerHTML = `
-        <div class="between" style="font-size:0.875rem;"><span>Хранилище iCloud</span><strong class="mono">${fmtBytes(a.quota.used_bytes)} / ${fmtBytes(a.quota.total_bytes)}</strong></div>
         <div class="m3-progress" style="margin:0.45rem 0;"><div class="m3-progress-bar ok" style="width:${pct}%;"></div></div>
-        <div class="muted" style="font-size:0.82rem;">Свободно ${fmtBytes(a.quota.available_bytes)}</div>`;
+        <div class="muted"><strong>${fmtBytes(a.quota.available_bytes)} свободно</strong> из ${fmtBytes(a.quota.total_bytes)}</div>`;
     } else {
       dbar.style.width = "0%";
-      dtxt.textContent = a.account_hint || "Сессия активна";
+      dtxt.textContent = "Место не проверено";
+      document.getElementById("acc-quota-block").textContent = "Не удалось узнать свободное место.";
     }
   } else if (a.requires_2fa) {
     dot.className = "status-dot warn";
     ddot.className = "status-dot warn";
     txt.textContent = "Требуется 2FA";
-    dtxt.textContent = "Ожидается код 2FA";
+    dtxt.textContent = canVerify ? "Ожидается код 2FA" : "Запросите новый код";
+    dbar.style.width = "0%";
+    const tips = {
+      trusted_device: "Проверьте уведомление на доверенном устройстве Apple. Если это ваш вход, нажмите «Разрешить» и введите код из 6 цифр.",
+      sms: "Код запрошен по SMS на доверенный номер. Проверьте «Сообщения», в том числе раздел «Неизвестные отправители».",
+      unknown: "Проверьте уведомления на доверенных устройствах Apple и SMS на доверенном номере.",
+      mock: "Деморежим. Уведомления и SMS не отправляются. Введите любые 6 цифр.",
+    };
+    document.getElementById("delivery-2fa").textContent = tips[a.two_factor_delivery]
+      || "Запросите новый код или отмените вход и попробуйте заново.";
     document.getElementById("acc-connected").style.display = "none";
     document.getElementById("acc-login").style.display = "none";
     document.getElementById("acc-2fa").style.display = "flex";
@@ -1554,426 +1856,932 @@ async function refreshAuth() {
   }
 }
 
-document.getElementById("btn-login").addEventListener("click", async () => {
-  try {
-    await api("/api/auth/login", { method: "POST", body: {
-      apple_id: document.getElementById("in-email").value.trim(),
-      password: document.getElementById("in-pass").value,
-    }});
-    document.getElementById("in-pass").value = "";
-    await refreshAuth();
-    toast("Запрос авторизации выполнен");
-  } catch (e) { toast(e.message); }
-});
-
-document.getElementById("btn-2fa").addEventListener("click", async () => {
-  try {
-    const res = await api("/api/auth/2fa", { method: "POST", body: { code: document.getElementById("in-2fa").value.trim() }});
-    document.getElementById("in-2fa").value = "";
-    await refreshAuth();
-    toast(res.resumed_jobs.length ? "2FA подтверждён, задачи продолжены" : "Вход выполнен ✓");
-  } catch (e) { toast(e.message); }
-});
-
-document.getElementById("btn-logout").addEventListener("click", async () => {
-  await api("/api/auth/logout", { method: "POST" });
-  await refreshAuth();
-  toast("Сессия завершена");
-});
-document.getElementById("btn-refresh-auth").addEventListener("click", refreshAuth);
-
-function statusChip(st, failed) {
-  if (st === "completed" && failed) return `<span class="m3-chip err">Ошибок: ${failed}</span>`;
-  const map = {
-    running: ["info", "В работе"],
-    paused: ["warn", "На паузе"],
-    paused_auth: ["err", "Нужен 2FA"],
-    completed: ["ok", "Завершена ✓"],
-    ready: ["neutral", "Готова"],
-    cancelled: ["neutral", "Отменена"],
-    scanning: ["info", "Анализ…"],
+function showAuthWait(button) {
+  button.setAttribute("aria-busy", "true");
+  authAnnouncement.textContent = button.querySelector(".auth-wait").textContent;
+  const started = performance.now();
+  const elapsed = document.createElement("p");
+  elapsed.className = "auth-elapsed muted";
+  elapsed.setAttribute("aria-hidden", "true");
+  const timer = setInterval(() => {
+    const seconds = Math.floor((performance.now() - started) / 1000);
+    if (seconds < 5) return;
+    elapsed.textContent = `Ждём ответа · ${seconds} с`;
+    if (!elapsed.isConnected) button.closest(".m3-card").append(elapsed);
+  }, 1000);
+  return () => {
+    clearInterval(timer);
+    elapsed.remove();
+    button.removeAttribute("aria-busy");
+    authAnnouncement.textContent = "";
   };
-  const [cls, label] = map[st] || ["neutral", st];
-  return `<span class="m3-chip ${cls}">${label}</span>`;
 }
 
-let jobsRequest = 0;
+function onAuthAction(id, errorBox, action) {
+  const button = document.getElementById(id);
+  button.addEventListener("click", async () => {
+    if (authBusy || button.disabled) return;
+    loginError.textContent = codeError.textContent = "";
+    if (id === "btn-2fa" && !/^[0-9]{6}$/.test(codeInput.value.trim())) {
+      codeError.textContent = "Введите шесть цифр кода.";
+      codeInput.focus();
+      return;
+    }
+    ++authRequest; // Ignore older status reads while this action owns the form.
+    authBusy = true;
+    const stopWait = showAuthWait(button);
+    updateAuthControls();
+    try {
+      await action();
+    } catch (e) {
+      const message = e instanceof TypeError ? "Нет ответа от приложения. Попробуйте ещё раз." : e.message;
+      if (errorBox) errorBox.textContent = message;
+      else toast(message);
+      // A failed verification or resend may have invalidated the current code.
+      if (errorBox === codeError) await loadAuthStatus().catch(() => {});
+    } finally {
+      stopWait();
+      authBusy = false;
+      updateAuthControls();
+      if (canVerify) codeInput.focus();
+      else if (loginError.textContent) passwordInput.focus();
+    }
+  });
+}
+
+onAuthAction("btn-login", loginError, async () => {
+  try {
+    const result = await api("/api/auth/login", { method: "POST", body: {
+      apple_id: emailInput.value.trim(),
+      password: passwordInput.value,
+      remember: rememberLogin.checked,
+    }});
+    renderAuth(result);
+  } finally {
+    passwordInput.value = "";
+  }
+});
+
+onAuthAction("btn-resend-2fa", codeError, async () => {
+  codeInput.value = "";
+  const a = await api("/api/auth/2fa/resend", { method: "POST" });
+  renderAuth(a);
+  if (a.backend_name !== "mock") toast("Новый код запрошен");
+});
+
+async function endSession() {
+  await api("/api/auth/logout", { method: "POST" });
+  await loadAuthStatus();
+}
+
+onAuthAction("btn-cancel-2fa", codeError, endSession);
+onAuthAction("btn-2fa", codeError, async () => {
+  const code = codeInput.value.trim();
+  codeInput.value = "";
+  const res = await api("/api/auth/2fa", { method: "POST", body: { code }});
+  renderAuth(res.auth);
+  if (res.auth.authenticated) toast(res.resumed_jobs.length ? "2FA подтверждён, задачи продолжены" : "Вход выполнен ✓");
+});
+onAuthAction("btn-logout", null, async () => {
+  await endSession();
+  toast("Сессия завершена");
+});
+onAuthAction("btn-refresh-auth", null, loadAuthStatus);
+for (const [input, id] of [[passwordInput, "btn-login"], [codeInput, "btn-2fa"]]) {
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.repeat && !event.isComposing) document.getElementById(id).click();
+  });
+}
+
+function statusChip(st, failed) {
+  const [cls, label] = failed ? ["err", `Ошибок: ${failed}`] : jdStatuses[st] || ["neutral", "Ожидание"];
+  return `<span class="m3-chip ${cls}">${escapeHtml(label)}</span>`;
+}
+
+const jdStatuses = {
+  draft: ["neutral", "Черновик"], scanning: ["info", "Проверка…"], ready: ["neutral", "К запуску"],
+  running: ["info", "В работе"], paused: ["warn", "На паузе"], paused_auth: ["err", "Нужен вход"],
+  completed: ["ok", "Готово"], cancelled: ["neutral", "Отменено"],
+  discovered: ["neutral", "Найдено"], queued: ["neutral", "В очереди"], in_progress: ["info", "Копирование"],
+  verifying: ["info", "Проверка"], retry_wait: ["warn", "Ждёт повтора"],
+  skipped: ["neutral", "Пропущено"], failed: ["err", "Ошибка"],
+};
+const jdSkipReasons = {
+  in_batch_duplicate: "Повтор в подборке", already_uploaded_local: "Ранее загружено",
+  already_in_icloud: "Есть в iCloud", already_exists_local: "Есть на компьютере",
+};
+const jd = id => document.getElementById(id);
+const jdSelected = () => state.jobs.find(j => j.id === state.selectedJobId);
+const jdPlurals = new Intl.PluralRules("ru");
+function jdFiles(n, genitive = false) {
+  const plural = jdPlurals.select(n);
+  const word = genitive ? (plural === "one" ? "файла" : "файлов")
+    : {one: "файл", few: "файла", many: "файлов"}[plural];
+  return `${n} ${word}`;
+}
+function jdTitle(job) {
+  const upload = job.direction === "upload";
+  const root = upload ? job.source_root : job.target_root;
+  const name = root.split(/[\\/]/).filter(Boolean).pop() || "Компьютер";
+  const multiple = name.match(/^(\d+) selected paths$/);
+  const local = multiple ? `Выбрано: ${multiple[1]}` : name;
+  return upload ? `${local} → iCloud` : `iCloud → ${local}`;
+}
+
+let jobsRequest = 0, itemRequest = 0;
 function selectJob(id) {
   ++jobsRequest;
-  ++itemRequest;
   state.selectedJobId = id;
-  state.itemOffset = 0;
-  state.subtab = "queue";
-  document.querySelectorAll("#jd-subtabs button").forEach(b => b.classList.toggle("active", b.dataset.sub === "queue"));
-  document.getElementById("jd-search").value = "";
-  document.getElementById("job-detail-panel").style.display = "none";
-  document.getElementById("jd-activity-text").textContent = "Загрузка очереди…";
-  document.getElementById("jd-cancel-box").classList.remove("open");
-  document.getElementById("jd-tbody").replaceChildren();
-  document.getElementById("jd-pages").replaceChildren();
+  jd("job-detail-panel").hidden = true;
+  jd("jd-files").open = false;
+  jd("jd-cancel-box").classList.remove("open");
+  jdMenu(false);
+  jdSetTab("queue");
 }
 async function refreshJobs() {
   const request = ++jobsRequest;
-  const data = await api("/api/jobs");
+  let data;
+  try {
+    data = await api("/api/jobs");
+  } catch {
+    if (request === jobsRequest) toast("Не удалось обновить задачи. Откройте «Задачи» ещё раз.");
+    return;
+  }
   if (request !== jobsRequest) return;
   state.jobs = data.jobs;
-  document.getElementById("nav-jobs-count").textContent = String(state.jobs.length);
-  const list = document.getElementById("jobs-list");
-  if (!state.jobs.length) {
-    list.innerHTML = "";
-    document.getElementById("job-detail-panel").style.display = "none";
-    document.getElementById("jobs-empty").style.display = "flex";
-    return;
+  jd("nav-jobs-count").textContent = String(state.jobs.length);
+  jd("jobs-empty").hidden = state.jobs.length !== 0;
+  if (!jdSelected()) selectJob(state.jobs[0]?.id ?? null);
+  const list = jd("jobs-list");
+  list.hidden = state.jobs.length < 2;
+  if (list.hidden) {
+    list.replaceChildren();
+  } else {
+    const focus = document.activeElement?.dataset.jid;
+    list.innerHTML = state.jobs.map(j => {
+      const active = j.id === state.selectedJobId;
+      const time = new Date(j.created_at).toLocaleString("ru", {dateStyle: "short", timeStyle: "short"});
+      const path = j.direction === "upload" ? j.source_root : j.target_root;
+      return `<button class="job-card ${active ? "selected" : ""}" aria-pressed="${active}" data-jid="${escapeHtml(j.id)}">
+        <span class="job-title" title="${escapeHtml(path)}">${escapeHtml(jdTitle(j))}</span>${statusChip(j.status, j.failed_items)}
+        <span class="muted">${time}</span><span class="muted">${j.completed_items} из ${j.total_items - j.skipped_items}</span>
+      </button>`;
+    }).join("");
+    if (focus) Array.from(list.children).find(b => b.dataset.jid === focus)?.focus({preventScroll: true});
   }
-  document.getElementById("jobs-empty").style.display = "none";
-  if (!state.selectedJobId || !state.jobs.some(j => j.id === state.selectedJobId)) {
-    selectJob(state.jobs[0].id);
-  }
-  list.innerHTML = state.jobs.map(j => {
-    const targetCnt = j.total_items - j.skipped_items;
-    const pct = targetCnt ? Math.min(100, Math.round((j.completed_items / targetCnt) * 100)) : 100;
-    return `<button class="job-card ${j.id === state.selectedJobId ? "selected" : ""}" data-jid="${j.id}">
-      <div class="between">${statusChip(j.status, j.failed_items)}<span class="mono muted">#${j.id}</span></div>
-      <div class="job-title">${j.direction === "upload" ? "↑" : "↓"} ${escapeHtml(j.source_root)}</div>
-      <div class="between muted" style="font-size:0.82rem;"><span>${j.completed_items} / ${j.total_items - j.skipped_items} (${pct}%)</span><span>${fmtBytes(j.transfer_bytes)}</span></div>
-    </button>`;
-  }).join("");
-  list.querySelectorAll("[data-jid]").forEach(el => el.addEventListener("click", () => {
-    selectJob(el.dataset.jid);
-    refreshJobs();
-  }));
-  renderSelectedJob();
+  if (state.jobs.length) renderSelectedJob();
+  else jd("job-detail-panel").hidden = true;
 }
 
-async function renderSelectedJob() {
-  const j = state.jobs.find(x => x.id === state.selectedJobId);
+jd("jobs-list").addEventListener("click", event => {
+  const button = event.target.closest("[data-jid]");
+  if (!button || button.dataset.jid === state.selectedJobId) return;
+  selectJob(button.dataset.jid);
+  refreshJobs();
+});
+
+function jdProgress(pct, bytes, total) {
+  jd("jd-percent").textContent = pct === null ? "—" : `${pct}%`;
+  jd("jd-prog-right").textContent = pct === null ? "" : `${fmtBytes(bytes)} из ${fmtBytes(total)}`;
+  jd("jd-progress").hidden = pct === null;
+  jd("jd-progress").setAttribute("aria-valuenow", pct || 0);
+  jd("jd-prog-fill").style.width = `${pct || 0}%`;
+}
+
+function jdActivity(name, bytes, total) {
+  const node = jd("jd-activity-text");
+  node.hidden = !name;
+  node.textContent = name || "";
+  node.title = total ? `${fmtBytes(bytes)} из ${fmtBytes(total)}` : "";
+  // Для одного большого файла показываем ход копирования до подтверждения результата.
+  const j = jdSelected();
+  if (name && total && j.total_items - j.skipped_items === 1 && !j.completed_items) {
+    jdProgress(Math.min(99, Math.floor(100 * bytes / total)), bytes, total);
+  }
+}
+
+function renderSelectedJob() {
+  const j = jdSelected();
   if (!j) return;
-  document.getElementById("job-detail-panel").style.display = "flex";
-  document.getElementById("jd-title").textContent = `${j.source_root} → ${j.target_root}`;
-  document.getElementById("jd-meta").textContent = `Задача #${j.id} · Статус: ${j.status} · Пропущено дублей: ${j.skipped_items} · Карантин: ${j.failed_items}`;
-
-  const toTransfer = Math.max(0, j.total_items - j.skipped_items);
-  const pct = toTransfer > 0 ? Math.min(100, (j.completed_items / toTransfer) * 100) : 100;
-  document.getElementById("jd-prog-left").innerHTML = `<strong>${pct.toFixed(1)}%</strong> · ${j.completed_items} из ${toTransfer}`;
-  document.getElementById("jd-prog-right").textContent = `${fmtBytes(j.transferred_bytes)} / ${fmtBytes(j.transfer_bytes)}`;
-  document.getElementById("jd-prog-fill").style.width = `${pct}%`;
-
-  const btn = document.getElementById("jd-toggle-btn");
-  const doneLabel = j.failed_items ? "Завершена с ошибками" : "Завершена ✓";
-  btn.textContent = j.status === "running" ? "Пауза" : (j.status === "completed" ? doneLabel : "Запустить ▶");
-  btn.disabled = ["completed", "cancelled", "scanning"].includes(j.status);
-
+  const upload = j.direction === "upload", running = j.status === "running";
+  const copying = upload ? "Загрузка" : "Скачивание";
+  const done = j.status === "completed", cancelled = j.status === "cancelled";
   const rt = j.runtime || {};
-  document.getElementById("jd-offline-banner").style.display = rt.network_state === "offline" ? "flex" : "none";
-  document.getElementById("jd-auth-banner").style.display = j.status === "paused_auth" ? "flex" : "none";
-  if (j.status === "completed") {
-    await renderJobItems();
-    if (state.selectedJobId !== j.id || !state.jobs.includes(j)) return;
-  }
-  document.getElementById("jd-activity-text").textContent = j.status === "running" && rt.current_file
-    ? `Передача: ${rt.current_file} (${fmtBytes(rt.current_file_bytes || 0)} / ${fmtBytes(rt.current_file_total || 0)})`
-    : (j.status === "completed" ? (j.failed_items ? `Не перенесено: ${j.failed_items}. Откройте «Карантин ошибок».` : "Передача успешно завершена") : "Ожидание запуска или на паузе");
+  const total = Math.max(0, j.total_items - j.skipped_items);
+  const remaining = Math.max(0, total - j.completed_items - j.failed_items);
+  const pct = total ? Math.min(100, Math.floor(100 * j.completed_items / total)) : null;
+  jd("job-detail-panel").hidden = false;
+  jd("jd-arrow").setAttribute("d", upload ? "M12 15V4m-5 5 5-5 5 5" : "M12 4v11m-5-5 5 5 5-5");
+  jd("jd-title").textContent = jdTitle(j);
+  jd("jd-title").title = upload ? j.source_root : j.target_root;
+  jd("jd-meta").textContent = running ? copying
+    : done && j.failed_items ? "Завершено с ошибками" : jdStatuses[j.status]?.[1] || copying;
+  jd("jd-prog-left").textContent = !total && j.skipped_items ? "Только дубли" : `${j.completed_items} из ${jdFiles(total, true)}`;
+  jdProgress(pct, j.transferred_bytes, j.transfer_bytes);
+  jdActivity(running && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
+  jd("jd-remaining").textContent = cancelled ? "" : remaining ? `Осталось ${remaining}` : jdFiles(j.total_items);
 
-  if (j.status !== "completed") await renderJobItems();
+  jd("jd-toggle-btn").hidden = !["running", "ready", "paused"].includes(j.status) || (!running && !remaining);
+  jd("jd-toggle-label").textContent = running ? "Пауза" : j.status === "paused" ? "Продолжить" : "Начать";
+  jd("jd-toggle-icon").setAttribute("d", running ? "M6 5h3v14H6zm9 0h3v14h-3z" : "M7 4v16l12-8z");
+  jd("jd-cancel").hidden = done || cancelled;
+  if (done || cancelled) jd("jd-cancel-box").classList.remove("open");
+  jd("jd-offline-banner").hidden = !running || rt.network_state !== "offline";
+  jd("jd-auth-banner").hidden = j.status !== "paused_auth";
+  jd("jd-errors").hidden = !j.failed_items;
+  jd("jd-failed-count").textContent = `Не удалось скопировать ${jdFiles(j.failed_items)}`;
+  jd("btn-retry-all-q").hidden = !j.failed_items || cancelled || j.status === "paused_auth";
+  jd("btn-retry-all-q").textContent = `Повторить все (${j.failed_items})`;
+  if (jd("jd-files").open) renderJobItems();
 }
 
-let itemRequest = 0;
-async function renderJobItems() {
-  const request = ++itemRequest;
-  const jid = state.selectedJobId;
-  if (!jid) return;
-  const actions = document.getElementById("jd-sub-actions");
-  const thead = document.getElementById("jd-thead");
-  const tbody = document.getElementById("jd-tbody");
+function jdSetTab(tab) {
+  ++itemRequest;
+  state.subtab = tab;
+  state.itemOffset = 0;
+  document.querySelectorAll("#jd-subtabs button").forEach(button => {
+    const active = button.dataset.sub === tab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active);
+  });
+  jd("jd-search").value = "";
+  jd("jd-search").hidden = tab === "report";
+  jd("jd-sub-actions").hidden = tab !== "quarantine";
+  for (const id of ["jd-thead", "jd-tbody", "jd-pages"]) jd(id).replaceChildren();
+}
+function jdOpenTab(tab) {
+  jdSetTab(tab);
+  if (jd("jd-files").open) renderJobItems();
+  else jd("jd-files").open = true;
+  document.querySelector("#jd-subtabs .active").focus();
+}
+jd("jd-files").addEventListener("toggle", () => {
+  if (jd("jd-files").open) renderJobItems();
+  else ++itemRequest;
+});
+document.querySelectorAll("#jd-subtabs button").forEach(b => b.addEventListener("click", () => jdOpenTab(b.dataset.sub)));
+jd("jd-show-errors").addEventListener("click", () => jdOpenTab("quarantine"));
+jd("jd-report").addEventListener("click", () => jdOpenTab("report"));
+jd("jd-search").addEventListener("input", () => {
+  state.itemOffset = 0;
+  renderJobItems();
+});
 
+async function renderJobItems() {
+  const request = ++itemRequest, jid = state.selectedJobId;
+  if (!jid || !jd("jd-files").open) return;
+  const thead = jd("jd-thead"), tbody = jd("jd-tbody");
+  const base = `/api/jobs/${encodeURIComponent(jid)}`;
   if (state.subtab === "report") {
-    document.getElementById("jd-pages").replaceChildren();
-    actions.innerHTML = "";
-    thead.innerHTML = "<th>Формат</th><th>Описание</th><th>Скачать</th>";
-    tbody.innerHTML = `
-      <tr><td><strong>CSV</strong></td><td class="muted">Таблица всех файлов, статусов, пропусков и ошибок для Excel</td><td><a class="m3-btn tonal sm" href="/api/jobs/${jid}/report?format=csv&token=${TOKEN}">Скачать CSV</a></td></tr>
-      <tr><td><strong>JSON</strong></td><td class="muted">Полный структурированный отчёт по задаче</td><td><a class="m3-btn tonal sm" href="/api/jobs/${jid}/report?format=json&token=${TOKEN}">Скачать JSON</a></td></tr>`;
+    thead.innerHTML = "<th>Отчёт о файлах и ошибках</th><th>Скачать</th>";
+    tbody.innerHTML = ["csv", "json"].map(format => `<tr>
+      <td>${format === "csv" ? "Таблица" : "Данные"}</td>
+      <td><a class="m3-btn tonal sm" href="${base}/report?format=${format}&amp;token=${encodeURIComponent(TOKEN)}">Скачать ${format.toUpperCase()}</a></td>
+    </tr>`).join("");
     return;
   }
 
-  actions.innerHTML = state.subtab === "quarantine"
-    ? `<button class="m3-btn filled sm" id="btn-retry-all-q">Повторить все ошибки</button>` : "";
-  if (state.subtab === "quarantine") {
-    document.getElementById("btn-retry-all-q").addEventListener("click", async () => {
-      const res = await api(`/api/jobs/${jid}/retry-failed`, { method: "POST", body: {} });
-      toast(`Возвращено в очередь: ${res.requeued}`);
-      refreshJobs();
-    });
+  const search = encodeURIComponent(jd("jd-search").value.trim());
+  let data;
+  try {
+    data = await api(`${base}/items?tab=${state.subtab}&search=${search}&limit=50&offset=${state.itemOffset}`);
+  } catch {
+    if (request !== itemRequest) return;
+    jd("jd-pages").replaceChildren();
+    tbody.innerHTML = '<tr><td colspan="4">Не удалось загрузить файлы. <button class="m3-btn sm">Повторить</button></td></tr>';
+    tbody.querySelector("button").addEventListener("click", renderJobItems);
+    return;
   }
-
-  const search = encodeURIComponent(document.getElementById("jd-search").value.trim());
-  const data = await api(`/api/jobs/${jid}/items?tab=${state.subtab}&search=${search}&limit=50&offset=${state.itemOffset}`);
   if (request !== itemRequest) return;
+  if (state.itemOffset && state.itemOffset >= data.total) {
+    state.itemOffset = 0;
+    return renderJobItems();
+  }
   renderPages("jd-pages", data, offset => { state.itemOffset = offset; renderJobItems(); });
-
+  const empty = label => `<tr><td colspan="4" class="muted">${search ? "Ничего не найдено" : label}</td></tr>`;
   if (state.subtab === "skips") {
-    thead.innerHTML = "<th>Пропущенный файл</th><th>Причина</th><th>Оригинал</th>";
+    thead.innerHTML = "<th>Пропущено</th><th>Причина</th><th>Оригинал</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td class="mono">${escapeHtml(it.primary_path)}</td>
-      <td><span class="m3-chip warn">${escapeHtml(it.skip_reason || "duplicate")}</span></td>
-      <td class="mono muted">${escapeHtml(it.duplicate_of_path || "—")}</td>
-    </tr>`).join("") || `<tr><td colspan="3" class="muted">Пропусков нет</td></tr>`;
+      <td>${escapeHtml(it.primary_path)}</td>
+      <td>${jdSkipReasons[it.skip_reason] || "Дубль"}</td>
+      <td class="muted">${escapeHtml(it.duplicate_of_path || "—")}</td>
+    </tr>`).join("") || empty("Дублей нет");
   } else if (state.subtab === "quarantine") {
     thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Что случилось</th><th>Действие</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td class="mono">${escapeHtml(it.filename)}</td>
-      <td class="mono nowrap">${fmtBytes(it.total_size_bytes)}</td>
-      <td><div><strong>${escapeHtml(it.last_error_user_message || "Ошибка передачи")}</strong></div>
-        <details class="tech"><summary>Технические детали</summary><div class="tech-box">${escapeHtml(it.last_error_message || it.last_error_code || "")}</div></details>
-      </td>
-      <td class="nowrap"><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">Показать</button></td>
-    </tr>`).join("") || `<tr><td colspan="4" class="muted">Ошибок в карантине нет ✓</td></tr>`;
-    tbody.querySelectorAll("[data-reveal]").forEach(b => b.addEventListener("click", () => {
-      api("/api/fs/reveal", { method: "POST", body: { path: b.dataset.reveal } });
+      <td>${escapeHtml(it.filename)}</td>
+      <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
+      <td>${escapeHtml(it.last_error_user_message || "Ошибка копирования")}</td>
+      <td><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">Показать</button></td>
+    </tr>`).join("") || empty("Ошибок нет");
+    tbody.querySelectorAll("[data-reveal]").forEach(b => b.addEventListener("click", async () => {
+      try {
+        const result = await api("/api/fs/reveal", { method: "POST", body: { path: b.dataset.reveal } });
+        if (!result.ok) toast("Не удалось показать файл.");
+      } catch { toast("Не удалось показать файл."); }
     }));
   } else {
-    thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Статус</th><th>Детали</th>";
+    thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Статус</th><th>Дата съёмки</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td class="mono">${escapeHtml(it.filename)} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Фото + MOV</span>' : it.item_kind === "live_photo_video" ? '<span class="m3-chip neutral">Live MOV</span>' : ""}</td>
-      <td class="mono nowrap">${fmtBytes(it.total_size_bytes)}</td>
-      <td class="nowrap"><span class="m3-chip ${it.status === "completed" ? "ok" : it.status === "failed" ? "err" : "info"}">${it.status}</span></td>
-      <td class="muted">${escapeHtml([it.remote_asset_id, it.companion_remote_asset_id].filter(Boolean).join(" · ") || it.captured_at?.slice(0, 10) || "—")}</td>
-    </tr>`).join("") || `<tr><td colspan="4" class="muted">Очередь пуста</td></tr>`;
+      <td>${escapeHtml(it.filename)} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Live Photo</span>' : it.item_kind === "live_photo_video" ? '<span class="m3-chip neutral">Видео Live Photo</span>' : ""}</td>
+      <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
+      <td class="nowrap">${statusChip(it.status)}</td>
+      <td class="muted">${escapeHtml(it.captured_at?.slice(0, 10) || "—")}</td>
+    </tr>`).join("") || empty("Очередь пуста");
   }
 }
 
-document.querySelectorAll("#jd-subtabs button").forEach(b => b.addEventListener("click", () => {
-  document.querySelectorAll("#jd-subtabs button").forEach(x => x.classList.remove("active"));
-  b.classList.add("active");
-  state.subtab = b.dataset.sub;
-  state.itemOffset = 0;
-  renderJobItems();
-}));
-document.getElementById("jd-search").addEventListener("input", () => {
-  state.itemOffset = 0;
-  renderJobItems();
+function jdMenu(open) {
+  jd("jd-more").hidden = !open;
+  jd("jd-more-btn").setAttribute("aria-expanded", open);
+}
+jd("jd-more-btn").addEventListener("click", () => jdMenu(jd("jd-more").hidden));
+document.addEventListener("click", event => {
+  if (!jd("jd-more").hidden && !jd("jd-more-btn").contains(event.target)) jdMenu(false);
 });
-
-document.getElementById("jd-toggle-btn").addEventListener("click", async () => {
-  const j = state.jobs.find(x => x.id === state.selectedJobId);
-  if (!j) return;
-  if (j.status === "running") toast("Пауза после завершения текущих файлов");
-  try {
-    await api(`/api/jobs/${j.id}/${j.status === "running" ? "pause" : "start"}`, { method: "POST" });
-  } catch (e) { toast(e.message); }
-  refreshJobs();
-});
-document.getElementById("jd-more-btn").addEventListener("click", () => document.getElementById("jd-cancel-box").classList.toggle("open"));
-document.getElementById("jd-cancel-no").addEventListener("click", () => document.getElementById("jd-cancel-box").classList.remove("open"));
-document.getElementById("jd-cancel-yes").addEventListener("click", async () => {
-  if (!state.selectedJobId) return;
-  await api(`/api/jobs/${state.selectedJobId}/cancel`, { method: "POST" });
-  document.getElementById("jd-cancel-box").classList.remove("open");
-  refreshJobs();
-});
-
-// New Job: Upload / Download
-document.querySelectorAll("#dir-seg button").forEach(b => b.addEventListener("click", () => {
-  document.querySelectorAll("#dir-seg button").forEach(x => x.classList.remove("active"));
-  b.classList.add("active");
-  const isUp = b.dataset.dir === "upload";
-  document.getElementById("new-upload").style.display = isUp ? "flex" : "none";
-  document.getElementById("new-download").style.display = isUp ? "none" : "flex";
-  if (!isUp) refreshRemoteBrowser();
-}));
-
-document.getElementById("btn-pick-folder").addEventListener("click", async () => {
-  const res = await api("/api/fs/pick", { method: "POST", body: { mode: "folder" } });
-  if (res.paths.length) document.getElementById("up-path").value = res.paths[0];
-});
-document.getElementById("btn-pick-files").addEventListener("click", async () => {
-  const res = await api("/api/fs/pick", { method: "POST", body: { mode: "files" } });
-  if (res.paths.length) document.getElementById("up-path").value = res.paths.join(";");
-});
-document.getElementById("btn-pick-dl-dir").addEventListener("click", async () => {
-  const res = await api("/api/fs/pick", { method: "POST", body: { mode: "folder" } });
-  if (res.paths.length) document.getElementById("dl-target").value = res.paths[0];
-});
-
-document.getElementById("btn-run-dryrun").addEventListener("click", async event => {
-  const raw = document.getElementById("up-path").value.trim();
-  if (!raw) return toast("Укажите путь к папке или файлам");
-  const button = event.currentTarget;
-  button.disabled = true;
-  state.lastDryRunJobId = null;
-  const paths = raw.split(";").map(s => s.trim()).filter(Boolean);
-  document.getElementById("dryrun-progress").style.display = "flex";
-  document.getElementById("dryrun-result").style.display = "none";
-  try {
-    const s = await api("/api/jobs/dry-run/upload", {
-      method: "POST",
-      body: { paths, check_remote: document.getElementById("up-check-remote").checked },
-    });
-    state.lastDryRunJobId = s.job_id;
-    document.getElementById("btn-start-from-dryrun").disabled = !s.quota_sufficient || !s.to_transfer_count;
-    document.getElementById("dryrun-progress").style.display = "none";
-    document.getElementById("dryrun-result").style.display = "flex";
-    const qb = document.getElementById("dr-quota-badge");
-    qb.className = "m3-chip " + (s.quota_sufficient ? "ok" : "err");
-    qb.textContent = s.quota_available_bytes != null
-      ? (s.quota_sufficient ? `Квота iCloud: ок (${fmtBytes(s.quota_available_bytes)} свободно)` : "Недостаточно места в iCloud!")
-      : "Квота не проверялась";
-    document.getElementById("dr-kpis").innerHTML = `
-      <div class="kpi"><span class="kpi-k">Найдено на диске</span><span class="kpi-v">${s.discovered_files}</span><span class="kpi-s">${fmtBytes(s.discovered_bytes)}</span></div>
-      <div class="kpi"><span class="kpi-k">Копии в папке</span><span class="kpi-v">−${s.in_batch_duplicate_count}</span><span class="kpi-s">−${fmtBytes(s.in_batch_duplicate_bytes)}</span></div>
-      <div class="kpi"><span class="kpi-k">Уже в iCloud / БД</span><span class="kpi-v">−${s.remote_duplicate_count + s.local_db_duplicate_count}</span><span class="kpi-s">−${fmtBytes(s.remote_duplicate_bytes + s.local_db_duplicate_bytes)}</span></div>
-      <div class="kpi accent"><span class="kpi-k">К загрузке</span><span class="kpi-v">${s.to_transfer_count}</span><span class="kpi-s">${fmtBytes(s.to_transfer_bytes)}</span></div>`;
-    document.getElementById("dr-extra").textContent = `Пар Live Photos: ${s.live_photo_pairs} · Макс. файл: ${fmtBytes(s.max_file_bytes)} · Доп. диск ПК: 0 МБ ${s.warnings.join(" ")}`;
-  } catch (e) {
-    document.getElementById("dryrun-progress").style.display = "none";
-    toast(e.message);
-  } finally {
-    button.disabled = false;
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !jd("jd-more").hidden) {
+    jdMenu(false);
+    jd("jd-more-btn").focus();
   }
 });
-
-document.getElementById("btn-start-from-dryrun").addEventListener("click", async () => {
-  if (!state.lastDryRunJobId) return;
-  try {
-    await api(`/api/jobs/${state.lastDryRunJobId}/start`, { method: "POST" });
-  } catch (e) { return toast(e.message); }
-  selectJob(state.lastDryRunJobId);
-  openPage("jobs");
+jd("jd-cancel").addEventListener("click", () => {
+  jd("jd-cancel-box").classList.add("open");
+  jd("jd-cancel-no").focus();
+});
+jd("jd-cancel-no").addEventListener("click", () => {
+  jd("jd-cancel-box").classList.remove("open");
+  jd("jd-more-btn").focus();
 });
 
-let remoteRequest = 0;
+async function jdAction(action) {
+  const j = jdSelected();
+  if (!j || jd("jd-toggle-btn").disabled) return;
+  const controls = ["jd-toggle-btn", "jd-cancel", "jd-cancel-yes", "btn-retry-all-q"].map(jd);
+  controls.forEach(b => { b.disabled = true; });
+  if (action === "pause") toast("Пауза после завершения текущих файлов");
+  try {
+    const res = await api(`/api/jobs/${encodeURIComponent(j.id)}/${action}`, {method: "POST"});
+    if (action === "retry-failed") toast(`В очереди повторно: ${res.requeued}`);
+    if (j.id === state.selectedJobId) jd("jd-cancel-box").classList.remove("open");
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    await refreshJobs();
+    controls.forEach(b => { b.disabled = false; });
+  }
+}
+jd("jd-toggle-btn").addEventListener("click", () => jdAction(jdSelected()?.status === "running" ? "pause" : "start"));
+jd("btn-retry-all-q").addEventListener("click", () => jdAction("retry-failed"));
+jd("jd-cancel-yes").addEventListener("click", () => {
+  if (jd("jd-cancel-box").classList.contains("open")) jdAction("cancel");
+});
+
+// Each upload plan belongs to one selection and one set of copy preferences.
+const ui = id => document.getElementById(id);
+let pickedPaths = [], planRevision = 0, copyBusy = false;
+
+function clearCopySelection() {
+  ++remoteRequest;
+  remotePending = false;
+  pickedPaths = [];
+  state.dlOffset = state.remoteTotal = 0;
+  state.selectedRemoteIds.clear();
+  state.dlFilter = {album: null, year: null, media_type: null};
+  for (const id of ["up-path", "dl-search", "dl-target"]) ui(id).value = "";
+  ui("dl-tbody").replaceChildren();
+  ui("dl-pages").replaceChildren();
+  ui("dl-facets").replaceChildren(new Option("Все файлы", ""));
+  ui("new-upload").hidden = false;
+  ui("new-download").hidden = true;
+  ui("dir-seg").querySelector('[data-dir="upload"]').click();
+  resetPlan();
+  updateSelectionInfo();
+}
+
+function setBusy(button, busy) {
+  button.disabled = busy;
+  if (busy) button.setAttribute("aria-busy", "true");
+  else button.removeAttribute("aria-busy");
+}
+function copyError(error) {
+  const box = ui("copy-error");
+  box.hidden = !error;
+  if (!error) return;
+  box.querySelector("span").textContent = error.status === 401
+    ? "Чтобы продолжить, войдите в iCloud." : error.message;
+  ui("copy-login").hidden = error.status !== 401;
+}
+async function copyAction(button, work) {
+  if (copyBusy) return;
+  copyBusy = true;
+  copyError(null);
+  setBusy(button, true);
+  const panel = document.querySelector('[data-panel="new"]');
+  panel.inert = true;
+  try {
+    await settingsWrites;
+    await work();
+  } catch (error) {
+    copyError(error);
+  } finally {
+    setBusy(button, false);
+    panel.inert = false;
+    copyBusy = false;
+    updateSelectionInfo();
+  }
+}
+
+document.querySelectorAll("#dir-seg button").forEach(button => button.addEventListener("click", () => {
+  for (const item of ui("dir-seg").children) {
+    item.classList.toggle("active", item === button);
+    item.setAttribute("aria-pressed", String(item === button));
+  }
+  const upload = button.dataset.dir === "upload";
+  ui("new-upload").hidden = !upload;
+  ui("new-download").hidden = upload;
+  copyError(null);
+  if (!upload) refreshRemoteBrowser();
+}));
+ui("copy-settings").addEventListener("click", () => {
+  openPage("settings");
+  ui("copy-options").open = true;
+  ui("copy-options").scrollIntoView({block: "center"});
+});
+
+function resetPlan() {
+  ++planRevision;
+  state.lastDryRunJobId = null;
+  ui("btn-start-from-dryrun").disabled = true;
+  ui("dryrun-result").hidden = true;
+  ui("up-source").hidden = false;
+  copyError(null);
+}
+ui("btn-change-source").addEventListener("click", resetPlan);
+ui("up-path").addEventListener("input", () => {
+  pickedPaths = [];
+  resetPlan();
+});
+
+function pick(id, mode, download = false) {
+  ui(id).addEventListener("click", event => copyAction(event.currentTarget, async () => {
+    const {paths} = await api("/api/fs/pick", {method: "POST", body: {mode}});
+    if (!paths.length) return;
+    if (download) {
+      ui("dl-target").value = paths[0];
+      return;
+    }
+    // A semicolon is legal in a filename. Never split native dialog results.
+    pickedPaths = paths;
+    ui("up-path").value = paths.join("; ");
+    await analyzeUpload();
+  }));
+}
+pick("btn-pick-folder", "folder");
+pick("btn-pick-files", "files");
+pick("btn-pick-dl-dir", "folder", true);
+
+function duplicateSummary(count, bytes) {
+  if (count === 0) return '<span class="kpi-v" aria-label="Нет копий">—</span>';
+  return `<span class="kpi-v">${count}</span><span class="kpi-s">${fmtBytes(bytes)}</span>`;
+}
+
+document.getElementById("btn-run-dryrun").addEventListener("click", event => {
+  if (!pickedPaths.length) pickedPaths = ui("up-path").value.split(";").map(s => s.trim()).filter(Boolean);
+  if (!pickedPaths.length) return toast("Укажите папку или файлы");
+  return copyAction(event.currentTarget, analyzeUpload);
+});
+ui("up-path").addEventListener("keydown", e => {
+  if (e.key === "Enter") ui("btn-run-dryrun").click();
+});
+async function analyzeUpload() {
+  resetPlan();
+  const revision = planRevision;
+  ui("up-source").hidden = true;
+  ui("dryrun-progress").hidden = false;
+  ui("dr-step-fill").style.width = "0%";
+  ui("dr-step-label").textContent = "Проверяем файлы…";
+  ui("dr-step-detail").textContent = "";
+  try {
+    const s = await api("/api/jobs/dry-run/upload", {method: "POST", body: {paths: pickedPaths, preview: true}});
+    if (revision !== planRevision) return;
+    showPlan(s);
+    ui("dryrun-result").hidden = false;
+  } finally {
+    ui("dryrun-progress").hidden = true;
+    ui("up-source").hidden = !ui("dryrun-result").hidden;
+  }
+}
+
+function showPlan(s) {
+  state.lastDryRunJobId = s.job_id;
+  const hasFiles = s.to_transfer_count > 0;
+  ui("btn-start-from-dryrun").disabled = !s.quota_sufficient || !hasFiles;
+  ui("dr-source").textContent = pickedPaths.length === 1
+    ? pickedPaths[0].split(/[\\/]/).filter(Boolean).pop() || pickedPaths[0] : "Выбранные файлы";
+  ui("dr-source").title = pickedPaths.length === 1 ? pickedPaths[0] : "";
+  ui("dr-found").textContent = `${jdFiles(s.discovered_files)} · ${fmtBytes(s.discovered_bytes)}`;
+  ui("dr-total").textContent = hasFiles
+    ? jdFiles(s.to_transfer_count + s.live_pairs_to_transfer) : "Нет новых файлов";
+  ui("dr-volume").textContent = hasFiles ? fmtBytes(s.to_transfer_bytes) : "";
+  const quota = ui("dr-quota-badge");
+  quota.hidden = !hasFiles;
+  quota.className = "copy-status " + (!s.quota_sufficient ? "short" : s.quota_available_bytes == null ? "unknown" : "ok");
+  quota.querySelector("span").textContent = !s.quota_sufficient ? "В iCloud мало места"
+    : s.quota_available_bytes == null ? "Место не проверено" : "Места хватает";
+  quota.title = s.quota_available_bytes == null ? "" : `Свободно ${fmtBytes(s.quota_available_bytes)}`;
+  const previous = s.remote_duplicate_count + s.local_db_duplicate_count;
+  const skipped = previous + s.in_batch_duplicate_count;
+  ui("dr-duplicates").open = false;
+  ui("dr-duplicates").hidden = !skipped;
+  const noun = {one:"копию", few:"копии", many:"копий"}[jdPlurals.select(skipped)];
+  ui("dr-skipped").textContent = `Пропустим ${skipped} ${noun}`;
+  document.getElementById("dr-kpis").innerHTML = `
+    <div class="between">В подборке<span>${duplicateSummary(s.in_batch_duplicate_count, s.in_batch_duplicate_bytes)}</span></div>
+    <div class="between">В iCloud или истории загрузок<span>${duplicateSummary(previous, s.remote_duplicate_bytes + s.local_db_duplicate_bytes)}</span></div>`;
+  const warnings = [];
+  if (!s.discovered_files) warnings.push("В подборке нет поддерживаемых фото и видео.");
+  if (hasFiles && s.catalog_total === 0) warnings.push("Копии в iCloud не проверены.");
+  if (hasFiles && s.catalog_total == null) warnings.push("Сверка с iCloud выключена.");
+  if (s.catalog_missing_hashes) warnings.push("Часть каталога не удалось сверить. Возможны повторы.");
+  if (s.unreadable_count) warnings.push(`Не удалось прочитать ${jdFiles(s.unreadable_count)}. Откройте ошибки в задачах.`);
+  if (s.live_pairs_to_transfer) warnings.push("Фото и видео могут появиться в iCloud отдельно.");
+  if (ui("set-live").value === "still_only") warnings.push("Для Live Photos выбрано только фото.");
+  if (!s.quota_sufficient) warnings.push(`Свободно ${fmtBytes(s.quota_available_bytes)}. Выберите меньше файлов.`);
+  ui("dr-extra").hidden = !warnings.length;
+  ui("dr-warning").textContent = warnings.join(" ");
+  ui("btn-refresh-plan").hidden = !hasFiles || s.catalog_total !== 0;
+}
+
+async function startPlan(id) {
+  await api(`/api/jobs/${encodeURIComponent(id)}/start`, {method: "POST"});
+  selectJob(id);
+  openPage("jobs");
+}
+ui("btn-start-from-dryrun").addEventListener("click", event => {
+  const id = state.lastDryRunJobId;
+  if (!id) return;
+  return copyAction(event.currentTarget, async () => {
+    if (id !== state.lastDryRunJobId) return;
+    await startPlan(id);
+    pickedPaths = [];
+    ui("up-path").value = "";
+    resetPlan();
+  });
+});
+
+let remoteRequest = 0, remotePending = false;
 function updateSelectionInfo() {
+  ui("dl-still-only").hidden = ui("set-live").value !== "still_only";
   const n = state.selectedRemoteIds.size;
-  document.getElementById("dl-info").textContent = n
-    ? `Выбрано объектов: ${n} (на всех страницах)`
-    : `Будут скачаны все результаты: ${state.remoteTotal ?? 0}`;
+  const bytes = Array.from(state.selectedRemoteIds.values()).reduce((x, y) => x + y, 0);
+  ui("dl-info").textContent = n ? `Выбрано ${n} · ${fmtBytes(bytes)}`
+    : state.remoteTotal ? `Все результаты · ${state.remoteTotal}` : "Нет файлов";
+  const start = ui("btn-start-download");
+  start.disabled = remotePending || copyBusy || !state.remoteTotal;
+  start.querySelector("span").textContent = n || !state.remoteTotal ? "Скачать" : "Скачать все…";
 }
 function resetRemoteFilter() {
   state.dlOffset = 0;
   state.selectedRemoteIds.clear();
-  refreshRemoteBrowser();
+  return refreshRemoteBrowser();
 }
+function renderFacets(f) {
+  const select = ui("dl-facets");
+  select.replaceChildren(new Option(`Все файлы (${f.total})`, ""));
+  const add = (field, value, label) => {
+    const option = new Option(label, value, false, state.dlFilter[field] === value);
+    option.dataset.field = field;
+    select.add(option);
+  };
+  add("media_type", "photo", "Фото");
+  add("media_type", "video", `Видео (${f.videos})`);
+  for (const y of f.years) add("year", String(y.year), `${y.year} год (${y.count})`);
+  for (const a of f.albums) add("album", a.album, `${a.album} (${a.count})`);
+}
+ui("dl-facets").addEventListener("change", event => {
+  const opt = event.target.selectedOptions[0];
+  state.dlFilter = {album: null, year: null, media_type: null};
+  if (opt.dataset.field) state.dlFilter[opt.dataset.field] = opt.value;
+  resetRemoteFilter();
+});
 async function refreshRemoteBrowser() {
   const request = ++remoteRequest;
-  const start = document.getElementById("btn-start-download");
-  start.disabled = true;
-  const q = new URLSearchParams();
-  q.set("offset", state.dlOffset);
-  if (state.dlFilter.album) q.set("album", state.dlFilter.album);
-  if (state.dlFilter.year) q.set("year", state.dlFilter.year);
-  if (state.dlFilter.media_type) q.set("media_type", state.dlFilter.media_type);
-  const s = document.getElementById("dl-search").value.trim();
-  if (s) q.set("search", s);
-  const data = await api(`/api/remote/browse?${q.toString()}`);
-  if (request !== remoteRequest) return;
-  state.remoteTotal = data.total;
-  start.disabled = !data.total;
-  renderPages("dl-pages", data, offset => { state.dlOffset = offset; refreshRemoteBrowser(); });
+  remotePending = true;
+  ui("btn-start-download").disabled = true;
+  ui("dl-list").inert = true;
+  copyError(null);
+  const q = new URLSearchParams({offset: state.dlOffset, search: ui("dl-search").value.trim()});
+  for (const [key, value] of Object.entries(state.dlFilter)) if (value) q.set(key, value);
+  const tb = ui("dl-tbody");
+  try {
+    const data = await api(`/api/remote/browse?${q}`);
+    if (request !== remoteRequest) return;
+    state.remoteTotal = data.total;
+    renderPages("dl-pages", data, offset => { state.dlOffset = offset; refreshRemoteBrowser(); });
+    renderFacets(data.facets);
+    tb.closest(".table-wrap").scrollTop = 0;
+    tb.innerHTML = data.items.map(it => {
+      const bytes = it.size_bytes + (ui("set-live").value === "still_only" ? 0 : it.live_video_size_bytes || 0);
+      return `<tr>
+        <td><label><input type="checkbox" class="dl-pick" data-rid="${escapeHtml(it.remote_asset_id)}" data-bytes="${bytes}"
+          ${state.selectedRemoteIds.has(it.remote_asset_id) ? "checked" : ""}>
+          ${escapeHtml(it.filename)} ${it.is_live_photo ? '<span class="m3-chip neutral">Live Photo</span>' : ""}
+        </label></td>
+        <td class="muted nowrap dl-date">${escapeHtml(it.created_at?.slice(0, 10) || "—")}</td>
+        <td class="muted nowrap">${fmtBytes(bytes)}</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="3" class="muted">${data.facets.total ? "Ничего не найдено" : "Нажмите «Обновить», чтобы получить каталог iCloud."}</td></tr>`;
+  } catch (error) {
+    if (request !== remoteRequest) return;
+    state.remoteTotal = 0;
+    tb.replaceChildren();
+    ui("dl-pages").replaceChildren();
+    copyError(error);
+  } finally {
+    if (request === remoteRequest) {
+      ui("dl-list").inert = false;
+      remotePending = false;
+      updateSelectionInfo();
+    }
+  }
+}
+ui("dl-tbody").addEventListener("change", event => {
+  const cb = event.target;
+  if (cb.checked) state.selectedRemoteIds.set(cb.dataset.rid, Number(cb.dataset.bytes));
+  else state.selectedRemoteIds.delete(cb.dataset.rid);
   updateSelectionInfo();
-  const f = data.facets;
-  const facetsEl = document.getElementById("dl-facets");
-  facetsEl.innerHTML = [
-    `<button class="${!state.dlFilter.album && !state.dlFilter.year && !state.dlFilter.media_type ? "active" : ""}" data-f="all"><span>Вся медиатека</span><span class="muted">${f.total}</span></button>`,
-    `<button class="${state.dlFilter.media_type === "video" ? "active" : ""}" data-f="video"><span>Только видео</span><span class="muted">${f.videos}</span></button>`,
-    ...f.years.map(y => `<button class="${state.dlFilter.year === y.year ? "active" : ""}" data-f="year:${escapeHtml(y.year)}"><span>${escapeHtml(y.year)} год</span><span class="muted">${y.count}</span></button>`),
-    ...f.albums.map(a => `<button class="${state.dlFilter.album === a.album ? "active" : ""}" data-f="album:${escapeHtml(a.album)}"><span>${escapeHtml(a.album)}</span><span class="muted">${a.count}</span></button>`),
-  ].join("");
-  facetsEl.querySelectorAll("[data-f]").forEach(b => b.addEventListener("click", () => {
-    const v = b.dataset.f;
-    state.dlFilter = { album: null, year: null, media_type: null };
-    if (v === "video") state.dlFilter.media_type = "video";
-    else if (v.startsWith("year:")) state.dlFilter.year = v.slice(5);
-    else if (v.startsWith("album:")) state.dlFilter.album = v.slice(6);
-    resetRemoteFilter();
-  }));
-  const tb = document.getElementById("dl-tbody");
-  tb.closest(".table-wrap").scrollTop = 0;
-  tb.innerHTML = data.items.map(it => `<tr>
-    <td><input type="checkbox" class="dl-pick" data-rid="${escapeHtml(it.remote_asset_id)}" ${state.selectedRemoteIds.has(it.remote_asset_id) ? "checked" : ""}></td>
-    <td class="mono">${escapeHtml(it.filename)} ${it.is_live_photo ? '<span class="m3-chip neutral">Live Photo</span>' : ""}</td>
-    <td class="muted nowrap">${escapeHtml(it.created_at ? it.created_at.slice(0, 10) : "—")}</td>
-    <td class="mono nowrap">${fmtBytes(it.size_bytes + (it.live_video_size_bytes || 0))}</td>
-  </tr>`).join("") || `<tr><td colspan="4" class="muted">Каталог пуст — нажмите «Обновить каталог iCloud»</td></tr>`;
-  tb.querySelectorAll(".dl-pick").forEach(cb => cb.addEventListener("change", () => {
-    if (cb.checked) state.selectedRemoteIds.add(cb.dataset.rid);
-    else state.selectedRemoteIds.delete(cb.dataset.rid);
-    updateSelectionInfo();
-  }));
+});
+ui("dl-search").addEventListener("input", resetRemoteFilter);
+async function syncCatalog() {
+  const r = await api("/api/remote/sync-index", {method: "POST"});
+  toast(`Каталог обновлён · ${r.indexed}`);
+  state.dlFilter = {album: null, year: null, media_type: null};
+  state.dlOffset = 0;
+  state.selectedRemoteIds.clear();
+  resetPlan();
 }
-document.getElementById("dl-search").addEventListener("input", resetRemoteFilter);
-document.getElementById("btn-sync-remote").addEventListener("click", async () => {
-  try {
-    const r = await api("/api/remote/sync-index", { method: "POST" });
-    toast(`Проиндексировано объектов: ${r.indexed}`);
-    resetRemoteFilter();
-  } catch (e) { toast(e.message); }
-});
-document.getElementById("btn-start-download").addEventListener("click", async event => {
-  const target = document.getElementById("dl-target").value.trim();
-  if (!target) return toast("Укажите папку назначения на компьютере");
-  const button = event.currentTarget;
-  button.disabled = true;
-  try {
-    const summary = await api("/api/jobs/dry-run/download", {
-      method: "POST",
-      body: {
-        target_dir: target,
-        search: document.getElementById("dl-search").value.trim() || null,
-        remote_asset_ids: state.selectedRemoteIds.size ? Array.from(state.selectedRemoteIds) : null,
-        ...state.dlFilter,
-      },
-    });
-    if (!summary.discovered_files) return toast("В выбранном разделе нет файлов");
-    if (!summary.quota_sufficient) return toast(summary.warnings.join(" "));
-    await api(`/api/jobs/${summary.job_id}/start`, { method: "POST" });
-    selectJob(summary.job_id);
-    openPage("jobs");
-  } catch (e) { toast(e.message); }
-  finally { button.disabled = !state.remoteTotal; }
-});
+ui("btn-sync-remote").addEventListener("click", event => copyAction(event.currentTarget, async () => {
+  await syncCatalog();
+  await refreshRemoteBrowser();
+}));
+ui("btn-refresh-plan").addEventListener("click", event => copyAction(event.currentTarget, async () => {
+  await syncCatalog();
+  await analyzeUpload();
+}));
 
-// Settings
-async function refreshSettings() {
-  const [s, h, u] = await Promise.all([api("/api/settings"), api("/api/health"), api("/api/updates/status")]);
-  document.getElementById("set-sleep").checked = s.prevent_sleep;
-  document.getElementById("set-conc").value = String(s.concurrency);
-  document.getElementById("set-speed").value = s.speed_limit_mbps ?? "";
-  document.getElementById("set-live").value = s.live_photo_mode;
-  document.getElementById("set-auto-check").checked = s.auto_check_updates !== false;
-  document.getElementById("set-auto-install").checked = Boolean(s.auto_install_updates);
-  state.theme = s.theme || "system";
-  state.uiScale = s.ui_scale || state.uiScale;
-  applyThemeAndScale();
-  document.getElementById("diag-db").textContent = fmtBytes(h.db_size_bytes);
-  document.getElementById("diag-db-badge").textContent = `Всего ${fmtBytes(h.db_size_bytes)}`;
-  document.getElementById("diag-logs").textContent = h.logs_dir;
-  renderUpdateInfo(u);
+function confirmAll(count, target) {
+  const dialog = ui("confirm-download");
+  ui("dl-heading").textContent = `Скачать все результаты (${count})?`;
+  ui("dl-destination").textContent = `В папку «${target}»`;
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+  return new Promise(resolve => dialog.addEventListener("close", () => {
+    resolve(dialog.returnValue === "start");
+  }, {once: true}));
 }
-document.getElementById("btn-save-settings").addEventListener("click", async () => {
-  const speedInput = document.getElementById("set-speed");
-  if (!speedInput.reportValidity()) return;
-  const speedRaw = speedInput.value.trim();
-  applyThemeAndScale();
-  await api("/api/settings", {
-    method: "PUT",
+ui("btn-start-download").addEventListener("click", event => copyAction(event.currentTarget, async () => {
+  const target = ui("dl-target").value.trim();
+  if (!target) {
+    toast("Сначала выберите папку на компьютере");
+    return;
+  }
+  const selected = Array.from(state.selectedRemoteIds.keys());
+  if (!selected.length && !await confirmAll(state.remoteTotal, target)) return;
+  const s = await api("/api/jobs/dry-run/download", {
+    method: "POST",
     body: {
-      concurrency: parseInt(document.getElementById("set-conc").value, 10),
-      speed_limit_mbps: speedRaw ? parseFloat(speedRaw) : null,
-      prevent_sleep: document.getElementById("set-sleep").checked,
-      live_photo_mode: document.getElementById("set-live").value,
-      theme: state.theme,
-      ui_scale: state.uiScale,
-      auto_check_updates: document.getElementById("set-auto-check").checked,
-      auto_install_updates: document.getElementById("set-auto-install").checked,
+      target_dir: target,
+      preview: true,
+      search: ui("dl-search").value.trim() || null,
+      remote_asset_ids: selected.length ? selected : null,
+      ...state.dlFilter,
     },
   });
-  toast("Настройки сохранены");
+  if (!s.quota_sufficient) throw new Error(`Нужно ${fmtBytes(s.to_transfer_bytes)}, свободно ${fmtBytes(s.quota_available_bytes)}. Выберите другую папку.`);
+  if (!s.to_transfer_count) return toast(s.discovered_files ? "Эти файлы уже есть на компьютере" : "Нет файлов для скачивания");
+  await startPlan(s.job_id);
+  state.selectedRemoteIds.clear();
+  ui("dl-tbody").querySelectorAll("input").forEach(cb => cb.checked = false);
+}));
+
+// Windows installation. The server chooses the source and target paths.
+const installCard = document.getElementById("windows-install");
+const installHome = installCard.parentElement;
+const installButton = document.getElementById("btn-install-app");
+const portableButton = document.getElementById("btn-portable");
+const installError = document.getElementById("install-error");
+let installation, showInstallOffer = false, installBusy = false, installedNow = false;
+
+function renderInstallation() {
+  const page = document.querySelector(".page.active")?.dataset.panel;
+  const settings = page === "settings";
+  ui("install-settings").hidden = !installation?.available;
+  if (settings) {
+    ui("install-slot").append(installCard);
+    ui("windows-label").lastElementChild.textContent = installation?.running_installed
+      ? "Ярлыки Windows" : "Установка в Windows";
+  } else if (installCard.parentElement !== installHome) {
+    installHome.insertBefore(installCard, document.querySelector('[data-panel="jobs"]'));
+  }
+  const offer = page === "jobs" && (installedNow || (showInstallOffer && !installation?.installed));
+  const visible = installation?.available && (settings || offer);
+  installCard.style.display = visible ? "flex" : "none";
+  if (!visible) return;
+  const installed = installation.installed;
+  const restarting = installation.will_restart;
+  const busy = Boolean(installBusy || restarting);
+  document.getElementById("install-title").textContent = installed
+    ? "lllarge установлен" : "Установить lllarge для Windows";
+  const description = document.getElementById("install-description");
+  if (restarting) {
+    description.textContent = "Ярлыки готовы. Закрываем переносную копию и открываем установленную.";
+  } else if (installBusy) {
+    description.textContent = "Проверяем файлы приложения и создаём ярлыки.";
+  } else {
+    if (!installed) {
+      description.textContent = "Создадим ярлыки на рабочем столе и в меню «Пуск». Приложение автоматически перезапустится из папки установки.";
+    } else if (installation.running_installed) {
+      description.textContent = "Запущена установленная версия. Если ярлыки пропали, их можно создать заново.";
+    } else {
+      description.textContent = "Сейчас открыта переносная копия. Проверим файлы и перезапустим приложение из папки установки.";
+    }
+    if (!installation.running_installed && !rememberLogin.checked) {
+      description.textContent += " При перезапуске разовый вход завершится.";
+    }
+  }
+  const path = document.getElementById("install-path");
+  path.style.display = settings && installation.path ? "block" : "none";
+  path.textContent = installation.path || "";
+  portableButton.style.display = settings || restarting ? "none" : "inline-flex";
+  portableButton.textContent = installed ? "Готово" : "Без установки";
+  installButton.style.display = !settings && installed && !restarting ? "none" : "inline-flex";
+  installButton.textContent = restarting ? "Перезапуск…" : installBusy ? "Установка…"
+    : !installed ? "Установить" : installation.running_installed ? "Восстановить ярлыки" : "Открыть установленную копию";
+  installButton.setAttribute("aria-busy", String(busy));
+  installButton.disabled = portableButton.disabled = busy;
+}
+
+installButton.addEventListener("click", async () => {
+  if (installBusy || installation.will_restart) return;
+  if (!installation.running_installed && (authBusy || document.getElementById("acc-2fa").style.display === "flex")) {
+    installError.textContent = "Сначала завершите или отмените вход в разделе «Аккаунт».";
+    return;
+  }
+  installBusy = true;
+  installError.textContent = "";
+  renderInstallation();
+  try {
+    const repair = installation.installed;
+    installation = await api("/api/installation/install", { method: "POST" });
+    installedNow = !repair && document.querySelector(".page.active")?.dataset.panel === "jobs";
+    if (installation.will_restart) toast("Открываем установленную копию…");
+    else toast(repair ? "Ярлыки восстановлены" : "Приложение установлено. Ярлыки созданы.");
+  } catch (e) {
+    installError.textContent = e.message;
+  } finally {
+    installBusy = false;
+    renderInstallation();
+  }
 });
-["set-auto-check", "set-auto-install"].forEach(id => {
-  document.getElementById(id).addEventListener("change", () => {
-    document.getElementById("btn-save-settings").click();
+
+portableButton.addEventListener("click", async () => {
+  if (!installation.installed) {
+    try {
+      await api("/api/settings", { method: "PUT", body: { show_install_offer: false } });
+    } catch (e) {
+      installError.textContent = e.message;
+      return;
+    }
+    showInstallOffer = false;
+    toast("Установить приложение можно позже в настройках");
+  }
+  installedNow = false;
+  renderInstallation();
+});
+
+// Serialize small preference updates. A theme change must not reset other options.
+const preferences = {
+  "set-sleep": "prevent_sleep", "up-check-remote": "check_remote", "set-conc": "concurrency",
+  "set-speed": "speed_limit_mbps", "set-live": "live_photo_mode",
+  "set-auto-check": "auto_check_updates", "set-auto-install": "auto_install_updates",
+};
+let settingsWrites = Promise.resolve(), prefRevision = 0, savedSettings = null;
+function displaySettings(s) {
+  savedSettings = s;
+  for (const [id, key] of Object.entries(preferences)) {
+    const input = ui(id);
+    if (input.type === "checkbox") input.checked = s[key];
+    else input.value = s[key] ?? "";
+    input.disabled = false;
+  }
+  state.theme = s.theme;
+  state.uiScale = s.ui_scale;
+  applyThemeAndScale();
+}
+async function refreshSettings() {
+  const revision = prefRevision;
+  ui("settings-feedback").textContent = "";
+  api("/api/updates/status").then(renderUpdateInfo).catch(() => toast("Не удалось проверить состояние обновлений"));
+  await settingsWrites;
+  try {
+    const settings = await api("/api/settings");
+    if (revision === prefRevision) displaySettings(settings);
+  } catch {
+    ui("settings-feedback").textContent = "Не удалось прочитать настройки. Откройте раздел ещё раз.";
+  }
+}
+function savePreference(change) {
+  const revision = ++prefRevision;
+  const feedback = ui("settings-feedback");
+  feedback.textContent = "Сохранение…";
+  settingsWrites = settingsWrites.then(async () => {
+    try {
+      savedSettings = await api("/api/settings", {method: "PUT", body: change});
+      if (revision === prefRevision) feedback.textContent = "Сохранено";
+    } catch {
+      if (revision === prefRevision && savedSettings) displaySettings(savedSettings);
+      feedback.textContent = "Не удалось сохранить настройки";
+      toast(feedback.textContent);
+    }
   });
+  return settingsWrites;
+}
+for (const [id, key] of Object.entries(preferences)) {
+  const input = ui(id);
+  input.addEventListener("change", async () => {
+    if (!input.reportValidity()) {
+      ui("settings-feedback").textContent = "Укажите скорость от 0,5 до 1000 МиБ/с или оставьте поле пустым.";
+      return;
+    }
+    const value = input.type === "checkbox" ? input.checked : id === "set-speed" || id === "set-conc"
+      ? (input.value === "" ? null : Number(input.value)) : input.value;
+    const affectsPlan = id === "set-live" || id === "up-check-remote";
+    const recheck = affectsPlan && state.lastDryRunJobId;
+    if (affectsPlan) resetPlan();
+    await savePreference({[key]: value});
+    if (id === "set-live" && !ui("new-download").hidden) resetRemoteFilter();
+    if (recheck && pickedPaths.length && !copyBusy) {
+      ui("up-source").querySelector("details").open = true;
+      toast("Параметры изменились. Проверьте файлы ещё раз.");
+    }
+  });
+}
+
+// Diagnostics are built exclusively from the bounded, redacted journal.
+let journalItems = [];
+const dateFormat = new Intl.DateTimeFormat("ru-RU", {
+  day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit",
 });
+function renderJournal() {
+  const query = ui("log-search").value.trim().toLowerCase();
+  const level = ui("log-filter").value;
+  const host = ui("log-entries");
+  const levels = {info: ["info", "Информация"], warning: ["warn", "Предупреждение"], error: ["err", "Ошибка"]};
+  host.replaceChildren();
+  for (const row of journalItems) {
+    const time = dateFormat.format(new Date(row.timestamp));
+    if (level && level !== row.level) continue;
+    if (![time, row.category, row.message, row.detail].join(" ").toLowerCase().includes(query)) continue;
+    const [color, label] = levels[row.level] || levels.info;
+    const entry = document.createElement("details");
+    entry.className = "disclosure log-event";
+    entry.innerHTML = `<summary>
+      <time>${escapeHtml(time)}</time>
+      <span class="log-category"><span class="status-dot ${color}" role="img" aria-label="${label}" title="${label}"></span>${escapeHtml(row.category)}</span>
+      <span class="log-message">${escapeHtml(row.message)}</span>
+    </summary><code class="inset">${escapeHtml(row.detail || row.message)}</code>`;
+    host.append(entry);
+  }
+  if (!host.childElementCount) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = journalItems.length ? "Совпадений нет" : "В журнале пока нет событий";
+    host.append(empty);
+  }
+}
+async function refreshJournal() {
+  const button = ui("log-refresh");
+  if (button.disabled) return;
+  setBusy(button, true);
+  const notice = ui("log-notice");
+  notice.hidden = true;
+  try {
+    const data = await api("/api/journal");
+    journalItems = data.items;
+    renderJournal();
+    notice.hidden = data.persisted;
+    notice.textContent = "Журнал доступен только до закрытия приложения.";
+  } catch {
+    notice.hidden = false;
+    notice.textContent = "Не удалось обновить журнал. Попробуйте ещё раз.";
+  } finally {
+    setBusy(button, false);
+  }
+}
+ui("log-filter").addEventListener("change", renderJournal);
+ui("log-search").addEventListener("input", renderJournal);
+ui("log-refresh").addEventListener("click", refreshJournal);
 
 // Updates UI
 const TOKEN_SOURCE_LABELS = {
@@ -1984,8 +2792,9 @@ const TOKEN_SOURCE_LABELS = {
 };
 
 function renderUpdateInfo(u) {
+  ui("upd-settings").hidden = u.state === "disabled";
   if (u.state === "disabled") {
-    document.getElementById("upd-settings-sub").closest(".m3-card").style.display = "none";
+    ui("update-banner").style.display = "none";
     return;
   }
   const banner = document.getElementById("update-banner");
@@ -2001,7 +2810,7 @@ function renderUpdateInfo(u) {
     document.getElementById("upd-banner-title").textContent =
       `Доступно обновление v${u.latest_version} (текущая v${u.current_version})`;
     document.getElementById("upd-banner-sub").textContent =
-      `${u.asset_name || "Windows .exe"} · ${u.asset_size ? fmtBytes(u.asset_size) : ""} · проверка SHA-256`;
+      [u.asset_size ? fmtBytes(u.asset_size) : "", "После установки приложение перезапустится."].filter(Boolean).join(" · ");
     document.getElementById("upd-notes-box").textContent = u.release_notes || "Описание релиза отсутствует.";
     chip.className = "m3-chip info";
     chip.textContent = `Доступна v${u.latest_version}`;
@@ -2015,11 +2824,11 @@ function renderUpdateInfo(u) {
       chip.textContent = "Ошибка проверки";
       sub.textContent = u.error;
     } else {
-      chip.className = "m3-chip ok";
-      chip.textContent = u.checked_at ? `v${u.current_version} · актуальна ✓` : `v${u.current_version} · не проверено`;
+      chip.className = "m3-chip neutral";
+      chip.textContent = `Версия ${u.current_version}`;
       sub.textContent = u.checked_at
         ? `Последняя проверка: ${u.checked_at.replace("T", " ").slice(0, 19)} UTC`
-        : "Проверка новых версий с верификацией SHA-256 и автоперезапуском";
+        : "Обновления ещё не проверялись.";
     }
   }
 }
@@ -2046,13 +2855,16 @@ document.getElementById("btn-upd-notes").addEventListener("click", () => {
 });
 document.getElementById("btn-upd-install-top").addEventListener("click", triggerUpdateInstall);
 document.getElementById("btn-upd-install-set").addEventListener("click", triggerUpdateInstall);
-document.getElementById("btn-upd-check").addEventListener("click", async () => {
+document.getElementById("btn-upd-check").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  setBusy(button, true);
   try {
     const u = await api("/api/updates/check", { method: "POST" });
     renderUpdateInfo(u);
     if (u.error) toast(u.error);
     else toast(u.update_available ? `Найдена версия v${u.latest_version}!` : "Установлена последняя версия ✓");
   } catch (e) { toast(e.message); }
+  finally { setBusy(button, false); }
 });
 document.getElementById("btn-save-gh-token").addEventListener("click", async () => {
   const tok = document.getElementById("in-gh-token").value.trim();
@@ -2065,20 +2877,25 @@ document.getElementById("btn-save-gh-token").addEventListener("click", async () 
   } catch (e) { toast(e.message); }
 });
 document.getElementById("btn-clear-gh-token").addEventListener("click", async () => {
-  const u = await api("/api/updates/token", { method: "POST", body: { token: null } });
-  renderUpdateInfo(u);
-  toast("Токен удалён из Credential Manager");
+  try {
+    const u = await api("/api/updates/token", { method: "POST", body: { token: null } });
+    ui("in-gh-token").value = "";
+    renderUpdateInfo(u);
+    toast("Токен удалён из Credential Manager");
+  } catch (e) { toast(e.message); }
 });
 
 // SSE real-time updates
 function connectSSE() {
   let refreshTimer = null;
   const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+  es.addEventListener("restarting", () => es.close());
   es.addEventListener("dry_run_progress", ev => {
     const d = JSON.parse(ev.data);
-    document.getElementById("dr-step-label").textContent = `Шаг ${d.step}/3 · ${d.label}`;
-    document.getElementById("dr-step-fill").style.width = `${d.percent}%`;
-    document.getElementById("dr-step-detail").textContent = d.detail;
+    const percent = Math.round(((d.step - 1) * 100 + d.percent) / 3);
+    ui("dr-step-label").textContent = ["", "Ищем файлы…", "Проверяем копии…", "Проверяем место…"][d.step];
+    ui("dr-step-fill").style.width = `${percent}%`;
+    ui("dr-step-detail").textContent = `${percent}%`;
   });
   ["job_status", "item_completed", "item_failed", "network_offline", "network_online", "auth_expired"].forEach(name => {
     es.addEventListener(name, () => {
@@ -2089,8 +2906,7 @@ function connectSSE() {
   es.addEventListener("item_progress", ev => {
     const d = JSON.parse(ev.data);
     if (d.job_id === state.selectedJobId && state.jobs.some(j => j.id === d.job_id && j.status === "running")) {
-      document.getElementById("jd-activity-text").textContent =
-        `Передача: ${d.filename} (${fmtBytes(d.bytes_done)} / ${fmtBytes(d.total_bytes)})`;
+      jdActivity(d.filename, d.bytes_done, d.total_bytes);
     }
   });
   es.addEventListener("auth_updated", () => refreshAuth());
@@ -2141,12 +2957,17 @@ function startBootProgress() {
   const failsafe = setTimeout(finish, 1400);
   try {
     const s = await api("/api/settings");
-    if (s.theme) state.theme = s.theme;
-    if (s.ui_scale) state.uiScale = s.ui_scale;
-    applyThemeAndScale();
+    if (!prefRevision) displaySettings(s);
+    rememberLogin.checked = s.remember_login !== false;
+    updateRememberHint();
+    showInstallOffer = s.show_install_offer !== false;
   } catch {}
   clearTimeout(failsafe);
   finish();
+  api("/api/installation").then(info => {
+    installation = info;
+    renderInstallation();
+  }).catch(() => {});
   api("/api/updates/status").then(renderUpdateInfo).catch(() => {});
   refreshAuth();
   refreshJobs();

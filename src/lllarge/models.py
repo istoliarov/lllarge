@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 Direction = Literal["upload", "download"]
 ServiceName = Literal["icloud_photos", "icloud_drive", "mock"]
+TwoFactorDelivery = Literal["trusted_device", "sms", "unknown", "mock"]
 JobStatus = Literal[
     "draft",
     "scanning",
@@ -42,7 +43,10 @@ class StorageQuota(BaseModel):
 
 class AuthState(BaseModel):
     authenticated: bool = False
+    remember: bool = True
     requires_2fa: bool = False
+    two_factor_delivery: TwoFactorDelivery | None = None
+    two_factor_retry_after: int = 0
     account_hint: str | None = None
     web_access_ok: bool | None = None
     session_expires_at: str | None = None
@@ -144,6 +148,10 @@ class DryRunSummary(BaseModel):
     to_transfer_count: int
     to_transfer_bytes: int
     live_photo_pairs: int = 0
+    live_pairs_to_transfer: int = 0
+    unreadable_count: int = 0
+    catalog_total: int | None = None
+    catalog_missing_hashes: int = 0
     max_file_bytes: int = 0
     quota_available_bytes: int | None = None
     quota_sufficient: bool = True
