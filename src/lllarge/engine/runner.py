@@ -18,9 +18,11 @@ from typing import Any
 from lllarge.backends.base import CloudBackend, UploadResult
 from lllarge.config import UserSettings
 from lllarge.db.store import StateStore, utc_now_iso
+from lllarge.engine.adaptive import AdaptiveLimit
 from lllarge.engine.events import EventBus
 from lllarge.errors import (
     AuthExpiredError,
+    LLLargeError,
     PermanentAssetError,
     RateLimitError,
     TransientNetworkError,
@@ -139,9 +141,19 @@ class TransferEngine:
         self._cancel_flags: dict[str, bool] = {}
         self._runtime_stats: dict[str, dict[str, Any]] = {}
         self._sleep_guard = SleepInhibitor(enabled=settings.prevent_sleep)
-        self._rate_limited_until = 0.0
+        now = time.monotonic()
+        remaining = self.store.throttle_until(backend.service_name) - time.time()
+        self._rate_limited_until = now + remaining if remaining > 0 else 0.0
+        self._adaptive = AdaptiveLimit(now)
+        if remaining > 0 and settings.concurrency == "auto":
+            self._adaptive.reduce(now, cooldown=remaining + 10, throttled=True)
+        self._inflight = 0
+        self._capacity_changed = asyncio.Event()
 
     def update_settings(self, settings: UserSettings) -> None:
+        if settings.concurrency != self.settings.concurrency:
+            self._adaptive = AdaptiveLimit(time.monotonic())
+            self._capacity_changed.set()
         self.settings = settings
         self.backend.bandwidth.configure(settings.speed_limit_mbps)
         self._sleep_guard.enabled = settings.prevent_sleep
@@ -149,7 +161,12 @@ class TransferEngine:
             self._sleep_guard.release()
 
     def get_runtime_stats(self, job_id: str) -> dict[str, Any]:
-        return dict(self._runtime_stats.get(job_id, {}))
+        stats = dict(self._runtime_stats.get(job_id, {}))
+        if self.is_running(job_id):
+            auto = self.settings.concurrency == "auto"
+            stats["auto_concurrency"] = auto
+            stats["transfer_limit"] = self._adaptive.limit if auto else self.settings.concurrency
+        return stats
 
     def is_running(self, job_id: str) -> bool:
         task = self._tasks.get(job_id)
@@ -185,10 +202,13 @@ class TransferEngine:
         if job.status not in ("ready", "paused", "paused_auth", "completed"):
             raise ValueError("Эту задачу сейчас нельзя запустить.")
 
+        if not self.has_running_jobs() and time.monotonic() >= self._rate_limited_until:
+            self._adaptive = AdaptiveLimit(time.monotonic())
         stop_ev = asyncio.Event()
         self._stop_flags[job_id] = stop_ev
         self._cancel_flags[job_id] = False
         self._runtime_stats[job_id] = {
+            "active_transfers": 0,
             "current_file": None,
             "current_file_bytes": 0,
             "current_file_total": 0,
@@ -212,6 +232,7 @@ class TransferEngine:
         stop_ev = self._stop_flags.get(job_id)
         if stop_ev is not None:
             stop_ev.set()
+            self._capacity_changed.set()
         task = self._tasks.get(job_id)
         if task is not None and not task.done():
             # Cancelling an asyncio wrapper does not stop a synchronous iCloud
@@ -227,18 +248,21 @@ class TransferEngine:
         stop_ev = self._stop_flags.get(job_id)
         if stop_ev is not None:
             stop_ev.set()
+            self._capacity_changed.set()
         task = self._tasks.get(job_id)
         if task is not None and not task.done():
             await asyncio.shield(task)
         self.store.update_job_status(job_id, "cancelled")
         self.events.publish("job_status", {"job_id": job_id, "status": "cancelled"})
 
-    async def retry_failed(self, job_id: str, item_ids: list[int] | None = None) -> int:
+    async def retry_failed(
+        self, job_id: str, item_ids: list[int] | None = None, *, confirm_resend: bool = False
+    ) -> int:
         await self._validate_account(job_id)
         job = self.store.get_job(job_id)
         if job is None or job.status == "cancelled" or self._cancel_flags.get(job_id):
             raise ValueError("Задача отменена. Создайте новую задачу копирования.")
-        count = self.store.requeue_failed_items(job_id, item_ids)
+        count = self.store.requeue_failed_items(job_id, item_ids, confirm_resend=confirm_resend)
         if count > 0 and not self.is_running(job_id):
             await self.start_job(job_id)
         return count
@@ -285,68 +309,86 @@ class TransferEngine:
             return
 
         direction = job.direction
-        concurrency = max(1, min(3, self.settings.concurrency))
-        sem = asyncio.Semaphore(concurrency)
         auth_paused = False
+        worker_failed = False
         active_tasks: set[asyncio.Task[None]] = set()
-        # Claim lock so concurrent workers don't grab the same item
-        claim_lock = asyncio.Lock()
 
         async def _worker_process(item: ItemRecord) -> None:
             nonlocal auth_paused
-            async with sem:
-                try:
-                    await self._transfer_single_item(
-                        job_id, direction, item, job.target_root
-                    )
-                except AuthExpiredError as exc:
-                    auth_paused = True
-                    fmt = format_error(exc)
-                    self.store.update_item_status(
-                        item.id,
-                        "queued",
-                        error_code=fmt.code,
-                        error_user_message=fmt.user_message,
-                        error_message=fmt.technical_detail,
-                    )
-                    self.store.update_job_status(job_id, "paused_auth")
-                    self._runtime_stats[job_id]["network_state"] = "auth_expired"
-                    self.events.publish(
-                        "auth_expired",
-                        {
-                            "job_id": job_id,
-                            "message": fmt.user_message,
-                            "http_status": fmt.http_status,
-                        },
-                    )
-                    stop_ev.set()
+            try:
+                await self._transfer_single_item(
+                    job_id, direction, item, job.target_root
+                )
+            except AuthExpiredError as exc:
+                auth_paused = True
+                fmt = format_error(exc)
+                self.store.update_item_status(
+                    item.id,
+                    "queued",
+                    error_code=fmt.code,
+                    error_user_message=fmt.user_message,
+                    error_message=fmt.technical_detail,
+                )
+                self.store.update_job_status(job_id, "paused_auth")
+                self._runtime_stats[job_id]["network_state"] = "auth_expired"
+                self.events.publish(
+                    "auth_expired",
+                    {
+                        "job_id": job_id,
+                        "message": fmt.user_message,
+                        "http_status": fmt.http_status,
+                    },
+                )
+                stop_ev.set()
+
+        def released(task: asyncio.Task[None]) -> None:
+            nonlocal worker_failed
+            # A failed checkpoint must never turn into a successful, empty queue.
+            if task.cancelled() or task.exception() is not None:
+                worker_failed = True
+                stop_ev.set()
+                logger.error("Transfer worker stopped unexpectedly, pausing the queue")
+            active_tasks.discard(task)
+            self._inflight -= 1
+            self._runtime_stats[job_id]["active_transfers"] = len(active_tasks)
+            self._capacity_changed.set()
 
         try:
             while not stop_ev.is_set():
                 # Throttling applies to new requests too, including other queued files.
                 remaining = self._rate_limited_until - time.monotonic()
                 if remaining > 0:
+                    self._runtime_stats[job_id].update(
+                        network_state="offline", retry_in_sec=round(remaining, 1)
+                    )
                     try:
                         await asyncio.wait_for(stop_ev.wait(), timeout=remaining)
                     except TimeoutError:
                         pass
                     continue
-                async with claim_lock:
-                    item = self.store.get_next_runnable_item(job_id)
-                    if item is not None:
-                        self.store.update_item_status(item.id, "in_progress")
+                # No await between checking capacity, claiming a row and reserving a slot.
+                mode = self.settings.concurrency
+                if mode == "auto":
+                    self._adaptive.sample(time.monotonic(), self.settings.speed_limit_mbps)
+                    full = self._inflight >= self._adaptive.limit
+                else:
+                    full = len(active_tasks) >= mode
+                if full:
+                    self._capacity_changed.clear()
+                    try:
+                        await asyncio.wait_for(self._capacity_changed.wait(), 1.0)
+                    except TimeoutError:
+                        pass
+                    continue
 
+                item = self.store.get_next_runnable_item(job_id)
                 if item is not None:
-                    if concurrency == 1:
-                        await _worker_process(item)
-                    else:
-                        t = asyncio.create_task(_worker_process(item))
-                        active_tasks.add(t)
-                        t.add_done_callback(active_tasks.discard)
-                        while len(active_tasks) >= concurrency and not stop_ev.is_set():
-                            await asyncio.wait(
-                                active_tasks, return_when=asyncio.FIRST_COMPLETED
-                            )
+                    self.store.update_item_status(item.id, "in_progress")
+                    self._inflight += 1
+                    task = asyncio.create_task(_worker_process(item))
+                    active_tasks.add(task)
+                    self._runtime_stats[job_id]["active_transfers"] = len(active_tasks)
+                    task.add_done_callback(released)
                     continue
 
                 if active_tasks:
@@ -372,7 +414,11 @@ class TransferEngine:
                         pass
                     # If network was marked offline, probe health before retrying
                     if self._runtime_stats[job_id].get("network_state") == "offline":
-                        if not stop_ev.is_set() and await self.backend.health_check():
+                        if (
+                            not stop_ev.is_set()
+                            and time.monotonic() >= self._rate_limited_until
+                            and await self.backend.health_check()
+                        ):
                             self._runtime_stats[job_id]["network_state"] = "online"
                             self.events.publish("network_online", {"job_id": job_id})
                     continue
@@ -383,6 +429,8 @@ class TransferEngine:
             if active_tasks:
                 await asyncio.gather(*active_tasks, return_exceptions=True)
 
+            if worker_failed:
+                self.store.recover_interrupted_jobs(job_id)
             if self._cancel_flags.get(job_id):
                 self.store.update_job_status(job_id, "cancelled")
             elif auth_paused:
@@ -419,11 +467,22 @@ class TransferEngine:
         stats["current_file"] = item.filename
         stats["current_file_total"] = item.total_size_bytes
         stats["current_file_bytes"] = 0
+        last_report = float("-inf")
+        last_done = -1
 
-        def _on_progress(done: int, total: int) -> None:
+        def _on_progress(done: int, total: int, *, offset: int = 0) -> None:
+            nonlocal last_report, last_done
+            if self.settings.concurrency == "auto":
+                self._adaptive.record(done - max(offset, bytes_done_ref[0]))
             bytes_done_ref[0] = done
-            elapsed = max(0.001, time.monotonic() - t0)
-            speed = done / elapsed
+            # Keep byte accounting exact but avoid one cross-thread SSE call per chunk.
+            now = time.monotonic()
+            if done == last_done or (done != total and now - last_report < 0.2):
+                return
+            last_report, last_done = now, done
+            elapsed = max(0.001, now - t0)
+            speed = max(0, done - offset) / elapsed
+            stats["current_file"] = item.filename
             stats["current_file_bytes"] = done
             stats["current_file_total"] = total
             stats["speed_bps"] = speed
@@ -441,7 +500,12 @@ class TransferEngine:
 
         try:
             if direction == "upload":
-                result = await self._execute_upload(item, _on_progress)
+                try:
+                    result = await self._execute_upload(item, _on_progress)
+                except LLLargeError as exc:
+                    if exc.upload_uncertain:
+                        self.store.mark_upload_uncertain(item.id)
+                    raise
                 if (
                     not result.verified
                     or not result.remote_asset_id.strip()
@@ -455,13 +519,11 @@ class TransferEngine:
                         and result.remote_checksum.lower() != item.sha256
                     )
                 ):
+                    self.store.mark_upload_uncertain(item.id)
                     raise PermanentAssetError(
                         "Unconfirmed upload or metadata mismatch",
                         user_message="Загрузка не подтверждена. Проверьте оригинал в облаке.",
                     )
-                self.store.update_item_status(
-                    item.id, "verifying", remote_asset_id=result.remote_asset_id
-                )
                 self.store.update_item_status(
                     item.id,
                     "completed",
@@ -484,7 +546,8 @@ class TransferEngine:
                 bytes_transferred=bytes_done_ref[0],
                 detail="ok",
             )
-            stats["network_state"] = "online"
+            if time.monotonic() >= self._rate_limited_until:
+                stats.update(network_state="online", retry_in_sec=0)
             self.events.publish(
                 "item_completed",
                 {"job_id": job_id, "item_id": item.id, "filename": item.filename},
@@ -506,6 +569,15 @@ class TransferEngine:
         except (RateLimitError, TransientNetworkError) as exc:
             fmt = format_error(exc)
             retry_after = exc.retry_after if isinstance(exc, RateLimitError) else None
+            delay = self._compute_backoff(attempt_no, retry_after=retry_after)
+            now = time.monotonic()
+            if isinstance(exc, RateLimitError):
+                self._rate_limited_until = max(self._rate_limited_until, now + delay)
+                self.store.remember_throttle(self.backend.service_name, time.time() + delay)
+            if self.settings.concurrency == "auto":
+                self._adaptive.reduce(
+                    now, cooldown=delay + 10, throttled=isinstance(exc, RateLimitError)
+                )
             self.store.record_attempt(
                 item_id=item.id,
                 attempt_no=attempt_no,
@@ -536,11 +608,6 @@ class TransferEngine:
                     },
                 )
             else:
-                delay = self._compute_backoff(attempt_no, retry_after=retry_after)
-                if isinstance(exc, RateLimitError):
-                    self._rate_limited_until = max(
-                        self._rate_limited_until, time.monotonic() + delay
-                    )
                 next_at = (datetime.now(UTC) + timedelta(seconds=delay)).isoformat(
                     timespec="milliseconds"
                 )
@@ -607,22 +674,75 @@ class TransferEngine:
                 raise PermanentAssetError("Missing Live Photo companion path")
             companion = Path(item.companion_path)
             sources.append((companion, item.companion_sha256))
+        snapshots = []
         for path, expected in sources:
             info = to_os_path(path).stat()
+            snapshots.append((path, info))
             cached = self.store.get_cached_hash(
                 normalize_path_key(path), info.st_size, info.st_mtime_ns
             )
-            if expected and cached is None:
+            if expected and (cached is None or item.upload_uncertain):
                 cached = await asyncio.to_thread(compute_sha256_streaming, path)
             if expected and cached != expected:
                 raise PermanentAssetError(
                     "Source changed after scan",
                     user_message="Файл изменился после анализа. Повторите анализ папки.",
                 )
+        result = await self._send_or_reconcile(item, sources, on_progress)
+        for path, before in snapshots:
+            try:
+                after = to_os_path(path).stat()
+                stable = (
+                    os.path.samestat(before, after)
+                    and before.st_mtime_ns == after.st_mtime_ns
+                    and before.st_size == after.st_size
+                )
+            except OSError:
+                stable = False
+            if not stable:
+                error = PermanentAssetError(
+                    "Upload source changed during transfer",
+                    user_message="Исходник изменился при копировании. Проверьте копию в iCloud.",
+                )
+                error.upload_uncertain = True
+                raise error
+        return result
+
+    async def _send_or_reconcile(
+        self, item: ItemRecord, sources: list[tuple[Path, str | None]], on_progress: Any
+    ) -> UploadResult:
+        primary = sources[0][0]
+        if item.upload_uncertain:
+            # The server may have committed before the process lost its response.
+            # With a durable still ID only the video could have been in flight.
+            video_pending = item.item_kind == "live_photo_pair" and bool(item.remote_asset_id)
+            path, digest = sources[1 if video_pending else 0]
+            size = to_os_path(path).stat().st_size
+            found = None
+            if digest:
+                found = await self.backend.find_uploaded_file(path.name, size, digest)
+            if not found or not found.strip():
+                raise PermanentAssetError(
+                    "No verified original after interruption",
+                    code="UploadUnconfirmed",
+                    user_message=(
+                        f"После сбоя не удалось подтвердить копию «{path.name}». "
+                        "Проверьте iCloud. «Повторить все» повторит только проверку этого файла."
+                    ),
+                )
+            if item.item_kind != "live_photo_pair" or video_pending:
+                return UploadResult(
+                    remote_asset_id=(item.remote_asset_id or found) if video_pending else found,
+                    companion_remote_asset_id=found if video_pending else None,
+                    remote_size_bytes=item.total_size_bytes,
+                )
+            # The backend must persist the still ID before sending the video.
+            self.store.update_item_status(item.id, "in_progress", remote_asset_id=found)
+            item.remote_asset_id = found
         if item.item_kind == "live_photo_pair":
             return await self.backend.upload_live_photo_pair(
                 primary,
-                companion,
+                sources[1][0],
                 content_identifier=item.content_identifier,
                 confirmed_still_id=item.remote_asset_id,
                 on_still_confirmed=lambda remote_id: self.store.update_item_status(
@@ -657,6 +777,8 @@ class TransferEngine:
             created = True
         # Bind ownership to the opened file, not a second lookup of its name.
         # Keeping the handle open also prevents replacement on Windows.
+        comparable = item.sha256 and re.fullmatch(r"[0-9a-fA-F]{64}", item.sha256)
+        digest = None
         with guard:
             part = _check_part(part_path, os.fstat(guard.fileno()))
             identity = f"{part.st_dev}:{part.st_ino}"
@@ -669,14 +791,29 @@ class TransferEngine:
                 )
             resume_offset = part.st_size if part.st_size < item.total_size_bytes else 0
 
-            written = await self.backend.download_asset(
-                item.remote_asset_id,
-                part_path,
-                resume_offset=resume_offset,
-                live_video=item.item_kind == "live_photo_video",
-                expected_fingerprint=item.remote_fingerprint,
-                on_progress=on_progress,
-            )
+            # Exclude an existing partial file from the throughput sample.
+            def progress(done: int, total: int) -> None:
+                on_progress(done, total, offset=resume_offset)
+
+            # A crash can occur after the final byte but before publication.
+            if comparable and item.sha256 and part.st_size == item.total_size_bytes > 0:
+                candidate = await asyncio.to_thread(compute_sha256_streaming, part_path)
+                current = _check_part(part_path, part)
+                if current.st_mtime_ns != part.st_mtime_ns or current.st_size != part.st_size:
+                    raise PermanentAssetError("Partial changed during verification")
+                if candidate == item.sha256.lower():
+                    digest = candidate
+            if digest:
+                written = part.st_size
+            else:
+                written = await self.backend.download_asset(
+                    item.remote_asset_id,
+                    part_path,
+                    resume_offset=resume_offset,
+                    live_video=item.item_kind == "live_photo_video",
+                    expected_fingerprint=item.remote_fingerprint,
+                    on_progress=progress,
+                )
 
         # Verify expected size when known
         received = _check_part(part_path, part)
@@ -688,9 +825,9 @@ class TransferEngine:
                 f"Incomplete download: expected {item.total_size_bytes} bytes, "
                 f"got {actual}."
             )
-        comparable = item.sha256 and re.fullmatch(r"[0-9a-fA-F]{64}", item.sha256)
-        digest = None
-        if comparable or item.remote_fingerprint:
+        if digest and received.st_mtime_ns != part.st_mtime_ns:
+            raise PermanentAssetError("Partial changed after verification")
+        if not digest and (comparable or item.remote_fingerprint):
             digest = await asyncio.to_thread(compute_sha256_streaming, part_path)
             if comparable and item.sha256 and digest != item.sha256.lower():
                 raise TransientNetworkError("Downloaded SHA-256 mismatch")

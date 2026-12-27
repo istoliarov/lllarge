@@ -41,6 +41,10 @@ class CloudBackend(Protocol):
 
     def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]: ...
 
+    async def find_uploaded_file(self, filename: str, size: int, sha256: str) -> str | None:
+        """Return a remote ID only after confirming original content, never by name alone."""
+        ...
+
     async def upload_file(
         self,
         source_path: Path,

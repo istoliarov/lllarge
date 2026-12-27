@@ -95,6 +95,7 @@ class JobRecord(BaseModel):
 
 
 class ItemRecord(BaseModel):
+    upload_uncertain: bool = False
     id: int
     job_id: str
     item_kind: ItemKind

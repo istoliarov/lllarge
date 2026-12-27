@@ -6,6 +6,7 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Annotated, Literal
 
 from platformdirs import user_data_dir
 from pydantic import BaseModel, Field
@@ -14,7 +15,7 @@ from pydantic import BaseModel, Field
 class UserSettings(BaseModel):
     """Persisted user preferences."""
 
-    concurrency: int = Field(default=1, ge=1, le=3)
+    concurrency: Literal["auto"] | Annotated[int, Field(ge=1, le=3)] = "auto"
     speed_limit_mbps: float | None = Field(default=None, ge=0.5, le=1000.0)
     prevent_sleep: bool = True
     check_remote: bool = True

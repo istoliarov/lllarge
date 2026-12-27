@@ -24,6 +24,54 @@ async def _run(store: StateStore, backend: MockFaultInjectionBackend, job_id: st
     return store.get_job(job_id)
 
 
+@pytest.mark.parametrize("kind", ["valid", "corrupt", "opaque", "foreign"])
+async def test_complete_part_after_crash(store, tmp_path, kind):
+    backend = MockFaultInjectionBackend()
+    dest = tmp_path / "demo.mov"
+    asset = backend.seed_remote_asset(asset_id="demo", filename=dest.name, payload=b"data")
+    if kind == "opaque":
+        asset.checksum = "opaque"
+    store.upsert_remote_assets("mock", [asset])
+    job, _ = run_download_dry_run(
+        store=store, service="mock", target_dir=tmp_path, settings=UserSettings()
+    )
+    item = store.get_next_runnable_item(job.id)
+    part = tmp_path / "demo.mov.lllarge.part"
+    part.write_bytes(b"data" if kind == "valid" else b"junk")
+    st = part.stat()
+    if kind != "foreign":
+        store.remember_download_part(item.id, f"{st.st_dev}:{st.st_ino}")
+    store.update_item_status(item.id, "in_progress")
+    store.recover_interrupted_jobs()
+    result = await _run(store, backend, job.id)
+    if kind == "foreign":
+        assert not dest.exists() and part.read_bytes() == b"junk"
+        assert result.failed_items == 1 and not backend.download_calls
+    else:
+        assert result.completed_items == 1 and dest.read_bytes() == b"data"
+        assert backend.download_calls == ([] if kind == "valid" else [("demo", 0)])
+
+
+async def test_changed_during_upload_cannot_poison_dedup(store, tmp_path):
+    source = tmp_path / "demo.jpg"
+    source.write_bytes(b"before")
+
+    class ChangingSource(MockFaultInjectionBackend):
+        async def upload_file(self, path, **kwargs):
+            path.write_bytes(b"edited")
+            os.utime(path, (1234567890, 1234567890))
+            receipt = await super().upload_file(path, **kwargs)
+            receipt.remote_checksum = None
+            return receipt
+
+    job, _ = run_upload_dry_run(
+        store=store, service="mock", sources=[source], settings=UserSettings()
+    )
+    result = await _run(store, ChangingSource(), job.id)
+    assert result.failed_items == 1 and result.completed_items == 0
+    assert store.list_items(job.id).items[0].upload_uncertain
+
+
 async def test_overlapping_sources_upload_one_live_photo(store: StateStore, tmp_path: Path):
     folder = tmp_path / "album"
     folder.mkdir()

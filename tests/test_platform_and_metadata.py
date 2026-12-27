@@ -60,7 +60,7 @@ def test_sleep_inhibitor_lifecycle() -> None:
 def test_settings_and_logging_persistence(tmp_path: Path) -> None:
     paths = AppPaths(tmp_path / "cfg")
     defaults = load_settings(paths)
-    assert defaults.concurrency == 1
+    assert defaults.concurrency == "auto"
     assert defaults.prevent_sleep is True
 
     updated = UserSettings(concurrency=2, speed_limit_mbps=12.5, prevent_sleep=False)

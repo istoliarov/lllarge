@@ -216,6 +216,7 @@ def run_upload_dry_run(
     )
 
     discovered_files = len(raw_files)
+    del raw_files
     discovered_bytes = sum(u.total_size for u in units)
     max_file_bytes = max(
         (max(u.primary_size, u.companion_size) for u in units),
@@ -364,7 +365,9 @@ def run_upload_dry_run(
     if on_progress:
         on_progress(3, "Сверка с iCloud Photos", 50.0, "Сохранение очереди и проверка квоты…")
 
+    del units, seen_in_batch
     store.add_items_bulk(items_to_insert)
+    store.inherit_upload_checks(job.id)
     store.update_job_status(job.id, "ready")
 
     warnings: list[str] = []

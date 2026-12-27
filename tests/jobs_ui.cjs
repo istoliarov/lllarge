@@ -29,7 +29,7 @@ const download = {
   completed_items: 0, skipped_items: 0, transferred_bytes: 0,
   runtime: {current_file: "demo.mov", current_file_bytes: 40, current_file_total: 100},
 };
-const state = {jobs: []}, posts = [];
+const state = {jobs: []}, posts = [], bodies = [];
 let jobs = [], items = [], reads = 0, delayed = null;
 const context = vm.createContext({
   state, TOKEN: "synthetic",
@@ -39,7 +39,7 @@ const context = vm.createContext({
   },
   toast() {}, renderPages() {},
   async api(path, options) {
-    if (options?.method === "POST") { posts.push(path); return {}; }
+    if (options?.method === "POST") { posts.push(path); bodies.push(options.body); return {}; }
     if (path === "/api/jobs") return {jobs};
     assert.match(path, /^\/api\/jobs\/job\d\/items\?/);
     reads++;
@@ -57,6 +57,11 @@ async function test() {
   assert.equal(element("jobs-empty").hidden, false);
   jobs = [upload];
   await context.refreshJobs();
+  Object.assign(upload.runtime, {auto_concurrency: true, transfer_limit: 3});
+  context.renderSelectedJob();
+  assert.match(element("jd-remaining").textContent, /Авто до 3/);
+  upload.runtime.auto_concurrency = false;
+  context.renderSelectedJob();
   assert.equal(element("jobs-list").hidden, true);
   assert.equal(element("jd-title").textContent, "Лето → iCloud");
   assert.equal(element("jd-percent").textContent, "60%");
@@ -85,6 +90,21 @@ async function test() {
   assert.equal(state.subtab, "quarantine");
   assert.match(element("jd-tbody").innerHTML, /Нет места/);
   assert.doesNotMatch(element("jd-tbody").innerHTML, /debug|<file>/);
+  assert.doesNotMatch(element("jd-tbody").innerHTML, /data-resend/);
+  const resend = {dataset: {resend: "42"}, addEventListener(name, cb) { this[name] = cb; }};
+  element("jd-tbody").querySelectorAll = sel => sel === "[data-resend]" ? [resend] : [];
+  items = [{...items[0], id: 42, upload_uncertain: true, last_error_code: "UploadUnconfirmed"}];
+  await context.renderJobItems();
+  assert.match(element("jd-tbody").innerHTML, /data-resend="42"/);
+  context.window = {confirm: () => false};
+  resend.click();
+  assert.equal(posts.length, 1);
+  context.window.confirm = () => true;
+  resend.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posts.pop(), "/api/jobs/job1/retry-failed");
+  assert.equal(JSON.stringify(bodies.pop()), '{"item_ids":[42],"confirm_resend":true}');
+  element("jd-tbody").querySelectorAll = () => [];
 
   let release;
   delayed = new Promise(resolve => { release = resolve; });

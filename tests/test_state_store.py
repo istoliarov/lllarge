@@ -180,6 +180,7 @@ def test_upgrade_existing_queue_is_idempotent(tmp_path: Path):
     connection = sqlite3.connect(path)
     with connection:
         connection.executescript(SCHEMA_SQL)
+        connection.execute("DROP TABLE transfer_throttles")
         assert "remote_fingerprint" not in {
             row[1] for row in connection.execute("PRAGMA table_info(items)")
         }
@@ -194,7 +195,8 @@ def test_upgrade_existing_queue_is_idempotent(tmp_path: Path):
         db = StateStore(path)
         try:
             assert db.get_job("test").status == "paused"
-            assert {"remote_fingerprint", "companion_remote_asset_id"} <= {
+            assert db.throttle_until("mock") == 0
+            assert {"remote_fingerprint", "companion_remote_asset_id", "upload_uncertain"} <= {
                 row[1] for row in db._conn.execute("PRAGMA table_info(items)")
             }
             assert {"live_video_size_bytes", "live_video_checksum"} <= {

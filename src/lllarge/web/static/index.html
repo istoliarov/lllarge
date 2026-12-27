@@ -1598,7 +1598,7 @@
                   <label class="m3-switch"><input type="checkbox" id="up-check-remote" aria-label="Проверять копии в iCloud" disabled><span class="m3-switch-track"></span></label>
                 </div>
                 <div class="between"><label for="set-conc">Одновременные передачи</label>
-                  <select id="set-conc" disabled><option>1</option><option>2</option><option>3</option></select>
+                  <select id="set-conc" disabled><option value="auto">Авто</option><option>1</option><option>2</option><option>3</option></select>
                 </div>
                 <div class="between"><label for="set-speed">Скорость, МиБ/с</label>
                   <input type="number" id="set-speed" min="0.5" max="1000" step="any" placeholder="Без лимита" disabled>
@@ -2211,6 +2211,9 @@ function renderSelectedJob() {
   jdProgress(pct, j.transferred_bytes, j.transfer_bytes);
   jdActivity(running && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
   jd("jd-remaining").textContent = cancelled ? "" : remaining ? `Осталось ${remaining}` : jdFiles(j.total_items);
+  if (running && rt.auto_concurrency && rt.transfer_limit) {
+    jd("jd-remaining").textContent += ` · Авто до ${rt.transfer_limit}`;
+  }
 
   jd("jd-toggle-btn").hidden = !["running", "ready", "paused"].includes(j.status) || (!running && !remaining);
   jd("jd-toggle-label").textContent = running ? "Пауза" : j.status === "paused" ? "Продолжить" : "Начать";
@@ -2303,8 +2306,18 @@ async function renderJobItems() {
       <td>${escapeHtml(it.filename)}</td>
       <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
       <td>${escapeHtml(it.last_error_user_message || "Ошибка копирования")}</td>
-      <td><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">Показать</button></td>
+      <td><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">Показать</button>
+        ${it.upload_uncertain && it.last_error_code === "UploadUnconfirmed" && jdSelected()?.status !== "cancelled"
+          ? `<button class="m3-btn sm" data-resend="${it.id}">Отправить заново…</button>` : ""}
+      </td>
     </tr>`).join("") || empty("Ошибок нет");
+    tbody.querySelectorAll("[data-resend]").forEach(b => b.addEventListener("click", () => {
+      const item = data.items.find(it => it.id === Number(b.dataset.resend));
+      if (!item || jid !== state.selectedJobId) return;
+      if (window.confirm(`Вы проверили iCloud и убедились, что копии нет?\n\n${item.last_error_user_message}\n\nОтправить заново? Если копия уже есть, может появиться дубль.`)) {
+        jdAction("retry-failed", {item_ids: [item.id], confirm_resend: true});
+      }
+    }));
     tbody.querySelectorAll("[data-reveal]").forEach(b => b.addEventListener("click", async () => {
       try {
         const result = await api("/api/fs/reveal", { method: "POST", body: { path: b.dataset.reveal } });
@@ -2345,14 +2358,14 @@ jd("jd-cancel-no").addEventListener("click", () => {
   jd("jd-more-btn").focus();
 });
 
-async function jdAction(action) {
+async function jdAction(action, body) {
   const j = jdSelected();
   if (!j || jd("jd-toggle-btn").disabled) return;
   const controls = ["jd-toggle-btn", "jd-cancel", "jd-cancel-yes", "btn-retry-all-q"].map(jd);
   controls.forEach(b => { b.disabled = true; });
   if (action === "pause") toast("Пауза после завершения текущих файлов");
   try {
-    const res = await api(`/api/jobs/${encodeURIComponent(j.id)}/${action}`, {method: "POST"});
+    const res = await api(`/api/jobs/${encodeURIComponent(j.id)}/${action}`, {method: "POST", body});
     if (action === "retry-failed") toast(`В очереди повторно: ${res.requeued}`);
     if (j.id === state.selectedJobId) jd("jd-cancel-box").classList.remove("open");
   } catch (e) {
@@ -2853,7 +2866,8 @@ for (const [id, key] of Object.entries(preferences)) {
       ui("settings-feedback").textContent = "Укажите скорость от 0,5 до 1000 МиБ/с или оставьте поле пустым.";
       return;
     }
-    const value = input.type === "checkbox" ? input.checked : id === "set-speed" || id === "set-conc"
+    const value = input.type === "checkbox" ? input.checked : id === "set-conc" && input.value === "auto"
+      ? "auto" : id === "set-speed" || id === "set-conc"
       ? (input.value === "" ? null : Number(input.value)) : input.value;
     const affectsPlan = id === "set-live" || id === "up-check-remote";
     const recheck = affectsPlan && state.lastDryRunJobId;

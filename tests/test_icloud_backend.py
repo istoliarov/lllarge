@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import tracemalloc
+import weakref
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +20,11 @@ from pyicloud.exceptions import (
 )
 from pyicloud.services.photos.exceptions import PhotosApiError, PhotosAuthError, PhotosRateLimited
 
-from lllarge.backends.icloud_photos import ICloudPhotosBackend, _classify_icloud_exception
+from lllarge.backends.icloud_photos import (
+    ASSET_CACHE_LIMIT,
+    ICloudPhotosBackend,
+    _classify_icloud_exception,
+)
 from lllarge.errors import (
     AuthExpiredError,
     PermanentAssetError,
@@ -129,6 +136,105 @@ class _FakePyiCloudService:
 
     def logout(self) -> None:
         self.logged_out = True
+
+
+async def test_bounded_catalog_and_evicted_download(tmp_path):
+    service = _FakePyiCloudService("synthetic")
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = service
+    alive = weakref.WeakSet()
+
+    def album():
+        for i in range(14000):
+            photo = _FakePhoto(str(i), f"test{i}.jpg", service.sample_payload)
+            alive.add(photo)
+            yield photo
+
+    service.photos.all = album()
+    count = 0
+    async for _ in backend.iter_remote_assets():
+        count += 1
+        assert len(alive) <= ASSET_CACHE_LIMIT
+    assert count == 14000
+    assert len(backend._asset_cache) == ASSET_CACHE_LIMIT
+    assert "0" not in backend._asset_cache
+    service.photos.all = {"0": _FakePhoto("0", "test0.jpg", service.sample_payload)}
+    target = tmp_path / "test.part"
+    await backend.download_asset("0", target)
+    assert target.read_bytes() == service.sample_payload
+    assert len(backend._asset_cache) == ASSET_CACHE_LIMIT
+
+
+async def test_recovery_hashes_original_and_rejects_incomplete_response(tmp_path):
+    service = _FakePyiCloudService("synthetic")
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = service
+    payload = b"synthetic" * 20000
+    service.photos.all = [_FakePhoto("id", "test.mov", payload)]
+    digest = hashlib.sha256(payload).hexdigest()
+    service.session_obj.payload = b"X" * len(payload)
+    assert await backend.find_uploaded_file("test.mov", len(payload), digest) is None
+    service.session_obj.payload = payload[:-1]
+    with pytest.raises(TransientNetworkError):
+        await backend.find_uploaded_file("test.mov", len(payload), digest)
+    service.session_obj.payload = payload
+    assert await backend.find_uploaded_file("test.mov", len(payload), digest) == "id"
+    assert service.uploaded_paths == []
+
+
+async def test_large_original_verification_is_streamed(tmp_path):
+    service = _FakePyiCloudService("synthetic")
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = service
+    size = 256 * 1024 * 1024
+    chunk = b"x" * 65536
+    digest = hashlib.sha256()
+    for _ in range(size // len(chunk)):
+        digest.update(chunk)
+
+    class Stream(_FakeResponse):
+        def iter_content(self, chunk_size):
+            assert chunk_size == len(chunk)
+            for _ in range(size // chunk_size):
+                yield b"x" * chunk_size
+
+    response = Stream(200, b"", {"Content-Length": str(size)})
+    service.session_obj.get = lambda *a, **kw: response
+    service._photo.size = size
+    service._photo.filename = "large.mov"
+    tracing = tracemalloc.is_tracing()
+    if not tracing:
+        tracemalloc.start()
+    try:
+        assert await backend.find_uploaded_file("large.mov", size, digest.hexdigest()) == "p-1"
+        if not tracing:
+            peak = tracemalloc.get_traced_memory()[1]
+            print("256 MiB verification, peak traced bytes", peak)
+            assert peak < 8 * 1024 * 1024
+    finally:
+        if not tracing:
+            tracemalloc.stop()
+    assert response.closed
+
+
+async def test_lost_registration_response_requires_check(tmp_path, monkeypatch):
+    service = _FakePyiCloudService("synthetic")
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = service
+    source = tmp_path / "fake.jpg"
+    source.write_bytes(b"sample")
+
+    def lose_response(path):
+        from lllarge.backends.upload_stream import _current
+
+        upload = _current.get()
+        upload.progress(upload.size, upload.size)
+        raise requests.Timeout()
+
+    monkeypatch.setattr(service.photos, "upload", lose_response)
+    with pytest.raises(TransientNetworkError) as error:
+        await backend.upload_file(source)
+    assert error.value.upload_uncertain
 
 
 @pytest.mark.asyncio
@@ -276,6 +382,49 @@ async def test_range_mismatch_preserves_partial_file(tmp_path: Path, content_ran
         await backend.download_asset("p-1", part, resume_offset=2)
     assert response.closed
     assert part.read_bytes() == b"ab"
+
+
+@pytest.mark.parametrize("status, span, length", [
+    (200, "bytes 1-5/6", "6"),
+    (206, "bytes 2-3/6", "3"),
+    (206, "bytes 2-6/6", "5"),
+])
+async def test_inconsistent_response_never_truncates_prefix(tmp_path, status, span, length):
+    svc = _FakePyiCloudService("test@example.invalid")
+    svc._photo.size = 6
+    response = _FakeResponse(status, b"abcdef", {"Content-Range": span, "Content-Length": length})
+    svc.photos.session = SimpleNamespace(get=lambda *a, **kw: response)
+    backend = ICloudPhotosBackend(tmp_path / "s")
+    backend._api = svc
+    part = tmp_path / "image.part"
+    part.write_bytes(b"ab")
+    with pytest.raises(TransientNetworkError):
+        await backend.download_asset("p-1", part, resume_offset=2)
+    assert response.closed and part.read_bytes() == b"ab"
+
+
+async def test_short_ranges_resume_until_full_size(tmp_path):
+    svc = _FakePyiCloudService("test@example.invalid")
+    svc._photo.size = 8
+    responses = [
+        _FakeResponse(206, b"cd", {"Content-Range": "bytes 2-3/8", "Content-Length": "2"}),
+        _FakeResponse(206, b"ef", {"Content-Range": "bytes 4-5/8"}),
+        _FakeResponse(206, b"gh", {"Content-Range": "bytes 6-7/8"}),
+    ]
+    ranges = []
+
+    def get(url, headers, **kw):
+        ranges.append(headers["Range"])
+        return responses[len(ranges) - 1]
+
+    svc.photos.session = SimpleNamespace(get=get)
+    backend = ICloudPhotosBackend(tmp_path / "s")
+    backend._api = svc
+    part = tmp_path / "image.part"
+    part.write_bytes(b"ab")
+    assert await backend.download_asset("p-1", part, resume_offset=2) == 8
+    assert ranges == ["bytes=2-", "bytes=4-", "bytes=6-"]
+    assert part.read_bytes() == b"abcdefgh" and all(r.closed for r in responses)
 
 
 def test_typed_photos_errors_and_session_retry_after():

@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from lllarge import __version__
@@ -80,6 +80,7 @@ class DownloadDryRunRequest(BaseModel):
 
 class RetryFailedRequest(BaseModel):
     item_ids: list[int] | None = None
+    confirm_resend: StrictBool = False
 
 
 class RevealPathRequest(BaseModel):
@@ -735,7 +736,9 @@ def create_app(
             raise HTTPException(status_code=404, detail="Задача не найдена")
         ids = req.item_ids if req else None
         try:
-            requeued = await ctx.engine.retry_failed(job_id, ids)
+            requeued = await ctx.engine.retry_failed(
+                job_id, ids, confirm_resend=bool(req and req.confirm_resend)
+            )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"requeued": requeued}

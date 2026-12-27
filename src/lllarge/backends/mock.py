@@ -198,6 +198,12 @@ class MockFaultInjectionBackend:
         for asset in list(self.remote_assets.values()):
             yield asset
 
+    async def find_uploaded_file(self, filename: str, size: int, sha256: str) -> str | None:
+        async for asset in self.iter_remote_assets():
+            if asset.filename == filename and asset.size_bytes == size and asset.checksum == sha256:
+                return asset.remote_asset_id
+        return None
+
     async def upload_file(
         self,
         source_path: Path,

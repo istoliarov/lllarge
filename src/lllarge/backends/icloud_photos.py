@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
 import re
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
+from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from typing import Any
 
 import requests
@@ -48,7 +52,53 @@ from lllarge.platform.paths import to_os_path
 logger = logging.getLogger("lllarge.icloud")
 
 DOWNLOAD_CHUNK_BYTES = 64 * 1024
+ASSET_CACHE_LIMIT = 128
 RESEND_INTERVAL = 30
+
+
+def _check_download_status(resp: requests.Response) -> None:
+    status = resp.status_code
+    if status in (401, 403):
+        raise AuthExpiredError("Сессия истекла при скачивании.", http_status=status)
+    if status in (421, 429):
+        raise RateLimitError(
+            "Ограничение скорости Apple при скачивании.",
+            retry_after=parse_retry_after(resp.headers.get("Retry-After")) or 30.0,
+            http_status=status,
+        )
+    if status >= 500 or status == 408:
+        raise TransientNetworkError("Ошибка сервера Apple.", http_status=status)
+    if status not in (200, 206):
+        raise PermanentAssetError("Не удалось скачать объект.", http_status=status)
+
+
+def _download_bounds(resp: requests.Response, offset: int, expected: int) -> tuple[int, int, int]:
+    """Validate a response before writing. Bounds are [start, stop) in the original."""
+    length = resp.headers.get("Content-Length")
+    if length is not None and not re.fullmatch(r"[0-9]+", length):
+        raise TransientNetworkError("Invalid Content-Length")
+    content_range = resp.headers.get("Content-Range")
+    if resp.status_code == 206 or content_range is not None:
+        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range or "")
+        if not match:
+            raise TransientNetworkError("Missing or invalid Content-Range")
+        start, end, total = map(int, match.groups())
+        stop = end + 1
+        if (
+            not start < stop <= total
+            or (expected and total != expected)
+            or (resp.status_code == 206 and start != offset)
+            or (resp.status_code == 200 and (start != 0 or stop != total))
+        ):
+            raise TransientNetworkError("Unexpected Content-Range")
+    else:
+        start = 0
+        stop = total = expected or int(length or 0)
+    if not total:
+        raise PermanentAssetError("Original file size unavailable")
+    if length is not None and int(length) != stop - start:
+        raise TransientNetworkError("Unexpected Content-Length")
+    return start, stop, total
 
 
 def _auth_error(message: str, status: int = 401) -> AuthExpiredError:
@@ -166,7 +216,8 @@ class ICloudPhotosBackend:
         self._delivery: TwoFactorDelivery | None = None
         self._next_request = 0.0
         self._account_hint: str | None = self._load_account_hint()
-        self._asset_cache: dict[str, Any] = {}
+        self._asset_cache: OrderedDict[str, Any] = OrderedDict()
+        self._cache_lock = Lock()
 
     def _load_account_hint(self) -> str | None:
         if not self._meta_path.exists():
@@ -395,7 +446,8 @@ class ICloudPhotosBackend:
         self._account_hint = None
         self._delivery = None
         self._next_request = 0.0
-        self._asset_cache.clear()
+        with self._cache_lock:
+            self._asset_cache.clear()
         if self._temporary_session is not None:
             self._temporary_session.cleanup()
             self._temporary_session = None
@@ -426,9 +478,32 @@ class ICloudPhotosBackend:
             raise AuthExpiredError("Сессия iCloud не активна или требует 2FA.", http_status=401)
         return self._api
 
+    def _cache_photo(self, asset_id: str, photo: Any) -> None:
+        with self._cache_lock:
+            self._asset_cache[asset_id] = photo
+            self._asset_cache.move_to_end(asset_id)
+            if len(self._asset_cache) > ASSET_CACHE_LIMIT:
+                self._asset_cache.popitem(last=False)
+
+    def _lookup_photo(self, asset_id: str) -> Any:
+        api = self._require_api()
+        with self._cache_lock:
+            if asset_id in self._asset_cache:
+                self._asset_cache.move_to_end(asset_id)
+                return self._asset_cache[asset_id]
+        album = api.photos.all
+        if hasattr(album, "get"):
+            candidate = album.get(asset_id)
+            if candidate and (getattr(candidate, "id", None) or candidate.asset_id) == asset_id:
+                return candidate
+            return None
+        return next((p for p in album if (
+            getattr(p, "id", None) or getattr(p, "asset_id", None)
+        ) == asset_id), None)
+
     def _photo_to_remote_asset(self, photo: Any, album_name: str | None = None) -> RemoteAsset:
         asset_id = str(getattr(photo, "id", None) or getattr(photo, "asset_id", ""))
-        self._asset_cache[asset_id] = photo
+        self._cache_photo(asset_id, photo)
         created_val = getattr(photo, "created", None) or getattr(photo, "asset_date", None)
         created_iso = created_val.isoformat() if hasattr(created_val, "isoformat") else (
             str(created_val) if created_val else None
@@ -471,19 +546,57 @@ class ICloudPhotosBackend:
         )
 
     async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
-        def _collect() -> list[RemoteAsset]:
-            api = self._require_api()
-            try:
-                results: list[RemoteAsset] = []
-                for photo in api.photos.all:
-                    results.append(self._photo_to_remote_asset(photo))
-                return results
-            except Exception as exc:
-                raise _classify_icloud_exception(exc) from exc
+        try:
+            photos = await asyncio.to_thread(lambda: iter(self._require_api().photos.all))
 
-        assets = await asyncio.to_thread(_collect)
-        for asset in assets:
-            yield asset
+            def batch() -> list[RemoteAsset]:
+                return [self._photo_to_remote_asset(p) for p in islice(photos, 64)]
+
+            while assets := await asyncio.to_thread(batch):
+                for asset in assets:
+                    yield asset
+        except LLLargeError:
+            raise
+        except Exception as exc:
+            raise _classify_icloud_exception(exc) from exc
+
+    async def find_uploaded_file(self, filename: str, size: int, sha256: str) -> str | None:
+        # Apple's fileChecksum is opaque. Compare actual bytes without a temporary file.
+        def search() -> str | None:
+            api = self._require_api()
+            for photo in api.photos.all:
+                if photo.filename != filename or photo.size != size:
+                    continue
+                url = photo.download_url("original")
+                if not url:
+                    continue
+                response = api.photos.session.get(
+                    url, stream=True, headers={"Accept-Encoding": "identity"}, timeout=(15, 60)
+                )
+                with closing(response):
+                    _check_download_status(response)
+                    if response.status_code != 200:
+                        raise TransientNetworkError("Incomplete original during verification")
+                    digest = hashlib.sha256()
+                    received = 0
+                    for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_BYTES):
+                        received += len(chunk)
+                        if received > size:
+                            raise TransientNetworkError("Oversized original during verification")
+                        self.bandwidth.wait(len(chunk))
+                        digest.update(chunk)
+                    if received != size:
+                        raise TransientNetworkError("Incomplete original during verification")
+                    if digest.hexdigest() == sha256:
+                        return self._photo_to_remote_asset(photo).remote_asset_id
+            return None
+
+        try:
+            return await asyncio.to_thread(search)
+        except LLLargeError:
+            raise
+        except Exception as exc:
+            raise _classify_icloud_exception(exc) from exc
 
     async def upload_file(
         self,
@@ -495,14 +608,25 @@ class ICloudPhotosBackend:
             api = self._require_api()
             os_path = to_os_path(source_path)
             total = os_path.stat().st_size
+            body_read = False
+
+            def progress(done: int, size: int) -> None:
+                nonlocal body_read
+                body_read |= done == size
+                if on_progress:
+                    on_progress(done, size)
+
             if on_progress:
                 on_progress(0, total)
             try:
                 photos = api.photos
-                with monitor_upload(photos.session, os_path, total, self.bandwidth, on_progress):
+                with monitor_upload(photos.session, os_path, total, self.bandwidth, progress):
                     asset = photos.upload(str(os_path))
             except Exception as exc:
-                raise _classify_icloud_exception(exc) from exc
+                error = _classify_icloud_exception(exc)
+                if body_read and isinstance(error, LLLargeError):
+                    error.upload_uncertain = True
+                raise error from exc
 
             remote_id = str(
                 getattr(asset, "id", None) or getattr(asset, "asset_id", None) or ""
@@ -511,13 +635,15 @@ class ICloudPhotosBackend:
             if not remote_id or remote_size is None or int(remote_size) != total:
                 # pyicloud can return None even after registration (indexing timeout).
                 # Blind retries could submit the same file repeatedly.
-                raise PermanentAssetError(
+                error = PermanentAssetError(
                     "iCloud did not confirm asset ID and original size",
                     user_message="iCloud не подтвердил загрузку. Проверьте файл перед повтором.",
                 )
+                error.upload_uncertain = True
+                raise error
             if on_progress:
                 on_progress(total, total)
-            self._asset_cache[remote_id] = asset
+            self._cache_photo(remote_id, asset)
             return UploadResult(
                 remote_asset_id=remote_id,
                 verified=True,
@@ -573,14 +699,7 @@ class ICloudPhotosBackend:
     ) -> int:
         def _do_download() -> int:
             api = self._require_api()
-            photo = self._asset_cache.get(remote_asset_id)
-            if photo is None:
-                for candidate in api.photos.all:
-                    cid = str(getattr(candidate, "id", None) or getattr(candidate, "asset_id", ""))
-                    self._asset_cache[cid] = candidate
-                    if cid == remote_asset_id:
-                        photo = candidate
-                        break
+            photo = self._lookup_photo(remote_asset_id)
             if photo is None:
                 raise PermanentAssetError(
                     f"Объект {remote_asset_id} не найден в iCloud Photos.", http_status=404
@@ -604,68 +723,46 @@ class ICloudPhotosBackend:
                     ),
                 )
 
-            headers = {"Accept-Encoding": "identity"}
-            if resume_offset > 0 and part_target_path.exists():
-                headers["Range"] = f"bytes={resume_offset}-"
-
-            resp = api.photos.session.get(url, stream=True, headers=headers, timeout=(15, 60))
-            with closing(resp):
-                status = resp.status_code
-                if status in (401, 403):
-                    raise AuthExpiredError("Сессия истекла при скачивании.", http_status=status)
-                if status in (421, 429):
-                    raise RateLimitError(
-                        "Ограничение скорости Apple при скачивании.",
-                        retry_after=parse_retry_after(resp.headers.get("Retry-After")) or 30.0,
-                        http_status=status,
+            expected = (meta.live_video_size_bytes or 0) if live_video else meta.size_bytes
+            offset = resume_offset
+            part_target_path.parent.mkdir(parents=True, exist_ok=True)
+            target = to_os_path(part_target_path)
+            # Keep one descriptor across CDN segments. Never truncate a known prefix
+            # until the server has supplied a valid full response.
+            existing = target.exists()
+            with open(target, "r+b" if existing else "x+b") as output:
+                while True:
+                    headers = {"Accept-Encoding": "identity"}
+                    if offset:
+                        headers["Range"] = f"bytes={offset}-"
+                    response = api.photos.session.get(
+                        url, stream=True, headers=headers, timeout=(15, 60)
                     )
-                if status >= 500 or status == 408:
-                    raise TransientNetworkError("Ошибка сервера Apple.", http_status=status)
-                if status not in (200, 206):
-                    raise PermanentAssetError("Не удалось скачать объект.", http_status=status)
-
-                # Validate the range before touching the existing prefix. A full 200
-                # response to a Range request starts over from byte zero.
-                written = 0
-                expected = (meta.live_video_size_bytes or 0) if live_video else meta.size_bytes
-                if status == 206:
-                    match = re.fullmatch(
-                        r"bytes (\d+)-(\d+)/(\d+)", resp.headers.get("Content-Range", "")
-                    )
-                    if not match:
-                        raise TransientNetworkError("Missing or invalid Content-Range")
-                    start, end, total = map(int, match.groups())
-                    if (
-                        start != resume_offset or end < start or end != total - 1
-                        or (expected and total != expected)
-                        or (start and part_target_path.stat().st_size != start)
-                    ):
-                        raise TransientNetworkError("Unexpected Content-Range")
-                    expected = total
-                    written = start
-                length = resp.headers.get("Content-Length")
-                if length is not None:
-                    if not length.isdigit() or (expected and written + int(length) != expected):
-                        raise TransientNetworkError("Unexpected Content-Length")
-                    expected = written + int(length)
-                if not expected:
-                    raise PermanentAssetError("Original file size unavailable")
-
-                part_target_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(to_os_path(part_target_path), "ab" if written else "wb") as fh:
-                    for chunk in resp.iter_content(chunk_size=DOWNLOAD_CHUNK_BYTES):
-                        if not chunk:
-                            continue
-                        if written + len(chunk) > expected:
-                            raise TransientNetworkError("Oversized download")
-                        self.bandwidth.wait(len(chunk))
-                        fh.write(chunk)
-                        written += len(chunk)
-                        if on_progress:
-                            on_progress(written, expected)
-                if written != expected:
-                    raise TransientNetworkError("Incomplete download")
-                return written
+                    with closing(response):
+                        _check_download_status(response)
+                        start, stop, expected = _download_bounds(response, offset, expected)
+                        if start:
+                            if output.seek(0, 2) != start:
+                                raise TransientNetworkError("Partial size changed")
+                        elif existing or offset:
+                            output.seek(0)
+                            output.truncate()
+                        written = start
+                        for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_BYTES):
+                            if not chunk:
+                                continue
+                            if written + len(chunk) > stop:
+                                raise TransientNetworkError("Oversized download")
+                            self.bandwidth.wait(len(chunk))
+                            output.write(chunk)
+                            written += len(chunk)
+                            if on_progress:
+                                on_progress(written, expected)
+                        if written != stop:
+                            raise TransientNetworkError("Incomplete download")
+                    if written == expected:
+                        return written
+                    offset = written
 
         try:
             return await asyncio.to_thread(_do_download)
@@ -675,10 +772,13 @@ class ICloudPhotosBackend:
             raise _classify_icloud_exception(exc) from exc
 
     async def verify_asset(self, remote_asset_id: str) -> RemoteAsset | None:
-        photo = self._asset_cache.get(remote_asset_id)
-        if photo is None:
-            return None
-        return self._photo_to_remote_asset(photo)
+        try:
+            photo = await asyncio.to_thread(self._lookup_photo, remote_asset_id)
+            return self._photo_to_remote_asset(photo) if photo is not None else None
+        except LLLargeError:
+            raise
+        except Exception as exc:
+            raise _classify_icloud_exception(exc) from exc
 
     async def health_check(self) -> bool:
         def _ping() -> bool:

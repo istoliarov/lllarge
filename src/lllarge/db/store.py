@@ -31,6 +31,11 @@ def utc_now_iso() -> str:
 
 
 SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS transfer_throttles (
+    service TEXT PRIMARY KEY,
+    until_epoch REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS jobs (
     id              TEXT PRIMARY KEY,
     direction       TEXT NOT NULL,
@@ -159,7 +164,11 @@ class StateStore:
             self._conn.executescript(SCHEMA_SQL)
             # Additive migrations also run on databases created by earlier binaries.
             additions = {
-                "items": {"companion_remote_asset_id": "TEXT", "remote_fingerprint": "TEXT"},
+                "items": {
+                    "companion_remote_asset_id": "TEXT",
+                    "remote_fingerprint": "TEXT",
+                    "upload_uncertain": "INTEGER NOT NULL DEFAULT 0",
+                },
                 "remote_index": {"live_video_size_bytes": "INTEGER", "live_video_checksum": "TEXT"},
             }
             for table, columns in additions.items():
@@ -167,6 +176,10 @@ class StateStore:
                 for name, kind in columns.items():
                     if name not in present:
                         self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_uncertain_sha "
+                "ON items(sha256) WHERE upload_uncertain = 1"
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -188,7 +201,8 @@ class StateStore:
             cur = conn.execute(
                 """
                 UPDATE items
-                SET status = 'queued', updated_at = ?
+                SET status = 'queued', updated_at = ?,
+                    upload_uncertain = job_id IN (SELECT id FROM jobs WHERE direction='upload')
                 WHERE status IN ('in_progress', 'verifying')
                   AND (? IS NULL OR job_id = ?)
                 """,
@@ -314,7 +328,7 @@ class StateStore:
         if not items:
             return 0
         now = utc_now_iso()
-        rows = [
+        rows = (
             (
                 it["job_id"],
                 it.get("item_kind", "file"),
@@ -339,7 +353,7 @@ class StateStore:
                 now,
             )
             for it in items
-        ]
+        )
         with self.transaction() as conn:
             conn.executemany(
                 """
@@ -355,7 +369,52 @@ class StateStore:
                 """,
                 rows,
             )
-        return len(rows)
+        return len(items)
+
+    def throttle_until(self, service: ServiceName) -> float:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT until_epoch FROM transfer_throttles WHERE service = ?", (service,)
+            ).fetchone()
+            return float(row[0]) if row else 0.0
+
+    def remember_throttle(self, service: ServiceName, until_epoch: float) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO transfer_throttles(service, until_epoch) VALUES (?, ?)
+                ON CONFLICT(service) DO UPDATE
+                SET until_epoch = MAX(until_epoch, excluded.until_epoch)
+                """,
+                (service, until_epoch),
+            )
+
+    def mark_upload_uncertain(self, item_id: int) -> None:
+        with self.transaction() as conn:
+            conn.execute("UPDATE items SET upload_uncertain = 1 WHERE id = ?", (item_id,))
+
+    def inherit_upload_checks(self, job_id: str) -> None:
+        """A fresh scan of the same content must not bypass an unresolved crash."""
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE items AS dest SET upload_uncertain = 1,
+                    remote_asset_id = src.still_id
+                FROM (
+                    SELECT i.sha256, i.companion_sha256, MAX(i.remote_asset_id) AS still_id
+                    FROM items i JOIN jobs old ON i.job_id = old.id
+                    JOIN jobs current ON current.id = ? AND current.service = old.service
+                    WHERE i.upload_uncertain = 1 AND i.job_id != current.id
+                      AND old.direction = 'upload' AND current.direction = 'upload'
+                      AND json_extract(old.config_json, '$.account_key')
+                          IS json_extract(current.config_json, '$.account_key')
+                    GROUP BY i.sha256, i.companion_sha256
+                ) src
+                WHERE dest.job_id = ? AND dest.status = 'queued'
+                  AND dest.sha256 = src.sha256 AND dest.companion_sha256 IS src.companion_sha256
+                """,
+                (job_id, job_id),
+            )
 
     def _row_to_item(self, row: sqlite3.Row) -> ItemRecord:
         return ItemRecord(**dict(row))
@@ -428,6 +487,8 @@ class StateStore:
         clear_error: bool = False,
     ) -> None:
         sets = ["status = ?", "updated_at = ?"]
+        if status == "completed":
+            sets.append("upload_uncertain = 0")
         vals: list[Any] = [status, utc_now_iso()]
         if retry_count is not None:
             sets.append("retry_count = ?")
@@ -465,9 +526,25 @@ class StateStore:
             if status == "completed":
                 conn.execute("DELETE FROM download_parts WHERE item_id = ?", (item_id,))
 
-    def requeue_failed_items(self, job_id: str, item_ids: list[int] | None = None) -> int:
+    def requeue_failed_items(
+        self, job_id: str, item_ids: list[int] | None = None, *, confirm_resend: bool = False
+    ) -> int:
         now = utc_now_iso()
         with self.transaction() as conn:
+            if confirm_resend:
+                if not item_ids or len(item_ids) != 1:
+                    raise ValueError("Подтвердите отправку одного файла.")
+                cur = conn.execute(
+                    """
+                    UPDATE items SET status = 'queued', retry_count = 0, next_retry_at = NULL,
+                        last_error_code = NULL, last_error_user_message = NULL,
+                        last_error_message = NULL, updated_at = ?, upload_uncertain = 0
+                    WHERE job_id = ? AND status = 'failed' AND id = ? AND upload_uncertain = 1
+                        AND last_error_code = 'UploadUnconfirmed'
+                    """,
+                    (now, job_id, item_ids[0]),
+                )
+                return int(cur.rowcount)
             if item_ids:
                 placeholders = ",".join("?" for _ in item_ids)
                 cur = conn.execute(
@@ -639,7 +716,7 @@ class StateStore:
         if not assets and not replace:
             return 0
         now = utc_now_iso()
-        rows = [
+        rows = (
             (
                 service,
                 a.remote_asset_id,
@@ -655,7 +732,7 @@ class StateStore:
                 now,
             )
             for a in assets
-        ]
+        )
         with self.transaction() as conn:
             if replace:
                 conn.execute("DELETE FROM remote_index WHERE service = ?", (service,))
@@ -681,7 +758,7 @@ class StateStore:
                 """,
                 rows,
             )
-        return len(rows)
+        return len(assets)
 
     def clear_remote_index(self, service: str) -> None:
         with self.transaction() as conn:

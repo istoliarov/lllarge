@@ -267,6 +267,7 @@ async def test_tray_exit_waits_for_current_file_then_recovers_queue(tmp_path, mo
     try:
         saved = reopened.get_job(job.id)
         assert saved.status == "paused"
-        assert saved.completed_items == 1 and saved.queued_items == 2
+        # Auto starts with two workers. Exit drains both and leaves the third queued.
+        assert saved.completed_items == 2 and saved.queued_items == 1
     finally:
         reopened.close()

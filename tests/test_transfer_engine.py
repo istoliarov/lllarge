@@ -501,6 +501,40 @@ async def test_download_rejects_corrupt_bytes_and_foreign_partial(
     assert not (tmp_path / "wrong.jpg").exists()
 
 
+async def test_progress_coalesced_without_losing_bytes(store, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    source = tmp_path / "synthetic.mov"
+    source.write_bytes(b"x" * 10000)
+    job, _ = run_upload_dry_run(
+        store=store, sources=[source], service="mock", settings=UserSettings()
+    )
+    progress = []
+
+    class FastUpload(MockFaultInjectionBackend):
+        async def upload_file(self, path, *, on_progress):
+            for done in range(10001):
+                on_progress(done, 10000)
+            on_progress(10000, 10000)  # backend confirmation repeats the final count
+            return UploadResult(remote_asset_id="mock", remote_size_bytes=10000)
+
+    def observe(kind, data):
+        if kind == "item_progress":
+            progress.append(data["bytes_done"])
+
+    clock = SimpleNamespace(monotonic=lambda: 1.0, time=lambda: 1.0)
+    monkeypatch.setattr("lllarge.engine.runner.time", clock)
+    engine = TransferEngine(
+        store=store, backend=FastUpload(), events=EventBus(observer=observe),
+        settings=UserSettings(prevent_sleep=False),
+    )
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    assert store.get_job(job.id).completed_items == 1
+    assert progress == [0, 10000]
+    assert engine._adaptive._bytes == 10000
+
+
 async def test_worker_progress_wakes_subscriber():
     bus = EventBus()
     stream = bus.subscribe()
@@ -517,6 +551,111 @@ def _synthetic_engine(store, backend):
         settings=UserSettings(concurrency=1, prevent_sleep=False),
         base_backoff_sec=0.01, health_poll_sec=0.01,
     )
+
+
+@pytest.mark.parametrize("video_pending", [True, False])
+async def test_recover_either_half_of_live_pair(store, tmp_path, video_pending):
+    still, movie = tmp_path / "pair.heic", tmp_path / "pair.mov"
+    still.write_bytes(b"test still")
+    movie.write_bytes(b"test movie")
+    backend = MockFaultInjectionBackend(authenticated=True)
+    job, _ = run_upload_dry_run(
+        store=store, sources=[still, movie], service="mock", settings=UserSettings()
+    )
+    item = store.get_next_runnable_item(job.id)
+    uploaded = await backend.upload_file(still)
+    store.update_item_status(
+        item.id, "in_progress", remote_asset_id=uploaded.remote_asset_id if video_pending else None
+    )
+    if video_pending:
+        await backend.upload_file(movie)
+    store.recover_interrupted_jobs()
+    engine = _synthetic_engine(store, backend)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    pair = store.get_item(item.id)
+    assert pair.status == "completed" and not pair.upload_uncertain
+    assert pair.remote_asset_id == uploaded.remote_asset_id
+    assert pair.companion_remote_asset_id in backend.remote_assets
+    assert backend.upload_calls == [still.name, movie.name]
+
+
+@pytest.mark.parametrize("appears_later", [True, False])
+async def test_uncertain_upload_never_replays_on_bulk_retry(store, tmp_path, appears_later):
+    src = tmp_path / "test.jpg"
+    src.write_bytes(b"one")
+    other = tmp_path / "other.jpg"
+    other.write_bytes(b"two")
+    backend = MockFaultInjectionBackend(authenticated=True)
+    job, _ = run_upload_dry_run(
+        store=store, sources=[src, other], service="mock", settings=UserSettings()
+    )
+    pending = next(i for i in store.list_items(job.id).items if i.filename == src.name)
+    store.update_item_status(pending.id, "verifying")
+    store.recover_interrupted_jobs()
+    engine = _synthetic_engine(store, backend)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    assert store.get_job(job.id).completed_items == 1
+    assert store.get_item(pending.id).last_error_code == "UploadUnconfirmed"
+    assert await engine.retry_failed(job.id) == 1
+    await engine.wait_job(job.id, timeout=5)
+    assert backend.upload_calls == [other.name]
+    assert store.get_item(pending.id).upload_uncertain
+    with pytest.raises(ValueError):
+        await engine.retry_failed(job.id, confirm_resend=True)
+    if appears_later:
+        # Simulate a delayed server index becoming visible before the next check.
+        await backend.upload_file(src)
+        await engine.retry_failed(job.id)
+    else:
+        assert await engine.retry_failed(job.id, [pending.id], confirm_resend=True) == 1
+    await engine.wait_job(job.id, timeout=5)
+    assert backend.upload_calls == [other.name, src.name]
+    assert store.get_job(job.id).completed_items == 2
+    assert not store.get_item(pending.id).upload_uncertain
+
+
+async def test_recovery_flag_follows_rescan_only_in_same_account(store, tmp_path):
+    source = tmp_path / "synthetic.jpg"
+    source.write_bytes(b"dummy")
+
+    def scan(key):
+        job, _ = run_upload_dry_run(
+            store=store, sources=[source], service="mock", settings=UserSettings(), account_key=key
+        )
+        return store.get_next_runnable_item(job.id)
+
+    first = scan("account-a")
+    store.update_item_status(first.id, "in_progress")
+    store.recover_interrupted_jobs()
+    assert scan("account-a").upload_uncertain
+    assert not scan("account-b").upload_uncertain
+    source.write_bytes(b"changed")
+    assert not scan("account-a").upload_uncertain
+
+
+async def test_lost_reply_after_remote_commit(store, tmp_path):
+    from lllarge.errors import TransientNetworkError
+
+    class LostReply(MockFaultInjectionBackend):
+        async def upload_file(self, source_path, **kwargs):
+            await super().upload_file(source_path, **kwargs)
+            error = TransientNetworkError("No reply")
+            error.upload_uncertain = True
+            raise error
+
+    source = tmp_path / "synthetic.jpg"
+    source.write_bytes(b"synthetic")
+    backend = LostReply(authenticated=True)
+    job, _ = run_upload_dry_run(
+        store=store, sources=[source], service="mock", settings=UserSettings()
+    )
+    engine = _synthetic_engine(store, backend)
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=5)
+    assert backend.upload_calls == [source.name]
+    assert store.get_job(job.id).completed_items == 1
 
 
 async def test_retry_only_unconfirmed_live_video(store: StateStore, tmp_path: Path):

@@ -359,6 +359,36 @@ def test_upload_dry_run_execution_reports_and_settings(
         assert client.post("/api/auth/logout", headers=hdr).status_code == 200
 
 
+def test_retry_after_crash_requires_per_item_consent(tmp_path):
+    app, client, backend = _make_client(tmp_path, MockFaultInjectionBackend(authenticated=True))
+    source = tmp_path / "test.jpg"
+    source.write_bytes(b"synthetic")
+    with client:
+        client.headers.update({"X-LLLarge-Token": "test-secret-token"})
+        store = app.state.ctx.store
+        plan = client.post("/api/jobs/dry-run/upload", json={"paths": [str(source)]})
+        jid = plan.json()["job_id"]
+        item = store.get_next_runnable_item(jid)
+        store.update_item_status(item.id, "in_progress")
+        store.recover_interrupted_jobs()
+        path = f"/api/jobs/{jid}"
+        assert client.post(path + "/start").is_success
+        client.portal.call(app.state.ctx.engine.wait_job, jid, 5)
+        failed = client.get(path + "/items?tab=quarantine").json()["items"][0]
+        assert failed["upload_uncertain"] and failed["last_error_code"] == "UploadUnconfirmed"
+        retry = path + "/retry-failed"
+        assert client.post(retry, json={"confirm_resend": True}).status_code == 409
+        assert client.post(retry, json={"confirm_resend": "yes"}).status_code == 422
+        assert client.post(retry).is_success
+        client.portal.call(app.state.ctx.engine.wait_job, jid, 5)
+        assert not backend.upload_calls
+        body = {"confirm_resend": True, "item_ids": [item.id]}
+        assert client.post(retry, json=body).json()["requeued"] == 1
+        client.portal.call(app.state.ctx.engine.wait_job, jid, 5)
+        assert backend.upload_calls == [source.name]
+        assert client.post(retry, json=body).json()["requeued"] == 0
+
+
 def test_ui_previews_do_not_start_transfers_or_hide_existing_jobs(tmp_path: Path):
     backend = MockFaultInjectionBackend(authenticated=True)
     app, client, _ = _make_client(tmp_path, backend)
@@ -402,7 +432,10 @@ def test_partial_settings_keep_other_choices(tmp_path: Path):
         cleared = client.put(settings, headers=headers, json={"speed_limit_mbps": None}).json()
         assert cleared == {**changed, "speed_limit_mbps": None}
         assert client.put(settings, headers=headers, json={"concurrency": 0}).status_code == 422
-        assert client.get(settings, headers=headers).json() == cleared
+        assert client.put(settings, headers=headers, json={"concurrency": 7}).status_code == 422
+        assert client.put(settings, headers=headers, json={"concurrency": "auto"}).is_success
+        assert client.get(settings, headers=headers).json()["concurrency"] == "auto"
+        assert client.get(settings, headers=headers).json() == {**cleared, "concurrency": "auto"}
 
 
 def test_account_change_waits_for_catalog_refresh(tmp_path: Path):

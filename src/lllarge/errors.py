@@ -8,6 +8,7 @@ from dataclasses import dataclass
 class LLLargeError(Exception):
     """Base error for lllarge."""
 
+    upload_uncertain: bool = False
     error_class: str = "permanent"
     default_user_message: str = "Не удалось обработать файл."
 
