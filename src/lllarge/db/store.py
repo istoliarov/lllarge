@@ -710,13 +710,10 @@ class StateStore:
     # ------------------------------------------------------------------
     # Remote Index (Level 3 dedup + Download Browser)
     # ------------------------------------------------------------------
-    def upsert_remote_assets(
-        self, service: str, assets: list[RemoteAsset], *, replace: bool = False
-    ) -> int:
-        if not assets and not replace:
-            return 0
+    @staticmethod
+    def _catalog_rows(service: str, assets: list[RemoteAsset]):
         now = utc_now_iso()
-        rows = (
+        return (
             (
                 service,
                 a.remote_asset_id,
@@ -733,6 +730,59 @@ class StateStore:
             )
             for a in assets
         )
+
+    def begin_catalog(self) -> None:
+        """One refresh at a time. Never hold a SQLite transaction across network I/O."""
+        with self.transaction() as conn:
+            conn.execute("DROP TABLE IF EXISTS temp.incoming")
+            conn.execute("""
+                CREATE TEMP TABLE incoming AS SELECT
+                    service, remote_asset_id, filename, size_bytes, checksum, created_at,
+                    media_type, album, is_live_photo, live_video_size_bytes,
+                    live_video_checksum, indexed_at FROM remote_index WHERE 0
+            """)
+            conn.execute("CREATE UNIQUE INDEX temp.by_asset ON incoming(remote_asset_id)")
+
+    def stage_catalog(self, service: str, assets: list[RemoteAsset]) -> None:
+        with self.transaction() as conn:
+            conn.executemany(
+                "INSERT INTO temp.incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                self._catalog_rows(service, assets),
+            )
+
+    def publish_catalog(self, service: str) -> None:
+        """Reconcile a complete listing atomically, retaining unchanged rows."""
+        with self.transaction() as conn:
+            conn.execute("""
+                DELETE FROM remote_index WHERE service = ? AND NOT EXISTS (
+                    SELECT 1 FROM temp.incoming i
+                    WHERE i.remote_asset_id = remote_index.remote_asset_id
+                )
+            """, (service,))
+            conn.execute("""
+                INSERT OR REPLACE INTO remote_index (
+                    service, remote_asset_id, filename, size_bytes, checksum, created_at,
+                    media_type, album, is_live_photo, live_video_size_bytes,
+                    live_video_checksum, indexed_at
+                )
+                SELECT i.* FROM temp.incoming i LEFT JOIN remote_index r
+                    ON r.service=i.service AND r.remote_asset_id=i.remote_asset_id
+                WHERE r.remote_asset_id IS NULL OR
+                    (i.filename, i.size_bytes, i.checksum, i.created_at, i.media_type,
+                     i.album, i.is_live_photo, i.live_video_size_bytes, i.live_video_checksum)
+                    IS NOT
+                    (r.filename, r.size_bytes, r.checksum, r.created_at, r.media_type,
+                     r.album, r.is_live_photo, r.live_video_size_bytes, r.live_video_checksum)
+            """)
+
+    def discard_catalog(self) -> None:
+        with self.transaction() as conn:
+            conn.execute("DROP TABLE IF EXISTS temp.incoming")
+
+    def upsert_remote_assets(
+        self, service: str, assets: list[RemoteAsset], *, replace: bool = False
+    ) -> int:
+        rows = self._catalog_rows(service, assets)
         with self.transaction() as conn:
             if replace:
                 conn.execute("DELETE FROM remote_index WHERE service = ?", (service,))
@@ -798,6 +848,19 @@ class StateStore:
                 (item.remote_asset_id, item.item_kind, item.remote_fingerprint, size,
                  digest, item.job_id),
             )
+
+    def cache_verified_hash(
+        self, service: str, account_key: str, asset: RemoteAsset, variant: str, digest: str
+    ) -> None:
+        if not asset.checksum:
+            return
+        with self.transaction() as conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO resource_hashes
+                (service, account_key, remote_asset_id, variant, fingerprint, size_bytes, sha256)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (service, account_key, asset.remote_asset_id, variant, asset.checksum,
+                  asset.size_bytes, digest))
 
     def resource_hash(
         self, service: str, account_key: str | None, asset: RemoteAsset, variant: str

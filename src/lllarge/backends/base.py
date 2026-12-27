@@ -41,6 +41,10 @@ class CloudBackend(Protocol):
 
     def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]: ...
 
+    async def hash_original(self, asset: RemoteAsset, *, live_video: bool = False) -> str:
+        """Stream a single original for explicit content comparison, without a disk copy."""
+        ...
+
     async def find_uploaded_file(self, filename: str, size: int, sha256: str) -> str | None:
         """Return a remote ID only after confirming original content, never by name alone."""
         ...

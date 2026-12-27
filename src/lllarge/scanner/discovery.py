@@ -21,6 +21,7 @@ from lllarge.platform.paths import (
     normalize_path_key,
     to_os_path,
 )
+from lllarge.scanner.catalog import UploadCatalog
 from lllarge.scanner.metadata import compute_sha256_streaming, extract_media_metadata
 
 IMAGE_LIVE_EXTS = frozenset({".heic", ".heif", ".jpg", ".jpeg"})
@@ -82,6 +83,20 @@ def _iter_source_files(
     # A folder and one of its children may both be selected. Pair each resolved
     # path only once, or a repeated still can also be uploaded as a standalone file.
     return list(dict.fromkeys(collected))
+
+
+def collect_upload_files(sources: list[Path], settings: UserSettings) -> list[Path]:
+    return _iter_source_files(
+        sources, allowed_extensions={ext.lower() for ext in settings.allowed_extensions},
+        ignore_system_files=settings.ignore_system_files,
+    )
+
+
+def prepare_catalog(
+    sources: list[Path], settings: UserSettings,
+) -> tuple[list[Path], UploadCatalog]:
+    files = collect_upload_files(sources, settings)
+    return files, UploadCatalog({to_os_path(path).stat().st_size for path in files})
 
 
 def _group_live_photos(files: list[Path], live_photo_mode: str) -> list[_CandidateUnit]:
@@ -182,7 +197,7 @@ def _get_or_compute_hash(
 
 
 def _deduplicate_units(
-    units: list[_CandidateUnit],
+    units: list[_CandidateUnit], catalog: UploadCatalog | None = None,
 ) -> Iterator[tuple[_CandidateUnit, str | None]]:
     """Keep intact pairs first, then emit each remaining distinct component once."""
     # Digest -> (first path, paired video digest if this is a paired still).
@@ -196,7 +211,11 @@ def _deduplicate_units(
             yield unit, first[0] if first else None
             continue
         assert unit.companion_path is not None
-        if not first and movie not in seen and movie != still:
+        split_remote = catalog is not None and (
+            ((unit.primary_size, still) in catalog.matches)
+            != ((unit.companion_size, movie) in catalog.matches)
+        )
+        if not first and movie not in seen and movie != still and not split_remote:
             seen[still] = (str(unit.primary_path), movie)
             seen[movie] = (str(unit.companion_path), None)
             yield unit, None
@@ -224,6 +243,7 @@ def run_upload_dry_run(
     service: ServiceName,
     settings: UserSettings,
     quota_available_bytes: int | None = None,
+    prepared: tuple[list[Path], UploadCatalog] | None = None,
     check_remote: bool = True,
     preview: bool = False,
     account_key: str | None = None,
@@ -241,12 +261,7 @@ def run_upload_dry_run(
     if on_progress:
         on_progress(1, "Сканирование папки", 10.0, f"Обход {source_label}…")
 
-    allowed = {ext.lower() for ext in settings.allowed_extensions}
-    raw_files = _iter_source_files(
-        sources,
-        allowed_extensions=allowed,
-        ignore_system_files=settings.ignore_system_files,
-    )
+    raw_files, catalog = prepared or (collect_upload_files(sources, settings), None)
     units = _group_live_photos(raw_files, settings.live_photo_mode)
     job = store.create_job(
         direction="upload",
@@ -278,7 +293,8 @@ def run_upload_dry_run(
         on_progress(2, "Поиск локальных дублей", 5.0, "Вычисление потоковых SHA-256…")
 
     readable: list[_CandidateUnit] = []
-    refresh = len(sources) > 1
+    refresh = len(sources) > 1 or catalog is not None
+    uncertain = 0
     items_to_insert: list[dict[str, Any]] = []
 
     in_batch_dup_count = 0
@@ -329,7 +345,7 @@ def run_upload_dry_run(
         readable.append(u)
 
     del units
-    for u, duplicate_path in _deduplicate_units(readable):
+    for u, duplicate_path in _deduplicate_units(readable, catalog):
         assert u.sha256
         status = "queued"
         skip_reason: str | None = None
@@ -356,6 +372,20 @@ def run_upload_dry_run(
                 dup_of = prev_path
                 local_db_dup_count += 1
                 local_db_dup_bytes += u.total_size
+            elif catalog is not None:
+                # Partial Live Photos were split above. Intact pairs match both components.
+                hit = catalog.matches.get((u.primary_size, u.sha256))
+                if hit:
+                    remote_id, filename = hit
+                    status = "skipped"
+                    skip_reason = "already_in_icloud"
+                    dup_of = f"iCloud · {filename}"
+                    remote_dup_count += 1
+                    remote_dup_bytes += u.total_size
+                else:
+                    uncertain += int(catalog.uncertain(u.primary_size))
+                    if u.companion_path:
+                        uncertain += int(catalog.uncertain(u.companion_size))
             elif check_remote:
                 # Level 3: Existing asset in cached remote iCloud index
                 rmatch = store.find_remote_match(
@@ -423,7 +453,11 @@ def run_upload_dry_run(
     warnings: list[str] = []
     total: int | None = None
     missing = 0
-    if check_remote and to_transfer_count:
+    if catalog is not None:
+        total, missing = catalog.total, catalog.missing
+        if uncertain:
+            warnings.append(f"Не удалось исключить повторы в iCloud для {uncertain} файлов.")
+    elif check_remote and to_transfer_count:
         total, missing = store.remote_hash_coverage(service, account_key)
         if not total:
             warnings.append("Каталог iCloud пуст. Обновите его для сверки с облаком.")
@@ -473,6 +507,8 @@ def run_upload_dry_run(
         unreadable_count=unreadable,
         catalog_total=total,
         catalog_missing_hashes=missing,
+        catalog_refreshed=catalog is not None,
+        unverified_upload_files=uncertain,
         max_file_bytes=max_file_bytes,
         quota_available_bytes=quota_available_bytes,
         quota_sufficient=quota_sufficient,

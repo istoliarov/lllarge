@@ -547,14 +547,65 @@ class ICloudPhotosBackend:
 
     async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
         try:
-            photos = await asyncio.to_thread(lambda: iter(self._require_api().photos.all))
+            album = await asyncio.to_thread(lambda: self._require_api().photos.all)
+            photos = iter(album)
+            received = 0
 
             def batch() -> list[RemoteAsset]:
                 return [self._photo_to_remote_asset(p) for p in islice(photos, 64)]
 
             while assets := await asyncio.to_thread(batch):
+                received += len(assets)
                 for asset in assets:
                     yield asset
+            if hasattr(album, "__len__") and await asyncio.to_thread(len, album) > received:
+                raise TransientNetworkError("Incomplete cloud catalog")
+        except LLLargeError:
+            raise
+        except Exception as exc:
+            raise _classify_icloud_exception(exc) from exc
+
+    def _hash_stream(self, api: Any, url: str, size: int) -> str:
+        response = api.photos.session.get(
+            url, stream=True, headers={"Accept-Encoding": "identity"}, timeout=(15, 60)
+        )
+        with closing(response):
+            _check_download_status(response)
+            if response.status_code != 200:
+                raise TransientNetworkError("Incomplete original during verification")
+            digest = hashlib.sha256()
+            received = 0
+            for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_BYTES):
+                received += len(chunk)
+                if received > size:
+                    raise TransientNetworkError("Oversized original during verification")
+                self.bandwidth.wait(len(chunk))
+                digest.update(chunk)
+            if received != size:
+                raise TransientNetworkError("Incomplete original during verification")
+            return digest.hexdigest()
+
+    async def hash_original(self, asset: RemoteAsset, *, live_video: bool = False) -> str:
+        def verify() -> str:
+            api = self._require_api()
+            photo = self._lookup_photo(asset.remote_asset_id)
+            if not photo:
+                raise TransientNetworkError("Missing original during verification")
+            current = self._photo_to_remote_asset(photo)
+            size = asset.live_video_size_bytes if live_video else asset.size_bytes
+            url = photo.download_url("original_video" if live_video else "original")
+            if not url or not size or (
+                current.size_bytes, current.checksum,
+                current.live_video_size_bytes, current.live_video_checksum
+            ) != (
+                asset.size_bytes, asset.checksum, asset.live_video_size_bytes,
+                asset.live_video_checksum
+            ):
+                raise TransientNetworkError("Original changed during verification")
+            return self._hash_stream(api, url, size)
+
+        try:
+            return await asyncio.to_thread(verify)
         except LLLargeError:
             raise
         except Exception as exc:
@@ -570,25 +621,8 @@ class ICloudPhotosBackend:
                 url = photo.download_url("original")
                 if not url:
                     continue
-                response = api.photos.session.get(
-                    url, stream=True, headers={"Accept-Encoding": "identity"}, timeout=(15, 60)
-                )
-                with closing(response):
-                    _check_download_status(response)
-                    if response.status_code != 200:
-                        raise TransientNetworkError("Incomplete original during verification")
-                    digest = hashlib.sha256()
-                    received = 0
-                    for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_BYTES):
-                        received += len(chunk)
-                        if received > size:
-                            raise TransientNetworkError("Oversized original during verification")
-                        self.bandwidth.wait(len(chunk))
-                        digest.update(chunk)
-                    if received != size:
-                        raise TransientNetworkError("Incomplete original during verification")
-                    if digest.hexdigest() == sha256:
-                        return self._photo_to_remote_asset(photo).remote_asset_id
+                if self._hash_stream(api, url, size) == sha256:
+                    return self._photo_to_remote_asset(photo).remote_asset_id
             return None
 
         try:

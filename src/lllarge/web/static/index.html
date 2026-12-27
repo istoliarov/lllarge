@@ -762,6 +762,10 @@
     transition: width 0.25s ease;
   }
   .m3-progress-bar.ok { background: var(--md-sys-color-tertiary); }
+  @media (prefers-reduced-motion: no-preference) {
+    #dr-step-fill[data-scanning] { animation: catalog-scan 1.4s ease-in-out infinite alternate; }
+    @keyframes catalog-scan { to { transform: translateX(200%); } }
+  }
 
   /* M3 Outlined Inputs */
   .m3-field { display: flex; flex-direction: column; gap: 0.35rem; }
@@ -1414,10 +1418,17 @@
               <div id="up-list" class="inset"></div>
               <div id="up-pages" class="row"></div>
             </div>
-            <div class="row">
+            <div class="between">
+              <label class="row" for="up-auto-start">
+                <span class="m3-switch">
+                  <input type="checkbox" role="switch" id="up-auto-start" autocomplete="off" aria-describedby="up-start-hint">
+                  <span class="m3-switch-track"></span>
+                </span>
+                Загрузить сразу после проверки
+              </label>
               <button class="m3-btn filled" id="btn-run-dryrun" disabled>Проверить</button>
-              <span class="muted">Загрузка начнётся после подтверждения.</span>
             </div>
+            <span class="muted" id="up-start-hint"></span>
           </div>
 
           <div id="dryrun-progress" class="m3-card" role="status" hidden>
@@ -1448,7 +1459,7 @@
               </details>
               <div class="copy-alert" id="dr-extra" hidden>
                 <span id="dr-warning"></span>
-                <button class="m3-btn sm outlined" id="btn-refresh-plan">Обновить каталог</button>
+                <button class="m3-btn sm outlined" id="btn-verify-content" hidden>Сверить по содержимому</button>
               </div>
             </div>
             <div class="between">
@@ -2528,6 +2539,7 @@ function addManualPaths() {
 function clearSources() {
   pickedPaths = [];
   ui("up-path").value = "";
+  setAutoStart(false);
   resetPlan();
   renderSources();
 }
@@ -2554,33 +2566,67 @@ pick("btn-pick-folder", "folder");
 pick("btn-pick-files", "files");
 pick("btn-pick-dl-dir", "folder", true);
 
+function setAutoStart(enabled) {
+  ui("up-auto-start").checked = enabled;
+  ui("btn-run-dryrun").textContent = enabled ? "Проверить и загрузить" : "Проверить";
+  ui("up-start-hint").textContent = enabled
+    ? "Только для этой проверки. Если возможны повторы в iCloud, сначала покажем план."
+    : "Сначала покажем план. Загрузка начнётся после подтверждения.";
+}
+ui("up-auto-start").addEventListener("change", () => setAutoStart(ui("up-auto-start").checked));
+setAutoStart(false);
+
 function duplicateSummary(count, bytes) {
   if (count === 0) return '<span class="kpi-v" aria-label="Нет копий">—</span>';
   return `<span class="kpi-v">${count}</span><span class="kpi-s">${fmtBytes(bytes)}</span>`;
 }
 
 document.getElementById("btn-run-dryrun").addEventListener("click", event => {
+  if (copyBusy) return;
   addManualPaths();
   if (!pickedPaths.length) return toast("Укажите папку или файлы");
-  return copyAction(event.currentTarget, analyzeUpload);
+  const autoStart = ui("up-auto-start").checked;
+  const revision = planRevision;
+  return copyAction(event.currentTarget, () => {
+    if (revision === planRevision) return analyzeUpload(autoStart);
+  });
 });
 ui("up-path").addEventListener("keydown", e => {
   if (e.key === "Enter") addManualPaths();
 });
-async function analyzeUpload() {
+async function analyzeUpload(autoStart = false, verifyContent = false) {
   resetPlan();
   const revision = planRevision;
   ui("up-source").hidden = true;
+  setAutoStart(false);
   ui("dryrun-progress").hidden = false;
   ui("dr-step-fill").style.width = "0%";
-  ui("dr-step-label").textContent = "Проверяем файлы…";
+  ui("dr-step-label").textContent = autoStart ? "Проверяем файлы перед загрузкой…" : "Проверяем файлы…";
   ui("dr-step-detail").textContent = "";
   try {
-    const s = await api("/api/jobs/dry-run/upload", {method: "POST", body: {paths: pickedPaths, preview: true}});
+    const body = {paths: pickedPaths, preview: true, verify_content: verifyContent};
+    const s = await api("/api/jobs/dry-run/upload", {method: "POST", body});
     if (revision !== planRevision) return;
-    showPlan(s);
+    showPlan(s, verifyContent);
+    if (autoStart && s.catalog_refreshed && s.unverified_upload_files === 0 &&
+        s.to_transfer_count > 0 && s.quota_sufficient &&
+        s.quota_available_bytes != null && !s.unreadable_count) {
+      ui("dr-step-label").textContent = "Начинаем загрузку…";
+      ui("dr-step-detail").textContent = "";
+      try {
+        await startUploadPlan(s.job_id);
+      } catch (error) {
+        if (revision === planRevision) ui("dryrun-result").hidden = false;
+        throw error;
+      }
+      return;
+    }
     ui("dryrun-result").hidden = false;
+    if (autoStart && s.to_transfer_count > 0 && s.quota_sufficient) {
+      toast("Проверьте план перед загрузкой.");
+    }
   } finally {
+    ui("dr-step-fill").removeAttribute("data-scanning");
     ui("dryrun-progress").hidden = true;
     ui("up-source").hidden = !ui("dryrun-result").hidden;
   }
@@ -2608,7 +2654,7 @@ async function showSkipped(offset = 0) {
 }
 ui("dr-duplicates").addEventListener("toggle", () => showSkipped());
 
-function showPlan(s) {
+function showPlan(s, verified = false) {
   state.lastDryRunJobId = s.job_id;
   const hasFiles = s.to_transfer_count > 0;
   ui("btn-start-from-dryrun").disabled = !s.quota_sufficient || !hasFiles;
@@ -2616,6 +2662,7 @@ function showPlan(s) {
     ? pickedPaths[0].split(/[\\/]/).filter(Boolean).pop() || pickedPaths[0] : `Источников — ${pickedPaths.length}`;
   ui("dr-source").title = pickedPaths.length === 1 ? pickedPaths[0] : "";
   ui("dr-found").textContent = `${jdFiles(s.discovered_files)} · ${fmtBytes(s.discovered_bytes)}`;
+  if (s.catalog_refreshed) ui("dr-found").textContent += ` · В каталоге iCloud — ${s.catalog_total}`;
   ui("dr-total").textContent = hasFiles
     ? jdFiles(s.to_transfer_count + s.live_pairs_to_transfer) : "Нет новых файлов";
   ui("dr-volume").textContent = hasFiles ? fmtBytes(s.to_transfer_bytes) : "";
@@ -2637,16 +2684,19 @@ function showPlan(s) {
     <div class="between">В iCloud или истории загрузок<span>${duplicateSummary(previous, s.remote_duplicate_bytes + s.local_db_duplicate_bytes)}</span></div>`;
   const warnings = [];
   if (!s.discovered_files) warnings.push("В подборке нет поддерживаемых фото и видео.");
-  if (hasFiles && s.catalog_total === 0) warnings.push("Копии в iCloud не проверены.");
-  if (hasFiles && s.catalog_total == null) warnings.push("Сверка с iCloud выключена.");
-  if (s.catalog_missing_hashes) warnings.push("Часть каталога не удалось сверить. Возможны повторы.");
+  if (hasFiles && !s.catalog_refreshed) warnings.push("Сверка с iCloud выключена. Возможны повторы.");
+  if (s.unverified_upload_files) {
+    warnings.push(`Возможны повторы в iCloud. Под вопросом — ${jdFiles(s.unverified_upload_files)}.`);
+    warnings.push(verified ? "В каталоге не хватает данных. Проверьте копии вручную."
+      : "Сверка по содержимому прочитает оригиналы совпадающего размера из iCloud. Это расходует интернет-трафик.");
+  }
   if (s.unreadable_count) warnings.push(`Не удалось прочитать ${jdFiles(s.unreadable_count)}. Откройте ошибки в задачах.`);
   if (s.live_pairs_to_transfer) warnings.push("Фото и видео могут появиться в iCloud отдельно.");
   if (ui("set-live").value === "still_only") warnings.push("Для Live Photos выбрано только фото.");
   if (!s.quota_sufficient) warnings.push(`Свободно ${fmtBytes(s.quota_available_bytes)}. Выберите меньше файлов.`);
   ui("dr-extra").hidden = !warnings.length;
   ui("dr-warning").textContent = warnings.join(" ");
-  ui("btn-refresh-plan").hidden = !hasFiles || s.catalog_total !== 0;
+  ui("btn-verify-content").hidden = verified || !hasFiles || !s.unverified_upload_files;
 }
 
 async function startPlan(id) {
@@ -2654,14 +2704,15 @@ async function startPlan(id) {
   selectJob(id);
   openPage("jobs");
 }
+async function startUploadPlan(id) {
+  if (!id || id !== state.lastDryRunJobId) return;
+  await startPlan(id);
+  if (id === state.lastDryRunJobId) clearSources();
+}
 ui("btn-start-from-dryrun").addEventListener("click", event => {
   const id = state.lastDryRunJobId;
-  if (!id) return;
-  return copyAction(event.currentTarget, async () => {
-    if (id !== state.lastDryRunJobId) return;
-    await startPlan(id);
-    clearSources();
-  });
+  if (!id || event.currentTarget.disabled) return;
+  return copyAction(event.currentTarget, () => startUploadPlan(id));
 });
 
 let remoteRequest = 0, remotePending = false;
@@ -2759,10 +2810,13 @@ ui("btn-sync-remote").addEventListener("click", event => copyAction(event.curren
   await syncCatalog();
   await refreshRemoteBrowser();
 }));
-ui("btn-refresh-plan").addEventListener("click", event => copyAction(event.currentTarget, async () => {
-  await syncCatalog();
-  await analyzeUpload();
-}));
+ui("btn-verify-content").addEventListener("click", event => {
+  const id = state.lastDryRunJobId;
+  if (!id) return;
+  return copyAction(event.currentTarget, () => {
+    if (id === state.lastDryRunJobId) return analyzeUpload(false, true);
+  });
+});
 
 function confirmAll(count, target) {
   const dialog = ui("confirm-download");
@@ -3194,7 +3248,16 @@ function connectSSE() {
   let refreshTimer = null;
   const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
   es.addEventListener("restarting", () => es.close());
+  es.addEventListener("catalog_progress", ev => {
+    if (ui("dryrun-progress").hidden) return;
+    const {count, verifying} = JSON.parse(ev.data);
+    ui("dr-step-label").textContent = verifying ? "Сверяем содержимое…" : "Обновляем каталог iCloud…";
+    ui("dr-step-detail").textContent = verifying ? `Файл № ${verifying}` : `Объектов — ${count}`;
+    ui("dr-step-fill").setAttribute("data-scanning", "");
+    ui("dr-step-fill").style.width = "33%";
+  });
   es.addEventListener("dry_run_progress", ev => {
+    ui("dr-step-fill").removeAttribute("data-scanning");
     const d = JSON.parse(ev.data);
     const percent = Math.round(((d.step - 1) * 100 + d.percent) / 3);
     ui("dr-step-label").textContent = ["", "Ищем файлы…", "Проверяем копии…", "Проверяем место…"][d.step];

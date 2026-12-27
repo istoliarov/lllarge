@@ -73,6 +73,7 @@ class MockFaultInjectionBackend:
         self.uploaded_pairs: list[tuple[str, str, str | None]] = []
         self.faults: dict[str, FaultRule] = {}  # keyed by filename or remote_asset_id
         self.upload_calls: list[str] = []
+        self.hash_calls: list[tuple[str, bool]] = []
         self.download_calls: list[tuple[str, int]] = []  # (asset_id, resume_offset)
         self.max_chunk_seen: int = 0
 
@@ -197,6 +198,14 @@ class MockFaultInjectionBackend:
             raise AuthExpiredError("Требуется авторизация iCloud.")
         for asset in list(self.remote_assets.values()):
             yield asset
+
+    async def hash_original(self, asset: RemoteAsset, *, live_video: bool = False) -> str:
+        self.hash_calls.append((asset.remote_asset_id, live_video))
+        self._maybe_trigger_fault(asset.remote_asset_id)
+        payload = (self.live_videos if live_video else self.remote_payloads)[asset.remote_asset_id]
+        if len(payload) != (asset.live_video_size_bytes if live_video else asset.size_bytes):
+            raise TransientNetworkError("Incomplete original")
+        return hashlib.sha256(payload).hexdigest()
 
     async def find_uploaded_file(self, filename: str, size: int, sha256: str) -> str | None:
         async for asset in self.iter_remote_assets():

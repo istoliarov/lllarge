@@ -29,6 +29,7 @@ const panel = {};
 const state = {selectedRemoteIds: new Map(), remoteTotal: 12, dlFilter: {}};
 const calls = [];
 let selection = [];
+let failStart = false, duringScan = null;
 const summary = {
   job_id: "plan", discovered_files: 2, discovered_bytes: 200,
   in_batch_duplicate_count: 1, in_batch_duplicate_bytes: 100,
@@ -36,6 +37,7 @@ const summary = {
   local_db_duplicate_count: 0, local_db_duplicate_bytes: 0,
   to_transfer_count: 1, to_transfer_bytes: 100, live_pairs_to_transfer: 0,
   quota_available_bytes: null, quota_sufficient: true, catalog_total: 0,
+  catalog_refreshed: true, unverified_upload_files: 0,
 };
 const ctx = vm.createContext({
   state, settingsWrites: Promise.resolve(),
@@ -47,8 +49,12 @@ const ctx = vm.createContext({
     if (path.includes("tab=skips")) return {items:[
       {primary_path:"Y:/test/<copy>.jpg", duplicate_of_path:"X:/test/frame.jpg"},
     ]};
-    if (path.includes("/dry-run/")) return summary;
+    if (path.includes("/dry-run/")) {
+      if (duringScan) await duringScan();
+      return summary;
+    }
     assert.equal(path, "/api/jobs/plan/start");
+    if (failStart) throw new Error("Quota changed");
     return {};
   },
 });
@@ -62,7 +68,15 @@ run("const jdPlurals =", "function jdTitle(");
 run("const ui = id =>", "// Windows installation.");
 const press = id => el(id).click({currentTarget:el(id)});
 const starts = () => calls.filter(c => c.path.endsWith("/start")).length;
+function enableAutoStart() {
+  const toggle = el("up-auto-start");
+  assert.equal(toggle.checked, false);
+  toggle.checked = true;
+  toggle.change();
+  assert.equal(el("btn-run-dryrun").textContent, "Проверить и загрузить");
+}
 async function test() {
+  assert.equal(el("up-auto-start").checked, false);
   for (const paths of [["X:/test"], ["Y:/test"], ["X:/test"], []]) {
     selection = paths;
     await press("btn-pick-folder");
@@ -80,7 +94,7 @@ async function test() {
   assert.equal(calls.at(-1).body.preview, true);
   assert.equal(calls.filter(c => c.path.includes("/dry-run/")).length, 1);
   assert.equal(el("dr-quota-badge").querySelector("span").textContent, "Место не проверено");
-  assert.equal(el("btn-refresh-plan").hidden, false);
+  assert.equal(el("btn-verify-content").hidden, true);
   assert.equal(el("dr-skipped").textContent, "Пропустим 1 копию");
   el("dr-duplicates").open = true;
   await el("dr-duplicates").toggle();
@@ -131,5 +145,66 @@ async function test() {
   await all;
   assert.equal(calls.at(-2).body.remote_asset_ids, null);
   assert.equal(starts(), 3);
+
+  selection = ["X:/one", "Y:/two"];
+  await press("btn-pick-folder");
+  enableAutoStart();
+  assert.equal(starts(), 3);
+  const before = calls.length;
+  await Promise.all([press("btn-run-dryrun"), press("btn-run-dryrun")]);
+  assert.deepEqual(calls.slice(before).map(c => c.path), [
+    "/api/jobs/dry-run/upload", "/api/jobs/plan/start"
+  ]);
+  assert.deepEqual([...calls[before].body.paths], selection);
+  assert.equal(calls[before].body.preview, true);
+  assert.equal(calls[before].body.verify_content, false);
+  assert.equal(state.lastDryRunJobId, null);
+  assert.equal(el("up-auto-start").checked, false);
+  assert.equal(el("btn-run-dryrun").textContent, "Проверить");
+  assert.equal(el("btn-run-dryrun").disabled, true);
+
+  await press("btn-pick-folder");
+  for (const change of [{to_transfer_count:0}, {quota_sufficient:false}, {catalog_refreshed:false},
+                        {quota_available_bytes:null}, {unreadable_count:1}]) {
+    const original = {...summary};
+    Object.assign(summary, change);
+    enableAutoStart();
+    await press("btn-run-dryrun");
+    assert.equal(starts(), 4);
+    assert.equal(el("dryrun-result").hidden, false);
+    assert.equal(el("up-auto-start").checked, false);
+    await press("btn-change-source");
+    delete summary.unreadable_count;
+    Object.assign(summary, original);
+  }
+  enableAutoStart();
+  summary.unverified_upload_files = 1;
+  await press("btn-run-dryrun");
+  assert.equal(starts(), 4);
+  assert.equal(el("btn-verify-content").hidden, false);
+  summary.unverified_upload_files = 0;
+  await press("btn-verify-content");
+  assert.equal(calls.at(-1).body.verify_content, true);
+  assert.equal(el("btn-verify-content").hidden, true);
+  assert.equal(starts(), 4);
+  await press("btn-change-source");
+  enableAutoStart();
+  duringScan = () => vm.runInContext("resetPlan()", ctx);
+  await press("btn-run-dryrun");
+  assert.equal(starts(), 4);
+  assert.equal(state.lastDryRunJobId, null);
+  duringScan = null;
+  enableAutoStart();
+  failStart = true;
+  await press("btn-run-dryrun");
+  assert.equal(starts(), 5);
+  assert.equal(el("copy-error").hidden, false);
+  assert.equal(el("dryrun-result").hidden, false);
+  assert.equal(state.lastDryRunJobId, "plan");
+  failStart = false;
+  await press("btn-change-source");
+  await press("btn-run-dryrun");
+  assert.equal(starts(), 5);
+  assert.equal(el("dryrun-result").hidden, false);
 }
 test().catch(e => { console.error(e); process.exitCode = 1; });

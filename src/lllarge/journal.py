@@ -33,10 +33,11 @@ _EVENTS = {
     "auth_expired": ("warning", "Аккаунт", "Для продолжения нужен повторный вход", ""),
     "index": ("info", "Каталог", "Каталог обновлён", "Объектов в каталоге {}"),
     "index_error": ("error", "Каталог", "Не удалось обновить каталог", ""),
-    "empty_index": ("warning", "Каталог", "Каталог пуст", "Сверить файлы с iCloud не удалось"),
+    "empty_index": ("info", "Каталог", "Каталог пуст", "В каталоге нет объектов для сравнения"),
     "missing_hash": (
-        "warning", "Каталог", "Возможны повторы в iCloud", "Нет SHA-256 у {} из {} объектов",
+        "info", "Каталог", "Доступность хешей iCloud", "Нет SHA-256 у {} из {} объектов",
     ),
+    "uncertain": ("warning", "Каталог", "Возможны повторы в iCloud", "Файлов без сверки {}"),
     "coverage": ("info", "Каталог", "Для сверки доступны все хеши", "Объектов с SHA-256 {}"),
     "upload": (
         "info", "Проверка", "Проверены файлы для копирования в iCloud",
@@ -149,6 +150,8 @@ class Journal:
             summary.live_pairs_to_transfer, summary.max_file_bytes,
         )
         if summary.direction == "upload":
+            if summary.unverified_upload_files:
+                self.record("uncertain", summary.unverified_upload_files)
             self.record(
                 "upload", *counts, summary.in_batch_duplicate_count,
                 summary.local_db_duplicate_count, summary.remote_duplicate_count,

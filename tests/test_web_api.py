@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths
+from lllarge.errors import TransientNetworkError
 from lllarge.platform import installation
 from lllarge.web.app import create_app
 
@@ -465,6 +466,116 @@ def test_partial_settings_keep_other_choices(tmp_path: Path):
         assert client.put(settings, headers=headers, json={"concurrency": "auto"}).is_success
         assert client.get(settings, headers=headers).json()["concurrency"] == "auto"
         assert client.get(settings, headers=headers).json() == {**cleared, "concurrency": "auto"}
+
+
+def test_refresh_is_atomic_and_never_uses_stale_data_after_failure(tmp_path):
+    class Catalog(MockFaultInjectionBackend):
+        broken = False
+
+        async def iter_remote_assets(self):
+            async for item in super().iter_remote_assets():
+                yield item
+            if self.broken:
+                raise TransientNetworkError("private error")
+
+    backend = Catalog(authenticated=True)
+    backend.seed_remote_asset(asset_id="old", filename="old.jpg", payload=b"same")
+    path = tmp_path / "source.jpg"
+    path.write_bytes(b"same")
+    app, client, _ = _make_client(tmp_path, backend)
+    with client:
+        client.headers.update({"X-LLLarge-Token": "test-secret-token"})
+        endpoint = "/api/jobs/dry-run/upload"
+        request = {"paths": [str(path)], "preview": True}
+        first = client.post(endpoint, json=request).json()
+        assert first["catalog_refreshed"] and first["remote_duplicate_count"] == 1
+        backend.remote_assets.clear()
+        for i in range(129):
+            backend.seed_remote_asset(asset_id=str(i), filename=f"{i}.jpg", payload=b"other")
+        backend.broken = True
+        result = client.post(endpoint, json=request)
+        assert result.status_code == 503 and "private" not in result.text
+        assert app.state.ctx.store.get_remote_facets("mock")["total"] == 1
+        assert not backend.upload_calls and not backend.download_calls
+        backend.broken = False
+        new = client.post(endpoint, json=request).json()
+        assert new["catalog_total"] == 129 and new["to_transfer_count"] == 1
+        backend.seed_remote_asset(asset_id="1", filename="renamed.jpg", payload=b"same")
+        changed = client.post(endpoint, json=request).json()
+        assert changed["catalog_total"] == 129 and changed["to_transfer_count"] == 0
+        backend.broken = True
+        local = client.post(endpoint, json={**request, "check_remote": False}).json()
+        assert not local["catalog_refreshed"] and local["to_transfer_count"] == 1
+
+
+def test_explicit_content_verification_uses_only_candidates_and_invalidates_cache(tmp_path):
+    backend = MockFaultInjectionBackend(authenticated=True)
+    a = backend.seed_remote_asset(asset_id="a", filename="renamed.jpg", payload=b"same")
+    b = backend.seed_remote_asset(asset_id="b", filename="dup.jpg", payload=b"diff")
+    c = backend.seed_remote_asset(asset_id="c", filename="other.mov", payload=b"larger")
+    a.checksum, b.checksum, c.checksum = "version1", None, "opaque"
+    source = tmp_path / "synthetic"
+    source.mkdir()
+    (source / "dup.jpg").write_bytes(b"same")
+    (source / "unique.jpg").write_bytes(b"keep")
+    app, client, _ = _make_client(tmp_path, backend)
+    with client:
+        client.headers.update({"X-LLLarge-Token": "test-secret-token"})
+
+        def plan(deep=False):
+            result = client.post("/api/jobs/dry-run/upload", json={
+                "paths": [str(source)], "preview": True, "verify_content": deep,
+            })
+            assert result.is_success
+            return result.json()
+
+        assert plan()["unverified_upload_files"] == 2 and not backend.hash_calls
+        verified = plan(True)
+        assert verified["unverified_upload_files"] == 0
+        assert verified["remote_duplicate_count"] == verified["to_transfer_count"] == 1
+        assert backend.hash_calls == [("a", False), ("b", False)]
+        assert not backend.upload_calls and not backend.download_calls
+        assert plan()["remote_duplicate_count"] == 1
+        assert plan(True)["unverified_upload_files"] == 0
+        assert backend.hash_calls == [("a", False), ("b", False), ("b", False)]
+        job_id = verified["job_id"]
+        assert client.post(f"/api/jobs/{job_id}/start").is_success
+        client.portal.call(app.state.ctx.engine.wait_job, job_id, 5)
+        assert backend.upload_calls == ["unique.jpg"]
+        a.checksum = "version2"
+        backend.remote_payloads["a"] = b"edit"
+        assert plan(True)["remote_duplicate_count"] == 0
+        assert backend.hash_calls[-2:] == [("a", False), ("b", False)]
+
+
+def test_remote_live_components_skip_only_matching_bytes(tmp_path):
+    backend = MockFaultInjectionBackend(authenticated=True)
+    asset = backend.seed_remote_asset(
+        asset_id="live", filename="renamed.heic", payload=b"frame", live_video=b"other"
+    )
+    asset.live_video_checksum = "opaque"
+    source = tmp_path / "pair"
+    source.mkdir()
+    (source / "one.heic").write_bytes(b"frame")
+    (source / "one.mov").write_bytes(b"movie")
+    _, client, _ = _make_client(tmp_path, backend)
+    with client:
+        client.headers.update({"X-LLLarge-Token": "test-secret-token"})
+        endpoint = "/api/jobs/dry-run/upload"
+        request = {"paths": [str(source)], "preview": True}
+        plan = client.post(endpoint, json=request).json()
+        assert plan["previous_duplicate_files"] == plan["unverified_upload_files"] == 1
+        request["verify_content"] = True
+        plan = client.post(endpoint, json=request).json()
+        assert plan["unverified_upload_files"] == 0 and plan["to_transfer_count"] == 1
+        assert backend.hash_calls == [("live", True)]
+        queue = client.get(f"/api/jobs/{plan['job_id']}/items?tab=queue").json()
+        assert queue["items"][0]["filename"] == "one.mov"
+        backend.remote_payloads["live"] = b"frame"
+        backend.live_videos["live"] = b"movie"
+        asset.live_video_checksum = "changed"
+        plan = client.post(endpoint, json=request).json()
+        assert plan["previous_duplicate_files"] == 2 and not plan["to_transfer_count"]
 
 
 def test_account_change_waits_for_catalog_refresh(tmp_path: Path):

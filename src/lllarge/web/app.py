@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import sqlite3
 import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager, suppress
@@ -27,7 +28,8 @@ from lllarge.journal import Journal
 from lllarge.models import AuthState, DryRunSummary, JobRecord, PaginatedItems
 from lllarge.platform import installation
 from lllarge.platform.paths import reveal_in_file_manager
-from lllarge.scanner.discovery import run_download_dry_run, run_upload_dry_run
+from lllarge.scanner.catalog import UploadCatalog, refresh_catalog
+from lllarge.scanner.discovery import prepare_catalog, run_download_dry_run, run_upload_dry_run
 from lllarge.updater import GitHubUpdater, UpdateInfo
 
 
@@ -65,6 +67,7 @@ class TwoFactorRequest(BaseModel):
 class UploadDryRunRequest(BaseModel):
     paths: list[str] = Field(min_length=1)
     check_remote: bool = True
+    verify_content: StrictBool = False
     preview: bool = False
 
 
@@ -199,6 +202,7 @@ def create_app(
 
     install_lock = asyncio.Lock()
     check_lock = asyncio.Lock()
+    catalog_lock = asyncio.Lock()
     active_changes = 0
     account_change = False
     copy_requests = 0
@@ -527,22 +531,38 @@ def create_app(
     # ------------------------------------------------------------------
     # Remote iCloud Index & Download Browser
     # ------------------------------------------------------------------
-    @app.post("/api/remote/sync-index", dependencies=[Depends(verify_token)])
-    async def sync_remote_index() -> dict[str, Any]:
+    async def _refresh(
+        account: str, catalog: UploadCatalog | None = None, verify_content: bool = False,
+    ) -> int:
+        def progress(count: int, verifying: int) -> None:
+            ctx.events.publish("catalog_progress", {"count": count, "verifying": verifying})
+
         try:
-            assets = [asset async for asset in ctx.backend.iter_remote_assets()]
-            total = await asyncio.to_thread(
-                ctx.store.upsert_remote_assets, ctx.backend.service_name, assets, replace=True
-            )
+            async with catalog_lock:
+                progress(0, 0)
+                total = await refresh_catalog(
+                    ctx.store, ctx.backend, account, catalog,
+                    verify_content=verify_content, progress=progress,
+                )
         except AuthExpiredError as exc:
             journal.record("auth_expired", http=exc.http_status)
             raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
-        except LLLargeError as exc:
-            journal.record("index_error", http=exc.http_status)
-            raise HTTPException(status_code=503, detail=format_error(exc).user_message) from exc
-
-        facets = ctx.store.get_remote_facets(ctx.backend.service_name)
+        except (LLLargeError, OSError, sqlite3.Error) as exc:
+            journal.record("index_error", http=getattr(exc, "http_status", None))
+            raise HTTPException(
+                status_code=503,
+                detail="Не удалось завершить сверку с iCloud. Повторите проверку.",
+            ) from exc
         ctx.events.publish("remote_index_synced", {"indexed": total})
+        return total
+
+    @app.post("/api/remote/sync-index", dependencies=[Depends(verify_token)])
+    async def sync_remote_index() -> dict[str, Any]:
+        auth = await ctx.backend.get_auth_state()
+        if not auth.authenticated or not auth.account_key:
+            raise HTTPException(status_code=401, detail="Войдите в аккаунт.")
+        total = await _refresh(auth.account_key)
+        facets = ctx.store.get_remote_facets(ctx.backend.service_name)
         return {"indexed": total, "facets": facets}
 
     @app.get("/api/remote/browse", dependencies=[Depends(verify_token)])
@@ -625,12 +645,14 @@ def create_app(
         auth = await ctx.backend.get_auth_state()
         if not auth.authenticated or not auth.account_key:
             raise HTTPException(status_code=401, detail="Перед анализом войдите в аккаунт.")
-        quota_avail = auth.quota.available_bytes if auth.quota else None
+        options = ctx.settings.model_copy()
         check_remote = (
             req.check_remote
             if "check_remote" in req.model_fields_set
-            else ctx.settings.check_remote
+            else options.check_remote
         )
+        if req.verify_content and not check_remote:
+            raise HTTPException(status_code=409, detail="Сначала включите сверку с iCloud.")
 
         def _on_progress(step: int, label: str, pct: float, detail: str) -> None:
             ctx.events.publish(
@@ -639,13 +661,22 @@ def create_app(
             )
 
         try:
+            prepared = None
+            if check_remote:
+                prepared = await asyncio.to_thread(prepare_catalog, source_paths, options)
+                await _refresh(auth.account_key, prepared[1], req.verify_content)
+                current = await ctx.backend.get_auth_state()
+                if not current.authenticated or current.account_key != auth.account_key:
+                    raise HTTPException(status_code=401, detail="Аккаунт изменился. Войдите снова.")
+                auth = current
             _, summary = await asyncio.to_thread(
                 run_upload_dry_run,
                 store=ctx.store,
                 sources=source_paths,
                 service=ctx.backend.service_name,
-                settings=ctx.settings,
-                quota_available_bytes=quota_avail,
+                settings=options,
+                prepared=prepared,
+                quota_available_bytes=auth.quota.available_bytes if auth.quota else None,
                 account_key=auth.account_key,
                 check_remote=check_remote,
                 preview=req.preview,

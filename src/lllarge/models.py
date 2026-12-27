@@ -155,6 +155,8 @@ class DryRunSummary(BaseModel):
     unreadable_count: int = 0
     catalog_total: int | None = None
     catalog_missing_hashes: int = 0
+    catalog_refreshed: bool = False
+    unverified_upload_files: int = 0
     max_file_bytes: int = 0
     quota_available_bytes: int | None = None
     quota_sufficient: bool = True

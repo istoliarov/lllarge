@@ -165,6 +165,36 @@ async def test_bounded_catalog_and_evicted_download(tmp_path):
     assert len(backend._asset_cache) == ASSET_CACHE_LIMIT
 
 
+async def test_incomplete_listing_must_not_look_like_empty_library(tmp_path):
+    class TruncatedAlbum(list):
+        def __len__(self):
+            return 15
+
+    service = _FakePyiCloudService("synthetic")
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = service
+    service.photos.all = TruncatedAlbum()
+    with pytest.raises(TransientNetworkError):
+        _ = [item async for item in backend.iter_remote_assets()]
+
+
+async def test_optional_verification_uses_stream_and_checks_length(tmp_path):
+    service = _FakePyiCloudService("synthetic")
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = service
+    data = b"demo" * 100000
+    service.photos.all = [_FakePhoto("id", "sample.jpg", data)]
+    [asset] = [item async for item in backend.iter_remote_assets()]
+    service.session_obj.payload = data
+    assert await backend.hash_original(asset) == hashlib.sha256(data).hexdigest()
+    assert service.session_obj.last_headers == {"Accept-Encoding": "identity"}
+    for wrong in (data[:-1], data + b"x"):
+        service.session_obj.payload = wrong
+        with pytest.raises(TransientNetworkError):
+            await backend.hash_original(asset)
+    assert not service.uploaded_paths
+
+
 async def test_recovery_hashes_original_and_rejects_incomplete_response(tmp_path):
     service = _FakePyiCloudService("synthetic")
     backend = ICloudPhotosBackend(tmp_path / "sessions")

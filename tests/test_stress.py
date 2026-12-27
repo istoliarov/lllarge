@@ -16,7 +16,8 @@ from lllarge.db.store import StateStore
 from lllarge.engine.events import EventBus
 from lllarge.engine.runner import TransferEngine
 from lllarge.models import RemoteAsset
-from lllarge.scanner.discovery import run_download_dry_run, run_upload_dry_run
+from lllarge.scanner.catalog import refresh_catalog
+from lllarge.scanner.discovery import prepare_catalog, run_download_dry_run, run_upload_dry_run
 
 
 def memory(label):
@@ -165,8 +166,8 @@ async def test_auto_round_trip(tmp_path: Path):
 
     db = StateStore(tmp_path / "parallel.sqlite")
     be = MockFaultInjectionBackend(transfer_delay=0.003)
-    be.add_fault("demo02000.jpg", FaultRule(error_type="rate_limit", retry_after=0.1))
-    be.add_fault("demo05500.jpg", FaultRule(error_type="transient"))
+    be.add_fault("demo02001.jpg", FaultRule(error_type="rate_limit", retry_after=0.1))
+    be.add_fault("demo05501.jpg", FaultRule(error_type="transient"))
     settings = UserSettings(prevent_sleep=False)
     engine = TransferEngine(
         store=db, backend=be, settings=settings, events=EventBus(), base_backoff_sec=0.05
@@ -195,27 +196,40 @@ async def test_auto_round_trip(tmp_path: Path):
         info = db.get_job(job.id)
         print(operation, "completed", info.completed_items, "peak", peak, "limits", limits)
         memory(operation)
-        assert info.completed_items == 14000 and not info.failed_items
+        expected_count = 12600 if operation == "upload_file" else 14000
+        assert info.completed_items == expected_count and not info.failed_items
         assert 2 <= peak <= 6 and active == 0
         return limits
 
     try:
+        # A renamed copy of every tenth original is already in the mock library.
+        for i in range(0, 14000, 10):
+            be.seed_remote_asset(
+                asset_id=f"cloud-{i}", filename=f"cloud{i:05d}.jpg",
+                payload=i.to_bytes(4, "little") * 256,
+            )
+        sources = [source, *extra]
+        prepared = prepare_catalog(sources, settings)
+        assert await refresh_catalog(db, be, "test", prepared[1]) == 1400
         upload, plan = run_upload_dry_run(
-            store=db, sources=[source, *extra], settings=settings, service="mock"
+            store=db, sources=sources, settings=settings, service="mock", prepared=prepared,
         )
         assert plan.discovered_files == 15400 and plan.in_batch_duplicate_files == 1400
-        assert plan.to_transfer_count == 14000 and plan.to_transfer_bytes == 14000 * 1024
-        print("3 sources: 15400 files, 1400 skipped, 14000 unique")
+        assert plan.remote_duplicate_count == 1400 and not be.hash_calls
+        assert plan.to_transfer_count == 12600 and plan.to_transfer_bytes == 12600 * 1024
+        print("15400 files, 1400 local copies, 1400 cloud copies, 12600 new")
         limits = await transfer(upload, "upload_file")
-        assert 1 in limits and len(be.upload_calls) == 14002
-        assert len(be.remote_assets) == len(expected) == len(set(be.upload_calls))
+        assert 1 in limits and len(be.upload_calls) == 12602
+        assert len(be.remote_assets) == len(expected) == 14000
+        assert len(set(be.upload_calls)) == 12600
         db.upsert_remote_assets("mock", list(be.remote_assets.values()))
         download, _ = run_download_dry_run(
             store=db, target_dir=target, settings=settings, service="mock"
         )
         await transfer(download, "download_asset")
         assert len(be.download_calls) == len(set(be.download_calls)) == 14000
-        assert {p.name: hashlib.sha256(p.read_bytes()).digest() for p in target.iterdir()} == {
+        assert {p.name.replace("cloud", "demo"): hashlib.sha256(p.read_bytes()).digest()
+                for p in target.iterdir()} == {
             name: entry[0] for name, entry in expected.items()
         }
         assert {
@@ -225,6 +239,7 @@ async def test_auto_round_trip(tmp_path: Path):
         for i in range(1400):
             path = extra[i % 2] / f"copy{i:05d}.jpg"
             assert path.read_bytes() == i.to_bytes(4, "little") * 256
+        assert len(list(target.iterdir())) == 14000
         print("Verified 15400 originals and 14000 copies, no extra files or duplicate assets")
     finally:
         await engine.shutdown()
