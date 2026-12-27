@@ -121,11 +121,13 @@ class AppContext:
         self.on_request_exit = on_request_exit
         self.restart_after_install = False
         self.restart_after_update = False
+        self.exiting = False
+        self.pending_update: Path | None = None
         self.shutdown_complete = False
 
     @property
     def restarting(self) -> bool:
-        return self.restart_after_install or self.restart_after_update
+        return self.restart_after_install or self.restart_after_update or self.exiting
 
 
 def _native_pick_dialog(mode: str) -> list[str]:
@@ -196,7 +198,6 @@ def create_app(
 
     install_lock = asyncio.Lock()
     check_lock = asyncio.Lock()
-    launching_helper = False
     active_changes = 0
     account_change = False
     copy_requests = 0
@@ -218,10 +219,28 @@ def create_app(
         ):
             raise HTTPException(status_code=409, detail="Дождитесь завершения текущей операции.")
 
-    async def _install_update(*, automatic: bool) -> dict[str, Any]:
-        nonlocal launching_helper
+    async def _tray_exit(confirmed: bool) -> str:
+        # Runs on the server loop. Seal the queue before allowing the window to close.
+        if ctx.restarting:
+            return "closing"
+        if active_changes or install_lock.locked():
+            return "busy"
+        if ctx.engine.has_running_jobs() and not confirmed:
+            return "confirm"
+        ctx.exiting = True
+        try:
+            await ctx.engine.pause_all()
+        except Exception:
+            ctx.exiting = False
+            return "failed"
+        _request_restart()
+        return "closing"
+
+    async def _download_update(*, automatic: bool) -> dict[str, Any]:
         _check_install_allowed(automatic=automatic)
         async with install_lock:
+            if ctx.pending_update is not None:
+                raise HTTPException(409, "Обновление уже скачано.")
             try:
                 downloaded = await ctx.updater.download_update(
                     on_progress=lambda d, t: ctx.events.publish(
@@ -235,13 +254,30 @@ def create_app(
                     status_code=500, detail="Ошибка скачивания обновления."
                 ) from exc
 
-            if ctx.engine.has_running_jobs() or (
-                automatic and not ctx.settings.auto_install_updates
-            ):
-                raise HTTPException(status_code=409, detail="Установка обновления отложена.")
+            info = ctx.updater.last_info
+            if info.is_frozen:
+                ctx.pending_update = downloaded
+                info.state = "ready"
+                ctx.events.publish("update_status", info.model_dump())
+            return {
+                "status": "downloaded", "downloaded_path": str(downloaded),
+                "will_restart": False, "confirm": info.is_frozen, "info": info.model_dump(),
+            }
+
+    async def _apply_update(on_exit: bool) -> dict[str, Any]:
+        downloaded = ctx.pending_update
+        if downloaded is None:
+            raise HTTPException(409, "Сначала скачайте обновление.")
+        if on_exit:
+            ctx.updater.last_info.install_on_exit = True
+            ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
+            return {"status": "scheduled", "will_restart": False}
+        _check_install_allowed(automatic=False)
+        async with install_lock:
+            ctx.pending_update = None
+            ctx.updater.last_info.install_on_exit = False
             # The helper must acknowledge startup before we commit to closing.
             # Only lifespan shuts down the engine, backend and database, in order.
-            launching_helper = True
             try:
                 will_restart = await asyncio.to_thread(ctx.updater.launch_self_replace, downloaded)
             except Exception as exc:
@@ -252,7 +288,6 @@ def create_app(
                 ctx.updater.last_info.error = detail
                 raise HTTPException(status_code=500, detail=detail) from exc
             finally:
-                launching_helper = False
                 ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
 
             if will_restart:
@@ -265,6 +300,8 @@ def create_app(
             }
 
     async def _check_updates() -> UpdateInfo:
+        if ctx.pending_update is not None:
+            return ctx.updater.last_info
         if check_lock.locked():
             raise HTTPException(status_code=409, detail="Проверка обновлений уже идёт.")
         async with check_lock:
@@ -287,19 +324,19 @@ def create_app(
                 info.update_available and ctx.settings.auto_install_updates
                 and not await asyncio.to_thread(ctx.updater.previous_apply_failed)
             ):
-                await _install_update(automatic=True)
+                await _download_update(automatic=True)
         except Exception:
             ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
 
     async def _stop_startup_check(task: asyncio.Task[None]) -> None:
-        # Cancelling to_thread cannot stop an already running helper launch.
-        if not launching_helper:
-            task.cancel()
+        task.cancel()
         with suppress(asyncio.CancelledError):
             await task
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        _app.state.loop = asyncio.get_running_loop()
+        _app.state.tray_exit = _tray_exit
         async with AsyncExitStack() as cleanup:
             if store is None:
                 cleanup.callback(ctx.store.close)
@@ -754,6 +791,8 @@ def create_app(
 
     @app.post("/api/installation/install", dependencies=[Depends(verify_token)])
     async def install_application() -> InstallationStatus:
+        if ctx.updater.last_info.install_on_exit:
+            raise HTTPException(409, "Сначала завершите установку обновления.")
         if ctx.backend.service_name == "mock":
             raise HTTPException(status_code=409, detail="В деморежиме установка недоступна.")
         _check_install_allowed(automatic=False)
@@ -815,7 +854,12 @@ def create_app(
     @app.post("/api/updates/install", dependencies=[Depends(verify_token)])
     async def update_install() -> dict[str, Any]:
         require_updates()
-        return await _install_update(automatic=False)
+        return await _download_update(automatic=False)
+
+    @app.post("/api/updates/apply", dependencies=[Depends(verify_token)])
+    async def update_apply(on_exit: bool = False) -> dict[str, Any]:
+        require_updates()
+        return await _apply_update(on_exit)
 
     # ------------------------------------------------------------------
     # Real-time SSE Stream

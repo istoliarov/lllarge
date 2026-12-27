@@ -256,8 +256,14 @@ class TransferEngine:
                 resumed.append(job.id)
         return resumed
 
-    async def shutdown(self) -> None:
+    async def pause_all(self) -> None:
+        for job_id, flag in self._stop_flags.items():
+            if self.is_running(job_id):
+                flag.set()
         await asyncio.gather(*(self.pause_job(jid) for jid in self._tasks if self.is_running(jid)))
+
+    async def shutdown(self) -> None:
+        await self.pause_all()
         self._sleep_guard.release()
 
     # ------------------------------------------------------------------

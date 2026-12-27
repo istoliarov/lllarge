@@ -21,7 +21,7 @@ from lllarge import __version__
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths, configure_logging, load_settings
-from lllarge.platform import installation, windows_update
+from lllarge.platform import installation, tray, windows_update
 from lllarge.platform.paths import detect_system_dark_mode, enable_windows_dpi_awareness
 from lllarge.web.app import STATIC_DIR, create_app
 
@@ -159,6 +159,7 @@ def _run_native_window(
     *,
     bg_color: str = "#F8FAFD",
     on_ready: Callable[[], None] | None = None,
+    app_state: Any = None,
 ) -> bool:
     """Open a native OS desktop window (WebView2 on Windows / WKWebView on macOS)."""
     try:
@@ -181,6 +182,8 @@ def _run_native_window(
         )
         if win is None:
             return False
+        if sys.platform == "win32" and app_state is not None:
+            tray.attach(win, app_state)
         icon_path = _resolve_window_icon()
         logger.info("Opening native WebView window (icon=%s)", icon_path or "embedded")
         if splash:
@@ -213,6 +216,23 @@ def _build_uvicorn_config(app, host: str, port: int) -> uvicorn.Config:
 def _finish_run(app: Any, args: argparse.Namespace) -> int:
     """Never start a second owner of the database while the first one is closing."""
     ctx = app.state.ctx
+    if (
+        ctx.shutdown_complete and getattr(ctx, "pending_update", None) is not None
+        and ctx.updater.last_info.install_on_exit
+    ):
+        try:
+            if ctx.updater.launch_self_replace(ctx.pending_update, restart=False):
+                return 0
+        except Exception:
+            logger.error("Could not schedule the deferred update")
+        if sys.platform == "win32" and not args.no_browser:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(
+                0, "Не удалось установить обновление. Повторите попытку в настройках.",
+                "lllarge", 0x30,
+            )
+        return 1
     if not ctx.restart_after_install:
         return 0
     try:
@@ -325,9 +345,11 @@ def main(argv: list[str] | None = None) -> int:
     if not args.browser:
         user_settings = load_settings(paths)
         bg_color = _resolve_window_bg(user_settings.theme)
-        opened = _run_native_window(url, server, bg_color=bg_color, on_ready=_mark_ready)
+        opened = _run_native_window(
+            url, server, bg_color=bg_color, on_ready=_mark_ready, app_state=app.state
+        )
         if opened:
-            server_thread.join(timeout=None if app.state.ctx.restarting else 5.0)
+            server_thread.join()
             return _finish_run(app, args)
 
     # Browser fallback mode (keep server alive until terminated)

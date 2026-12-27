@@ -50,7 +50,8 @@ def _sha256(path: Path) -> str:
 
 
 def schedule_update(
-    *, target: Path, downloaded: Path, expected_sha: str, failure_marker: Path, args: list[str]
+    *, target: Path, downloaded: Path, expected_sha: str, failure_marker: Path, args: list[str],
+    restart: bool = True,
 ) -> subprocess.Popen[bytes]:
     """Prepare on the target volume. Only return once the helper holds our process handle."""
     if (
@@ -90,6 +91,7 @@ def schedule_update(
             LLLARGE_UPDATE_SHA=expected_sha,
             LLLARGE_UPDATE_FAILURE=str(failure_marker.absolute()),
             LLLARGE_UPDATE_ARGS=subprocess.list2cmdline(args),
+            LLLARGE_UPDATE_RESTART="1" if restart else "0",
             LLLARGE_UPDATE_SILENT="1" if "--no-browser" in args else "0",
         )
         process = subprocess.Popen(

@@ -87,6 +87,7 @@ def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, mon
             state["ctx"] = self.app.state.ctx
             state["ctx"].settings.auto_check_updates = False
             updater = state["ctx"].updater
+            updater.last_info.is_frozen = True
             updater.download_update = AsyncMock(return_value=tmp_path / "synthetic.exe")
             updater.launch_self_replace = launch_helper
 
@@ -96,6 +97,9 @@ def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, mon
                 headers = {"X-LLLarge-Token": state["ctx"].session_token}
                 url = "/api/updates/install" if update else "/api/installation/install"
                 response = client.post(url, headers=headers)
+                if update:
+                    assert response.json()["confirm"] and not closed.is_set()
+                    response = client.post("/api/updates/apply", headers=headers)
                 assert response.json()["will_restart"]
                 assert closed.wait(timeout=4) and self.should_exit
 

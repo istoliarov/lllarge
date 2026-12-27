@@ -49,6 +49,7 @@ class UpdateInfo(BaseModel):
     is_frozen: bool = False
     state: str = "idle"  # idle | checking | available | downloading | ready | applying | error
     downloaded_path: str | None = None
+    install_on_exit: bool = False
     error: str | None = None
 
 
@@ -373,7 +374,7 @@ class GitHubUpdater:
         """Stop an automatic restart loop, but allow a manual retry or a later release."""
         return self._failure_marker().exists()
 
-    def launch_self_replace(self, downloaded_exe: Path) -> bool:
+    def launch_self_replace(self, downloaded_exe: Path, *, restart: bool = True) -> bool:
         """Ask the caller to exit only after a verified handoff to the Windows helper."""
         if not self._is_frozen or sys.platform != "win32":
             return False
@@ -384,7 +385,7 @@ class GitHubUpdater:
         try:
             schedule_update(
                 target=Path(sys.executable), downloaded=downloaded_exe, expected_sha=verified[1],
-                failure_marker=self._failure_marker(), args=sys.argv[1:],
+                failure_marker=self._failure_marker(), args=sys.argv[1:], restart=restart,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise PermanentAssetError(

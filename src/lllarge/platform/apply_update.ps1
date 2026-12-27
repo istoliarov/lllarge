@@ -62,6 +62,11 @@ try {
     $swapped = $true
     $reason = 'validation-failed'
     if ((Get-UpdateDigest $target) -ne $newHash) { throw 'changed' }
+    if ($env:LLLARGE_UPDATE_RESTART -eq '0') {
+        # Explicit full exit: verify the replacement and leave the app closed.
+        $success = $true
+        return
+    }
 
     $reason = 'launch-failed'
     $start = [Diagnostics.ProcessStartInfo]::new()

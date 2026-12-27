@@ -15,6 +15,7 @@ from lllarge.updater import UpdateInfo
 from lllarge.web import app as web
 
 INSTALL = "/api/updates/install"
+APPLY = "/api/updates/apply"
 
 
 def make_app(tmp_path, *, window_ready=None):
@@ -66,8 +67,13 @@ async def test_update_drains_idle_and_late_streams_then_closes_db(tmp_path, monk
         ctx.updater.check_for_updates.assert_not_awaited()
         if automatic:
             window.set()
+            while not ctx.pending_update:
+                await asyncio.sleep(0.01)
         else:
-            assert (await client.post(INSTALL)).json()["will_restart"]
+            assert (await client.post(INSTALL)).json()["confirm"]
+        ctx.updater.launch_self_replace.assert_not_called()
+        assert not ctx.restarting
+        assert (await client.post(APPLY)).json()["will_restart"]
         assert "event: restarting" in (await stream).text
         assert "event: restarting" in (await client.get("/api/events")).text
         assert not ctx.events._subscribers
@@ -90,7 +96,8 @@ async def test_failed_helper_keeps_server_and_engine_available(tmp_path, error):
     app, client, ctx = make_app(tmp_path)
     ctx.updater.launch_self_replace.side_effect = error
     async with app.router.lifespan_context(app), client:
-        response = await client.post(INSTALL)
+        await client.post(INSTALL)
+        response = await client.post(APPLY)
         assert response.status_code == 500 and "private" not in response.text
         assert ctx.updater.last_info.state == "error"
         assert not ctx.restarting
@@ -112,7 +119,8 @@ async def test_install_blocks_competing_operations_while_helper_starts(tmp_path,
     async with app.router.lifespan_context(app), client:
         assert (await client.post(INSTALL)).status_code == 409
         ctx.updater.download_update.assert_not_awaited()
-        request = asyncio.create_task(client.post(INSTALL))
+        await client.post(INSTALL)
+        request = asyncio.create_task(client.post(APPLY))
         try:
             assert await asyncio.to_thread(started.wait, 3)
             urls = (INSTALL, "/api/updates/check", "/api/auth/logout", "/api/remote/sync-index")
@@ -153,5 +161,75 @@ async def test_failed_update_stops_restart_loop_but_allows_manual_retry(tmp_path
     async with app.router.lifespan_context(app), client:
         assert await asyncio.to_thread(checked.wait, 3)
         ctx.updater.download_update.assert_not_awaited()
-        assert (await client.post(INSTALL)).json()["will_restart"]
+        assert (await client.post(INSTALL)).json()["confirm"]
+        assert (await client.post(APPLY)).json()["will_restart"]
     ctx.updater.launch_self_replace.assert_called_once()
+
+
+async def test_deferred_update_only_after_confirmed_exit_and_shutdown(tmp_path):
+    from argparse import Namespace
+
+    from lllarge.cli import _finish_run
+
+    app, client, ctx = make_app(tmp_path)
+    async with app.router.lifespan_context(app), client:
+        assert (await client.post(APPLY)).status_code == 409
+        await client.post(INSTALL)
+        ctx.engine.has_running_jobs = Mock(return_value=True)
+        assert (await client.post(APPLY)).status_code == 409
+        assert (await client.post(APPLY + "?on_exit=true")).json()["status"] == "scheduled"
+        assert (await client.post("/api/updates/check")).json()["install_on_exit"]
+        assert await app.state.tray_exit(False) == "confirm"
+        assert not ctx.restarting
+        assert await app.state.tray_exit(True) == "closing"
+        assert (await client.post(INSTALL)).status_code == 409
+        ctx.updater.launch_self_replace.assert_not_called()
+    assert ctx.shutdown_complete
+    assert _finish_run(app, Namespace(no_browser=True)) == 0
+    ctx.updater.launch_self_replace.assert_called_once_with(
+        tmp_path / "synthetic.exe", restart=False
+    )
+
+
+async def test_tray_exit_waits_for_current_file_then_recovers_queue(tmp_path, monkeypatch):
+    from lllarge.db.store import StateStore
+    from lllarge.scanner.discovery import run_upload_dry_run
+
+    folder = tmp_path / "synthetic"
+    folder.mkdir()
+    for i in range(3):
+        (folder / f"test{i}.jpg").write_bytes(bytes([i]) * 1024)
+    app, client, ctx = make_app(tmp_path)
+    entered, release = asyncio.Event(), asyncio.Event()
+    upload = ctx.backend.upload_file
+
+    async def gated_upload(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await upload(*args, **kwargs)
+
+    monkeypatch.setattr(ctx.backend, "upload_file", gated_upload)
+    async with asyncio.timeout(8), app.router.lifespan_context(app), client:
+        ctx.settings.prevent_sleep = False
+        job, _ = run_upload_dry_run(
+            store=ctx.store, sources=[folder], service="mock", settings=ctx.settings
+        )
+        await ctx.engine.start_job(job.id)
+        try:
+            await entered.wait()
+            assert await app.state.tray_exit(False) == "confirm"
+            assert ctx.engine.is_running(job.id) and not ctx.exiting
+            exit_task = asyncio.create_task(app.state.tray_exit(True))
+            await asyncio.sleep(0)
+            assert ctx.exiting and not exit_task.done()
+        finally:
+            release.set()
+        assert await exit_task == "closing"
+        db_path = ctx.paths.db_path
+    reopened = StateStore(db_path)
+    try:
+        saved = reopened.get_job(job.id)
+        assert saved.status == "paused"
+        assert saved.completed_items == 1 and saved.queued_items == 2
+    finally:
+        reopened.close()

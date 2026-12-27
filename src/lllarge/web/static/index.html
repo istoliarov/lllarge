@@ -985,13 +985,14 @@
   #dl-list input { flex: none; width: 1.1rem; height: 1.1rem; cursor: pointer; }
   #dl-pages:not(:empty) { display: flex; align-items: center; gap: .8rem; justify-content: center; padding-block: .7rem; font-size: .85rem; }
   #dl-info { display: block; margin-bottom: .3rem; font-weight: 500; }
-  #confirm-download {
+  #confirm-download, #confirm-update {
     color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container);
     border: none; border-radius: var(--md-sys-shape-lg); padding: 1.4rem;
     width: min(27rem, 94%); overflow-wrap: anywhere;
   }
-  #confirm-download::backdrop { background: rgb(0 0 0 / .45); }
+  #confirm-download::backdrop, #confirm-update::backdrop { background: rgb(0 0 0 / .45); }
   #confirm-download .row { justify-content: flex-end; }
+  #confirm-update button { width: 100%; }
   .group-title { margin: 0 0 .5rem .5rem; font-size: .9rem; color: var(--md-sys-color-on-surface-variant); font-weight: 600; }
   [data-panel="settings"] .simple-card > .between { min-height: 3.85rem; padding-block: .65rem; }
   [data-panel="settings"] label:first-child { flex: 1 1 10rem; }
@@ -1153,6 +1154,15 @@
 
     <div class="m3-scroll-area">
     <main class="m3-content">
+      <dialog id="confirm-update" aria-labelledby="update-heading" aria-describedby="update-help">
+        <form method="dialog" class="copy-stack">
+          <h2 id="update-heading">Обновление готово</h2>
+          <div id="update-help" class="muted">При установке сейчас приложение перезапустится. Можно установить при выходе из трея. Сворачивание окна установку не запустит.</div>
+          <button class="m3-btn filled" value="now">Установить и перезапустить</button>
+          <button class="m3-btn tonal" value="exit">Установить при выходе</button>
+          <button class="m3-btn" value="cancel" autofocus>Отмена</button>
+        </form>
+      </dialog>
 
       <!-- ==================== M3 UPDATE AVAILABLE BANNER ==================== -->
       <div class="m3-card-tonal" id="update-banner" style="display:none; border:1px solid var(--md-sys-color-primary);">
@@ -1163,7 +1173,7 @@
           </div>
           <div class="row">
             <button class="m3-btn sm" id="btn-upd-notes">Что нового</button>
-            <button class="m3-btn filled sm" id="btn-upd-install-top">Обновить и перезапустить</button>
+            <button class="m3-btn filled sm" id="btn-upd-install-top">Обновить</button>
           </div>
         </div>
         <div id="upd-progress-wrap" style="display:none;">
@@ -1542,8 +1552,8 @@
                 <div class="between"><label for="set-auto-check">Проверять при запуске</label>
                   <label class="m3-switch"><input type="checkbox" id="set-auto-check" aria-label="Проверять обновления при запуске" disabled><span class="m3-switch-track"></span></label>
                 </div>
-                <div class="between"><label for="set-auto-install">Устанавливать и перезапускать автоматически</label>
-                  <label class="m3-switch"><input type="checkbox" id="set-auto-install" aria-label="Устанавливать обновления автоматически" disabled><span class="m3-switch-track"></span></label>
+                <div class="between"><label for="set-auto-install">Скачивать автоматически и спрашивать об установке</label>
+                  <label class="m3-switch"><input type="checkbox" id="set-auto-install" disabled><span class="m3-switch-track"></span></label>
                 </div>
                 <div class="copy-stack">
                   <div class="muted" id="upd-settings-sub"></div>
@@ -2800,6 +2810,15 @@ function showUpdateProgress(message) {
   if (message) ui("upd-settings-sub").textContent = message;
 }
 
+let readyVersion = null;
+function askUpdate() {
+  const dialog = ui("confirm-update");
+  if (dialog.open || !readyVersion) return;
+  ui("update-heading").textContent = `Версия ${readyVersion} готова к установке`;
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+}
+
 function renderUpdateInfo(u) {
   ui("upd-settings").hidden = u.state === "disabled";
   if (u.state === "disabled") {
@@ -2819,15 +2838,26 @@ function renderUpdateInfo(u) {
     document.getElementById("upd-banner-title").textContent =
       `Доступно обновление v${u.latest_version} (текущая v${u.current_version})`;
     document.getElementById("upd-banner-sub").textContent =
-      [u.asset_size ? fmtBytes(u.asset_size) : "", "После установки приложение перезапустится."].filter(Boolean).join(" · ");
+      [u.asset_size ? fmtBytes(u.asset_size) : "", "Вы сможете выбрать время установки."].filter(Boolean).join(" · ");
     document.getElementById("upd-notes-box").textContent = u.release_notes || "Описание релиза отсутствует.";
     chip.className = "m3-chip info";
     chip.textContent = `Доступна v${u.latest_version}`;
     sub.textContent = `Текущая v${u.current_version} → доступна v${u.latest_version}`;
     btnSet.style.display = "inline-flex";
     if (u.state === "applying") showUpdateProgress("Перезапускаем приложение…");
-    if (u.state === "ready" && !u.is_frozen) showUpdateProgress("");
+    if (u.state === "ready") {
+      showUpdateProgress("");
+      const first = u.is_frozen && readyVersion !== u.latest_version;
+      if (u.is_frozen) readyVersion = u.latest_version;
+      sub.textContent = ui("upd-banner-sub").textContent = u.install_on_exit
+        ? "Установим при полном выходе из приложения." : "Обновление скачано и проверено.";
+      if (first && !u.install_on_exit) askUpdate();
+    }
+    btnSet.textContent = ui("btn-upd-install-top").textContent =
+      u.install_on_exit ? "Установить сейчас…" : readyVersion ? "Установить…" : "Обновить";
     if (u.state === "error") {
+      readyVersion = null;
+      btnSet.textContent = ui("btn-upd-install-top").textContent = "Обновить";
       showUpdateProgress("");
       sub.textContent = ui("upd-banner-sub").textContent = u.error || "Не удалось установить обновление.";
     }
@@ -2850,12 +2880,13 @@ function renderUpdateInfo(u) {
 
 async function triggerUpdateInstall() {
   if (ui("btn-upd-install-set").disabled) return;
+  if (readyVersion) return askUpdate();
   ui("upd-progress-bar").style.width = "0%";
   showUpdateProgress("Скачиваем обновление…");
   try {
     const res = await api("/api/updates/install", { method: "POST" });
-    if (res.will_restart) {
-      showUpdateProgress("Перезапускаем приложение…");
+    if (res.confirm) {
+      renderUpdateInfo(res.info);
     } else {
       showUpdateProgress("");
       ui("upd-settings-sub").textContent = "Обновление скачано и проверено.";
@@ -2867,6 +2898,25 @@ async function triggerUpdateInstall() {
     toast(e.message);
   }
 }
+
+ui("confirm-update").addEventListener("close", async event => {
+  const choice = event.target.returnValue;
+  if (!readyVersion || !["now", "exit"].includes(choice)) return;
+  showUpdateProgress(choice === "now" ? "Готовим установку…" : "Сохраняем выбор…");
+  try {
+    const res = await api("/api/updates/apply?on_exit=" + (choice === "exit"), {method:"POST"});
+    if (res.will_restart) {
+      showUpdateProgress("Перезапускаем приложение…");
+    } else {
+      renderUpdateInfo(await api("/api/updates/status"));
+      toast("Обновление установится при выходе");
+    }
+  } catch (e) {
+    showUpdateProgress("");
+    toast(e.message);
+    api("/api/updates/status").then(renderUpdateInfo).catch(() => {});
+  }
+});
 
 document.getElementById("btn-upd-notes").addEventListener("click", () => {
   const el = document.getElementById("upd-notes-box");

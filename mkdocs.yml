@@ -88,3 +88,4 @@ nav:
           - ADR-0007 Установка для пользователя Windows и повторный вход: adr/0007-installation-and-session.md
           - ADR-0008 Безопасное копирование и журнал событий: adr/0008-copy-safety-and-journal.md
           - ADR-0009 Установка обновлений в Windows: adr/0009-windows-update.md
+          - ADR-0010 Трей Windows и безопасный выход: adr/0010-tray-exit.md

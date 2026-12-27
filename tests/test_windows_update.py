@@ -21,6 +21,7 @@ from lllarge.platform.windows_update import schedule_update
 target, downloaded, marker = map(Path, sys.argv[1:4])
 helper = schedule_update(
     target=target, downloaded=downloaded, failure_marker=marker, args=sys.argv[4:],
+    restart=not (target.parent / "defer").exists(),
     expected_sha=hashlib.sha256(downloaded.read_bytes()).hexdigest(),
 )
 print(helper.pid, flush=True)
@@ -88,7 +89,7 @@ def _apply(
             _winapi.CloseHandle(handle)
 
 
-@pytest.mark.parametrize("scenario", ["invalid", "early_exit", "success", "tamper"])
+@pytest.mark.parametrize("scenario", ["invalid", "early_exit", "success", "tamper", "defer"])
 def test_windows_update_after_temporary_lock(tmp_path: Path, scenario: str) -> None:
     folder = tmp_path / "Тест & 100% ! [1] '"
     folder.mkdir()
@@ -105,13 +106,17 @@ def test_windows_update_after_temporary_lock(tmp_path: Path, scenario: str) -> N
         _compile_test_app(download)
     if scenario == "early_exit":
         (folder / "simulate-crash").touch()
+    if scenario == "defer":
+        (folder / "defer").touch()
     candidate = download.read_bytes()
 
     _apply(target, download, marker, args, tamper=scenario == "tamper")
 
     if scenario in {"success", "early_exit"}:
         assert (folder / "started.txt").read_text(encoding="utf-8-sig").splitlines() == args
-    if scenario == "success":
+    if scenario == "defer":
+        assert not (folder / "started.txt").exists()
+    if scenario in {"success", "defer"}:
         assert target.read_bytes() == candidate
         assert not marker.exists()
     else:
