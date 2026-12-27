@@ -28,6 +28,7 @@ const context = vm.createContext({
   clearInterval() { tick = undefined; },
   clearTimeout() {},
   toast() {},
+  refreshStorage() {},
   clearCopySelection() { cleared++; },
   api(path) {
     if (path === "/api/auth/status") return Promise.resolve(pending);

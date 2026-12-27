@@ -417,7 +417,8 @@ def create_app(
             active_changes -= 1
             if changing:
                 account_change = False
-                cloud.wake.set()
+                cloud.restart_timer()
+                events.publish("catalog_idle", {})
             if copying:
                 copy_requests -= 1
 
@@ -566,6 +567,8 @@ def create_app(
         auth = await ctx.backend.get_auth_state()
         if not auth.authenticated or not auth.account_key:
             raise HTTPException(status_code=401, detail="Войдите в аккаунт.")
+        if cloud.lock.locked():
+            raise HTTPException(409, "Каталог уже обновляется.")
         total = await _refresh(auth.account_key)
         facets = ctx.store.get_remote_facets(ctx.backend.service_name)
         return {"indexed": total, "facets": facets}
@@ -839,7 +842,7 @@ def create_app(
         result = await asyncio.to_thread(ctx.store.catalog_storage, backend.service_name)
         return {
             **result, "database_bytes": ctx.paths.db_size_bytes(),
-            "refreshing": cloud.running, "processed": cloud.processed, "failed": cloud.failed,
+            **cloud.status(ctx.settings.warm_cloud_catalog),
         }
 
     @app.put("/api/settings", response_model=UserSettings, dependencies=[Depends(verify_token)])
@@ -848,7 +851,8 @@ def create_app(
         warm_changed = merged.warm_cloud_catalog != ctx.settings.warm_cloud_catalog
         ctx.settings = save_settings(ctx.paths, merged)
         if warm_changed:
-            cloud.wake.set()
+            cloud.restart_timer()
+            events.publish("catalog_idle", {})
         ctx.engine.update_settings(ctx.settings)
         ctx.updater.repo = ctx.settings.update_repo
         return ctx.settings

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 from lllarge.backends.base import CloudBackend
 from lllarge.db.store import StateStore
@@ -33,6 +34,11 @@ class CloudCatalog:
         self.running = False
         self.failed = False
         self.processed = 0
+        self.verifying = 0
+        self.needs_login = False
+        self.confirmed = False
+        self.deferred = False
+        self.due = datetime.now(UTC) + timedelta(seconds=START_DELAY)
         # The Apple cursor never leaves this process. A database reopened after
         # restart or changed by another instance needs a fresh listing.
         self._snapshot: tuple[str, str, str] | None = None
@@ -40,14 +46,52 @@ class CloudCatalog:
     def reset(self) -> None:
         self._snapshot = None
         self.failed = False
+        self.needs_login = self.confirmed = self.deferred = False
         self.processed = 0
+        self.verifying = 0
+        self.restart_timer()
+
+    def restart_timer(self) -> None:
+        self.deferred = False
+        self.schedule(START_DELAY)
+
+    def schedule(self, delay: float) -> None:
+        self.due = datetime.now(UTC) + timedelta(seconds=delay)
         self.wake.set()
+
+    def _defer(self) -> None:
+        self.schedule(BUSY_DELAY)
+        if not self.deferred and not self.running:
+            self.deferred = True
+            self.events.publish("catalog_idle", {})
+
+    def status(self, automatic: bool) -> dict:
+        return {
+            "refreshing": self.running, "processed": self.processed,
+            "verifying": self.verifying, "failed": self.failed,
+            "needs_login": self.needs_login, "automatic": automatic,
+            "confirmed": self.confirmed, "deferred": automatic and self.deferred,
+            "next_check_at": self.due.isoformat() if (
+                automatic and not self.running and not self.needs_login and not self.deferred
+            ) else None,
+        }
+
+    def _failure(self, exc: Exception) -> None:
+        self.failed = True
+        self.confirmed = False
+        self.needs_login = isinstance(exc, AuthExpiredError)
+        delay = REFRESH_INTERVAL if self.needs_login else RETRY_DELAY
+        if isinstance(exc, RateLimitError):
+            delay = max(delay, exc.retry_after or 0)
+        self.schedule(delay)
+        self.events.publish("catalog_failed", {})
 
     def _stop(self) -> bool:
         return self.closing or not self.enabled()
 
     def _progress(self, count: int, verifying: int) -> None:
         self.processed = count
+        self.verifying = verifying
         self.events.publish("catalog_progress", {"count": count, "verifying": verifying})
 
     async def _sync(
@@ -64,7 +108,8 @@ class CloudCatalog:
                 )
             else:
                 total = self.store.catalog_count(service)
-            if self.store.catalog_stamp(service, account) != stamp:
+            if (not stamp or (background and self._stop())
+                    or not self.store.confirm_catalog(service, account, stamp)):
                 raise CatalogInterrupted
             return total
 
@@ -92,55 +137,65 @@ class CloudCatalog:
                 raise CatalogInterrupted
             self.running = True
             self.failed = False
+            self.needs_login = self.confirmed = self.deferred = False
             self._progress(0, 0)
             try:
                 total = await self._sync(account, plan, verify, background)
+                self.confirmed = True
+                self.schedule(REFRESH_INTERVAL)
                 self.events.publish("remote_index_synced", {"indexed": total})
                 return total
             except CatalogInterrupted:
+                self.schedule(BUSY_DELAY)
                 raise
-            except Exception:
-                self.failed = True
-                self.events.publish("catalog_failed", {})
+            except Exception as exc:
+                self._failure(exc)
                 raise
             finally:
                 self.running = False
                 self.events.publish("catalog_idle", {})
 
     async def run(self) -> None:
-        delay = START_DELAY
         while not self.closing:
+            self.wake.clear()
+            delay = (self.due - datetime.now(UTC)).total_seconds()
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=delay)
             except TimeoutError:
                 pass
             else:
-                self.wake.clear()
-                delay = START_DELAY
                 continue
             if self.closing:
                 return
-            delay = BUSY_DELAY
+            if self.wake.is_set():
+                continue
             if not self.enabled() or not self.idle() or self.lock.locked():
+                self._defer()
                 continue
             try:
                 state = await self.backend.get_auth_state()
-                if not state.authenticated or not state.account_key:
-                    delay = REFRESH_INTERVAL
-                    continue
-                if self._stop() or not self.idle() or self.lock.locked() or self.wake.is_set():
-                    continue
-                await self.refresh(state.account_key, background=True)
-                delay = REFRESH_INTERVAL
-            except CatalogInterrupted:
+            except Exception as exc:
+                if not self.wake.is_set() and not self.running:
+                    self.deferred = False
+                    self._failure(exc)
+                    self.events.publish("catalog_idle", {})
                 continue
-            except AuthExpiredError:
-                delay = REFRESH_INTERVAL
-            except RateLimitError as exc:
-                delay = max(RETRY_DELAY, exc.retry_after or 0)
+            if self.wake.is_set():
+                continue
+            if not state.authenticated or not state.account_key:
+                self.needs_login = True
+                self.confirmed = False
+                self.schedule(REFRESH_INTERVAL)
+                self.events.publish("catalog_idle", {})
+                continue
+            if self._stop() or not self.idle() or self.lock.locked():
+                self._defer()
+                continue
+            try:
+                await self.refresh(state.account_key, background=True)
             except Exception:
-                # A background failure must neither break startup nor issue rapid retries.
-                delay = RETRY_DELAY
+                # refresh() recorded the error and scheduled the next attempt.
+                continue
 
     async def stop(self, task: asyncio.Task[None]) -> None:
         self.closing = True

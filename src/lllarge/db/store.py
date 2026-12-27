@@ -119,6 +119,12 @@ CREATE TABLE IF NOT EXISTS catalog_state (
     checked_at TEXT NOT NULL
 );
 
+-- A quick check must not change the revision used by download selections.
+CREATE TABLE IF NOT EXISTS catalog_checks (
+    service TEXT PRIMARY KEY REFERENCES catalog_state(service) ON DELETE CASCADE,
+    verified_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS resource_hashes (
     service TEXT NOT NULL,
     account_key TEXT NOT NULL,
@@ -811,6 +817,15 @@ class StateStore:
                 (service, account, datetime.now(UTC).isoformat()),
             )
 
+    def confirm_catalog(self, service: str, account: str, stamp: str) -> bool:
+        """Only certify the exact snapshot for which the server reported no changes."""
+        with self.transaction() as conn:
+            return conn.execute("""
+                INSERT OR REPLACE INTO catalog_checks(service, verified_at)
+                SELECT service, ? FROM catalog_state
+                WHERE service=? AND account_key=? AND checked_at=?
+            """, (datetime.now(UTC).isoformat(), service, account, stamp)).rowcount == 1
+
     def catalog_stamp(self, service: str, account: str) -> str | None:
         with self._lock:
             row = self._conn.execute(
@@ -843,16 +858,17 @@ class StateStore:
     def catalog_storage(self, service: str) -> dict[str, Any]:
         """Report cloud metadata and its indexes separately from jobs and local file hashes."""
         with self._lock:
-            count, checked = self._conn.execute("""
-                SELECT COUNT(*), (SELECT checked_at FROM catalog_state WHERE service=?)
-                FROM remote_index WHERE service=?
-            """, (service, service)).fetchone()
+            count, checked, verified = self._conn.execute("""
+                SELECT COUNT(*), (SELECT checked_at FROM catalog_state WHERE service=?1),
+                       (SELECT verified_at FROM catalog_checks WHERE service=?1)
+                FROM remote_index WHERE service=?1
+            """, (service,)).fetchone()
             approximate = False
             try:
                 size = self._conn.execute("""
                     SELECT COALESCE(SUM(pgsize), 0) FROM dbstat
                     WHERE name IN (SELECT name FROM sqlite_schema WHERE tbl_name IN
-                        ('remote_index', 'resource_hashes', 'catalog_state'))
+                        ('remote_index', 'resource_hashes', 'catalog_state', 'catalog_checks'))
                 """).fetchone()[0]
             except sqlite3.OperationalError as exc:
                 if "dbstat" not in str(exc):
@@ -876,7 +892,7 @@ class StateStore:
                         service || account_key || sha256 AS BLOB))), 0) FROM resource_hashes
                 """).fetchone()[0]
             return {"catalog_bytes": size, "estimated": approximate,
-                    "objects": count, "checked_at": checked}
+                    "objects": count, "checked_at": checked, "verified_at": verified or checked}
 
     def discard_catalog(self) -> None:
         with self.transaction() as conn:

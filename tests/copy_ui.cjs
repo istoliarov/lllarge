@@ -40,7 +40,7 @@ const summary = {
   catalog_refreshed: true, unverified_upload_files: 0,
 };
 const ctx = vm.createContext({
-  state, settingsWrites: Promise.resolve(),
+  state, settingsWrites: Promise.resolve(), copyAccount:"mock",
   document: {getElementById: el, querySelector: () => panel, querySelectorAll: () => []},
   selectJob() {}, openPage() {}, toast() {}, renderPages() {},
   async api(path, request = {}) {
@@ -77,18 +77,59 @@ function enableAutoStart() {
   assert.equal(el("btn-run-dryrun").textContent, "Проверить и загрузить");
 }
 async function test() {
-  const usage = {catalog_bytes: 1048576, database_bytes: 3145728, objects: 14000, estimated:true};
+  const usage = {catalog_bytes: 1048576, database_bytes: 3145728, objects: 14000, estimated:true,
+    checked_at:new Date(Date.now()-7200000).toISOString(), verified_at:new Date().toISOString(),
+    automatic:true, confirmed:true, next_check_at:"2026-01-01T12:00:00Z"};
   ctx.showStorage({...usage, refreshing:true, processed:128});
   assert.equal(el("storage-index").textContent, "≈ 1,0 МБ");
   assert.equal(el("storage-database").textContent, "3,0 МБ");
-  assert.equal(el("storage-count").textContent.replace(/\s/g,""), "14000");
+  assert.equal(el("storage-count").textContent.replace(/\s/g,""), "14000объектов");
   assert.match(el("storage-status").textContent, /128/);
+  assert.equal(el("storage-progress").hidden, false);
+  assert.equal(el("storage-refresh").disabled, true);
+  ctx.indexProgress({count:256, verifying:0});
+  assert.equal(el("drawer-index-label").textContent, "Индексация · 256");
+  ctx.indexProgress({count:256, verifying:3});
+  assert.match(el("storage-status").textContent, /№ 3/);
+  assert.match(el("drawer-index-label").textContent, /Сверка/);
   ctx.showStorage({...usage, estimated:false, failed:true});
   assert.equal(el("storage-index").textContent, "1,0 МБ");
   assert.match(el("storage-status").textContent, /сохранены/);
-  ctx.showStorage({...usage, checked_at:"2026-01-01T10:00:00+00:00"});
+  assert.match(el("drawer-index-dot").className, /err/);
+  ctx.showStorage({...usage, needs_login:true});
+  assert.equal(el("storage-refresh").textContent, "Войти");
+  assert.equal(el("storage-next").textContent, "После входа");
+  ctx.showStorage({...usage, deferred:true});
+  assert.equal(el("storage-next").textContent, "После текущей операции");
+  ctx.showStorage({...usage, automatic:false, confirmed:false});
+  assert.equal(el("storage-state").textContent, "Вручную");
+  ctx.showStorage(usage);
+  assert.equal(ctx.nextIndexCheck(usage, Date.parse("2026-01-01T11:13:00Z")), "Через 47 мин");
   assert.equal(el("storage-status").hidden, true);
   assert.notEqual(el("storage-time").textContent, "—");
+  assert.notEqual(el("storage-time").textContent, el("storage-full").textContent);
+  assert.equal(el("drawer-index-label").textContent, "Индекс · Актуален");
+  assert.equal(el("storage-progress").hidden, true);
+  let destination, scrolled = false;
+  ctx.openPage = name => { destination = name; };
+  el("storage-card").focus = () => {};
+  el("storage-card").scrollIntoView = () => { scrolled = true; };
+  press("drawer-index");
+  assert.equal(destination, "settings");
+  assert.ok(scrolled);
+  const original = ctx.api;
+  let requests = 0;
+  ctx.api = async (path, opts) => {
+    if (path === "/api/storage") return usage;
+    assert.equal(path, "/api/remote/sync-index");
+    assert.equal(opts.method, "POST");
+    requests++;
+    return {indexed:14000};
+  };
+  await Promise.all([press("storage-refresh"), press("storage-refresh")]);
+  assert.equal(requests, 1);
+  assert.equal(el("storage-refresh").disabled, false);
+  ctx.api = original;
   assert.equal(el("up-auto-start").checked, false);
   for (const paths of [["X:/test"], ["Y:/test"], ["X:/test"], []]) {
     selection = paths;

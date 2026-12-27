@@ -1,8 +1,10 @@
 """Cloud metadata only. Every database, source and simulated library is isolated."""
 
 import asyncio
+import sqlite3
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,8 +12,9 @@ from fastapi.testclient import TestClient
 
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths, UserSettings, load_settings, save_settings
+from lllarge.db.store import StateStore
 from lllarge.engine.events import EventBus
-from lllarge.errors import TransientNetworkError
+from lllarge.errors import AuthExpiredError, RateLimitError, TransientNetworkError
 from lllarge.models import RemoteAsset
 from lllarge.scanner.catalog import UploadCatalog
 from lllarge.web import catalog
@@ -64,6 +67,10 @@ def test_warm_without_jobs_and_revalidate_before_upload(tmp_path, monkeypatch):
         result = wait_for_storage(client, lambda s: s["objects"] == 1)
         assert result["catalog_bytes"] > 0 and result["database_bytes"] >= result["catalog_bytes"]
         assert result["checked_at"] and not result["failed"]
+        assert result["confirmed"] and result["automatic"] and not result["deferred"]
+        assert result["verified_at"] == result["checked_at"]
+        due = datetime.fromisoformat(result["next_check_at"])
+        assert due > datetime.now(UTC) + timedelta(minutes=59)
         assert "private" not in str(result) and "initial" not in str(result)
         assert not app.state.ctx.store.list_jobs()
         assert not backend.upload_calls and not backend.download_calls and not backend.hash_calls
@@ -109,8 +116,10 @@ def test_preference_and_successful_login_trigger_warmup(tmp_path, monkeypatch):
         assert not backend.hash_calls and not backend.download_calls
         client.put("/api/settings", json={"warm_cloud_catalog": False}).raise_for_status()
         assert not load_settings(paths).warm_cloud_catalog
+        assert client.get("/api/storage").json()["next_check_at"] is None
         client.post("/api/auth/logout").raise_for_status()
         assert client.get("/api/storage").json()["checked_at"] is None
+        assert client.get("/api/storage").json()["verified_at"] is None
         assert client.get("/api/storage").json()["objects"] == 0
 
 
@@ -134,6 +143,8 @@ def test_switch_off_during_warmup_discards_incomplete_index(tmp_path, monkeypatc
             assert started.wait(5)
             data = client.get("/api/storage", headers=HEADERS).json()
             assert data["refreshing"] and data["processed"] == 64 and not data["objects"]
+            assert not data["next_check_at"] and not data["confirmed"]
+            assert client.post("/api/remote/sync-index", headers=HEADERS).status_code == 409
             client.put("/api/settings", json={"warm_cloud_catalog": False},
                        headers=HEADERS).raise_for_status()
         finally:
@@ -171,18 +182,126 @@ async def test_14k_metadata_only_and_recovery(store):
     await cloud.refresh("account", plan)
     assert plan.total == 14000 and plan.unknown == {1000000200}
     assert backend.listings == 1 and backend.checks == 2
+    verified = store.catalog_storage("mock")
+    assert verified["checked_at"] == first["checked_at"]
+    assert verified["verified_at"] > first["verified_at"]
     backend.broken = True
     backend.version = "changed"
     with pytest.raises(TransientNetworkError):
         await cloud.refresh("account", background=True)
     assert cloud.failed and not cloud.running
-    assert store.catalog_storage("mock") == first
+    assert store.catalog_storage("mock") == verified
     backend.broken = False
     await cloud.refresh("account", background=True)
     assert not cloud.failed
     assert store.catalog_storage("mock")["catalog_bytes"] == first["catalog_bytes"]
     assert not backend.hash_calls and not backend.download_calls and not backend.upload_calls
     assert not store.list_jobs()
+
+
+async def test_quick_check_persists_without_invalidating_selection(tmp_path):
+    path = tmp_path / "synthetic.sqlite"
+    store = StateStore(path)
+    backend = Library()
+    cloud = catalog.CloudCatalog(
+        store, backend, EventBus(), enabled=lambda: True, idle=lambda: True,
+    )
+    await cloud.refresh("account", background=True)
+    stamp = store.catalog_revision("mock")
+    assert not store.confirm_catalog("mock", "other", stamp)
+    assert not store.confirm_catalog("mock", "account", "stale")
+    await cloud.refresh("account", background=True)
+    verified = store.catalog_storage("mock")["verified_at"]
+    store.close()
+    store = StateStore(path)
+    try:
+        assert store.catalog_revision("mock") == stamp
+        assert store.catalog_storage("mock")["verified_at"] == verified
+        store.clear_remote_index("mock")
+        assert store.catalog_storage("mock")["verified_at"] is None
+    finally:
+        store.close()
+
+
+async def test_retry_and_login_state(store):
+    class Unavailable(Library):
+        error = RateLimitError("synthetic", retry_after=1800)
+
+        async def catalog_cursor(self):
+            raise self.error
+
+    backend = Unavailable()
+    cloud = catalog.CloudCatalog(
+        store, backend, EventBus(), enabled=lambda: True, idle=lambda: True,
+    )
+    before = datetime.now(UTC)
+    with pytest.raises(RateLimitError):
+        await cloud.refresh("account", background=True)
+    status = cloud.status(True)
+    assert status["failed"] and not status["confirmed"]
+    assert datetime.fromisoformat(status["next_check_at"]) >= before + timedelta(minutes=30)
+    backend.error = AuthExpiredError("synthetic")
+    with pytest.raises(AuthExpiredError):
+        await cloud.refresh("account")
+    assert cloud.status(True)["needs_login"] and cloud.status(True)["next_check_at"] is None
+
+
+def test_previous_catalog_migration_and_account_replacement(tmp_path):
+    path = tmp_path / "synthetic.sqlite"
+    conn = sqlite3.connect(path)
+    old = "2026-01-01T10:00:00+00:00"
+    conn.execute("CREATE TABLE catalog_state (service TEXT PRIMARY KEY, "
+                 "account_key TEXT NOT NULL, checked_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO catalog_state VALUES ('mock', 'first', ?)", (old,))
+    conn.commit()
+    conn.close()
+    store = StateStore(path)
+    try:
+        assert store.catalog_storage("mock")["verified_at"] == old
+        assert store.confirm_catalog("mock", "first", old)
+        assert store.catalog_revision("mock") == old
+        assert store.catalog_storage("mock")["verified_at"] != old
+        store.begin_catalog()
+        store.publish_catalog("mock", "second")
+        store.discard_catalog()
+        assert store.catalog_storage("mock")["verified_at"] == store.catalog_stamp("mock", "second")
+        assert not store.confirm_catalog("mock", "first", old)
+    finally:
+        store.close()
+
+
+def test_defers_until_window_ready(tmp_path, monkeypatch):
+    monkeypatch.setattr(catalog, "START_DELAY", 0.01)
+    monkeypatch.setattr(catalog, "BUSY_DELAY", 0.03)
+    ready = threading.Event()
+    backend = Library()
+    app = create_app(paths=AppPaths(tmp_path), backend=backend, session_token="synthetic",
+                     window_ready=ready)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        status = wait_for_storage(client, lambda s: s["deferred"])
+        assert not backend.listings and not status["next_check_at"]
+        ready.set()
+        result = wait_for_storage(client, lambda s: s["confirmed"])
+        assert backend.listings == 1 and not result["deferred"] and result["next_check_at"]
+
+
+def test_manual_metadata_refresh_with_automatic_disabled(tmp_path):
+    paths = AppPaths(tmp_path / "app")
+    save_settings(paths.ensure(), UserSettings(warm_cloud_catalog=False))
+    backend = Library()
+    app = create_app(paths=paths, backend=backend, session_token="synthetic")
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers.update(HEADERS)
+        client.post("/api/remote/sync-index").raise_for_status()
+        data = client.get("/api/storage").json()
+        assert not data["automatic"] and data["next_check_at"] is None
+        assert data["confirmed"] and data["verified_at"] and data["objects"] == 0
+        assert backend.listings == 1 and not backend.download_calls and not backend.hash_calls
+        backend.broken = True
+        assert client.post("/api/remote/sync-index").status_code == 503
+        failed = client.get("/api/storage").json()
+        assert failed["failed"] and not failed["confirmed"]
+        assert failed["verified_at"] == data["verified_at"]
 
 
 async def test_account_scope_and_obsolete_hash_pruning(store):
@@ -195,6 +314,7 @@ async def test_account_scope_and_obsolete_hash_pruning(store):
     await cloud.refresh("a", background=True)
     store.cache_verified_hash("mock", "a", asset, "file", "a" * 64)
     await cloud.refresh("b", background=True)
+    assert store.catalog_storage("mock")["verified_at"] == store.catalog_revision("mock")
     assert backend.listings == 2 and backend.checks == 0
     assert store.resource_hash("mock", "a", asset, "file")
     backend.remote_assets.clear()

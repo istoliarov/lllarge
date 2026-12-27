@@ -382,6 +382,26 @@
     font-size: 0.75rem;
     color: var(--md-sys-color-on-surface-variant);
   }
+  .m3-drawer-storage button {
+    display: flex; flex-direction: column; gap: .45rem; border: 0; padding: 0;
+    background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer;
+  }
+  .m3-drawer-storage #drawer-index {
+    flex-direction: row; align-items: center; padding-top: .55rem;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+    font-size: .79rem; font-weight: 500;
+  }
+  #drawer-index:hover { color: var(--md-sys-color-primary); }
+  #drawer-index .status-dot { flex: none; }
+  #drawer-index .neutral { background: var(--md-sys-color-outline); }
+  #drawer-index .info {
+    background: transparent; border: 2px solid var(--md-sys-color-primary);
+    border-right-color: transparent; width: .82rem; height: .82rem;
+  }
+  #drawer-index::after {
+    content: ""; flex: none; width: .33rem; height: .33rem; margin-left: auto;
+    border-top: 1.5px solid; border-right: 1.5px solid; transform: rotate(45deg);
+  }
 
   /* Main Area + M3 Top App Bar */
   .m3-main-col {
@@ -763,7 +783,10 @@
   }
   .m3-progress-bar.ok { background: var(--md-sys-color-tertiary); }
   @media (prefers-reduced-motion: no-preference) {
-    #dr-step-fill[data-scanning] { animation: catalog-scan 1.4s ease-in-out infinite alternate; }
+    #dr-step-fill[data-scanning], #storage-progress .m3-progress-bar {
+      animation: catalog-scan 1.4s ease-in-out infinite alternate;
+    }
+    #drawer-index .info { animation: auth-spin .9s linear infinite; }
     @keyframes catalog-scan { to { transform: translateX(200%); } }
   }
 
@@ -957,6 +980,12 @@
   .simple-card > :not(details) { padding-block: 1.35rem; }
   .simple-card > :not([hidden]) ~ :not([hidden]), .inset > * + *, .log-event + .log-event { border-top: var(--rule); }
   .simple-card .muted, .safety, .copy-status { font-size: .88rem; }
+  #storage-card { scroll-margin-block: 1rem; }
+  #storage-card:focus-visible { outline: none; color: var(--md-sys-color-primary); }
+  .index-summary { display: grid; gap: .65rem; }
+  .index-summary p { margin: 0; }
+  #storage-progress .m3-progress-bar { width: 33.333%; }
+  #storage-next { font-variant-numeric: tabular-nums; }
   .copy-stack { display: flex; flex-direction: column; gap: .95rem; }
   .copy-label, .copy-status, .safety, #dir-seg button, .symbol {
     display: inline-flex; align-items: center; min-width: 0; gap: .65rem;
@@ -1204,13 +1233,19 @@
     </nav>
 
     <!-- Google-Drive-style Storage Summary in Drawer -->
-    <div class="m3-drawer-storage" data-jump="account" title="Открыть аккаунт и квоту iCloud">
-      <div class="m3-drawer-storage-head">
-        <span>Хранилище iCloud</span>
-        <span class="status-dot warn" id="drawer-dot"></span>
-      </div>
-      <div class="m3-progress"><div class="m3-progress-bar ok" id="drawer-quota-bar" style="width:0%;"></div></div>
-      <div class="m3-drawer-storage-sub" id="drawer-quota-text">Проверка подключения…</div>
+    <div class="m3-drawer-storage">
+      <button data-jump="account" title="Открыть аккаунт и квоту iCloud">
+        <span class="m3-drawer-storage-head">
+          <span>Хранилище iCloud</span>
+          <span class="status-dot warn" id="drawer-dot"></span>
+        </span>
+        <span class="m3-progress"><span class="m3-progress-bar ok" id="drawer-quota-bar" style="display:block;width:0%;"></span></span>
+        <span class="m3-drawer-storage-sub" id="drawer-quota-text">Проверка подключения…</span>
+      </button>
+      <button id="drawer-index" title="Открыть настройки индекса iCloud">
+        <span id="drawer-index-dot" class="status-dot neutral"></span>
+        <span id="drawer-index-label">Индекс iCloud</span>
+      </button>
     </div>
   </aside>
 
@@ -1643,16 +1678,29 @@
           </div>
         </div>
         <div>
-          <h2 class="group-title">Хранилище</h2>
+          <h2 class="group-title" id="storage-card" tabindex="-1">Хранилище</h2>
           <div class="m3-card simple-card">
+            <div class="index-summary">
+              <div class="between">
+                <div class="row"><strong>Индекс iCloud</strong>
+                  <span class="m3-chip neutral" id="storage-state" role="status">Загрузка…</span>
+                </div>
+                <button class="m3-btn tonal sm" id="storage-refresh" disabled>Обновить сейчас</button>
+              </div>
+              <div class="m3-progress" id="storage-progress" role="progressbar" aria-label="Обновление индекса iCloud" hidden>
+                <div class="m3-progress-bar"></div>
+              </div>
+              <p class="muted" id="storage-status" hidden></p>
+              <div class="row muted"><span>В индексе</span><span id="storage-count">—</span> · <span id="storage-index">—</span></div>
+              <div class="between muted"><span>Последняя проверка</span><span id="storage-time">—</span></div>
+              <div class="between muted"><span>Следующая проверка</span><span id="storage-next">—</span></div>
+            </div>
             <details class="disclosure" id="storage-details">
               <summary>
-                <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg> Индекс iCloud на компьютере</span>
-                <span class="m3-chip neutral" id="storage-index">—</span>
+                <span>Подробности</span>
               </summary>
               <div class="inset">
-                <div class="between"><span>Объекты в индексе</span><strong id="storage-count">—</strong></div>
-                <div class="between"><span>Последнее обновление</span><span id="storage-time">—</span></div>
+                <div class="between"><span>Полное обновление</span><span id="storage-full">—</span></div>
                 <div class="between"><span>Вся база приложения</span><strong id="storage-database">—</strong></div>
                 <p class="muted" id="storage-note"></p>
               </div>
@@ -1661,7 +1709,6 @@
               <label for="set-warm-cloud">Обновлять каталог iCloud в фоне</label>
               <label class="m3-switch"><input type="checkbox" role="switch" id="set-warm-cloud" disabled><span class="m3-switch-track"></span></label>
             </div>
-            <p class="muted" id="storage-status" role="status" hidden></p>
           </div>
         </div>
         <div>
@@ -1972,6 +2019,7 @@ function renderAuth(a) {
   const account = a.authenticated ? a.account_hint || a.backend_name : null;
   if (copyAccount !== undefined && account !== copyAccount) clearCopySelection();
   copyAccount = account;
+  refreshStorage();
   document.getElementById("copy-signin").hidden = a.authenticated;
   canVerify = a.requires_2fa && !!a.two_factor_delivery;
   retryAt = performance.now() + (a.two_factor_retry_after || 0) * 1000;
@@ -2973,20 +3021,63 @@ portableButton.addEventListener("click", async () => {
 });
 
 let storageRequest = 0;
+let storageData = null, manualRefresh = false;
 function storageStatus(text) {
   ui("storage-status").hidden = !text;
   ui("storage-status").textContent = text;
 }
+function indexDate(iso) {
+  return iso ? new Date(iso).toLocaleString("ru-RU", {dateStyle:"short", timeStyle:"short"}) : "—";
+}
+function nextIndexCheck(s, now = Date.now()) {
+  if (!s.automatic) return "Вручную";
+  if (s.needs_login || copyAccount === null) return "После входа";
+  if (s.refreshing) return "После завершения";
+  if (s.deferred) return "После текущей операции";
+  if (!s.next_check_at) return "—";
+  const minutes = Math.ceil((Date.parse(s.next_check_at) - now) / 60000);
+  return minutes < 1 ? "Сейчас" : minutes === 1 ? "Менее чем через минуту" : "Через " + minutes + " мин";
+}
+function renderIndex(s) {
+  const login = s.needs_login || copyAccount === null;
+  const busy = s.refreshing || manualRefresh;
+  const current = s.confirmed && Date.now() - Date.parse(s.verified_at) < 3600000;
+  const [color, label] = busy ? ["info", s.verifying ? "Сверка" : "Индексация"]
+    : login ? ["warn", "Нужен вход"]
+    : s.unavailable ? ["err", "Нет данных"]
+    : s.failed ? ["err", "Ошибка"]
+    : s.deferred ? ["neutral", "Ожидание"]
+    : current ? ["ok", "Актуален"]
+    : !s.automatic ? ["neutral", "Вручную"]
+    : ["neutral", "Ожидание"];
+  const count = (s.processed || 0).toLocaleString("ru-RU");
+  ui("storage-state").className = "m3-chip " + color;
+  if (ui("storage-state").textContent !== label) ui("storage-state").textContent = label;
+  ui("drawer-index-dot").className = "status-dot " + color;
+  ui("drawer-index-label").textContent = busy
+    ? (s.verifying ? "Сверка · " + s.verifying : "Индексация · " + count)
+    : "Индекс · " + label;
+  ui("storage-progress").hidden = !busy;
+  ui("storage-refresh").disabled = !!busy;
+  ui("storage-refresh").textContent = busy ? "Обновление…" : login ? "Войти" : "Обновить сейчас";
+  ui("storage-next").textContent = s.unavailable ? "—" : nextIndexCheck({...s, refreshing:busy});
+  storageStatus(busy ? (s.verifying ? "Сверяем содержимое · файл № " + s.verifying : "Обработано — " + count)
+    : login ? "Войдите в iCloud, чтобы обновить индекс."
+    : s.unavailable ? "Не удалось получить состояние индекса."
+    : s.failed ? (s.checked_at ? "Не удалось обновить каталог. Предыдущие данные сохранены."
+      : "Не удалось получить каталог iCloud.") : "");
+}
 function showStorage(s) {
+  storageData = s;
   ui("storage-index").textContent = (s.estimated && s.catalog_bytes ? "≈ " : "") + fmtBytes(s.catalog_bytes);
   ui("storage-database").textContent = fmtBytes(s.database_bytes);
-  ui("storage-count").textContent = s.objects.toLocaleString("ru-RU");
-  ui("storage-time").textContent = s.checked_at
-    ? new Date(s.checked_at).toLocaleString("ru-RU", {dateStyle:"short", timeStyle:"short"}) : "—";
+  const noun = {one:"объект", few:"объекта", many:"объектов"}[jdPlurals.select(s.objects)];
+  ui("storage-count").textContent = s.objects.toLocaleString("ru-RU") + " " + noun;
+  ui("storage-time").textContent = indexDate(s.verified_at);
+  ui("storage-full").textContent = indexDate(s.checked_at);
   ui("storage-note").textContent = (s.estimated ? "Размер индекса указан примерно. " : "") +
     "Индекс входит в размер базы. В нём только сведения об объектах iCloud, без фото и видео.";
-  storageStatus(s.refreshing ? `Обновляем каталог iCloud… Обработано — ${s.processed}`
-    : s.failed ? "Не удалось обновить каталог. Предыдущие данные сохранены." : "");
+  renderIndex(s);
 }
 async function refreshStorage() {
   const request = ++storageRequest;
@@ -2994,9 +3085,38 @@ async function refreshStorage() {
     const data = await api("/api/storage");
     if (request === storageRequest) showStorage(data);
   } catch {
-    if (request === storageRequest) storageStatus("Не удалось узнать размер индекса.");
+    if (request === storageRequest) {
+      storageData = {unavailable:true};
+      renderIndex(storageData);
+    }
   }
 }
+function indexProgress({count, verifying}) {
+  storageData = {...storageData, refreshing:true, processed:count, verifying};
+  renderIndex(storageData);
+}
+ui("drawer-index").addEventListener("click", () => {
+  openPage("settings");
+  const heading = ui("storage-card");
+  heading.focus({preventScroll:true});
+  heading.scrollIntoView({block:"start"});
+});
+ui("storage-refresh").addEventListener("click", async () => {
+  if (manualRefresh || storageData?.refreshing) return;
+  if (copyAccount === null || storageData?.needs_login) return openPage("account");
+  manualRefresh = true;
+  renderIndex({...storageData, processed:0, verifying:0});
+  try {
+    const r = await api("/api/remote/sync-index", {method:"POST"});
+    toast("Каталог обновлён · " + r.indexed);
+  } catch (err) {
+    toast(err.message);
+    if (err.status === 401) refreshAuth();
+  } finally {
+    manualRefresh = false;
+    await refreshStorage();
+  }
+});
 
 // Serialize small preference updates. A theme change must not reset other options.
 const preferences = {
@@ -3061,6 +3181,7 @@ for (const [id, key] of Object.entries(preferences)) {
     const recheck = affectsPlan && state.lastDryRunJobId;
     if (affectsPlan) resetPlan();
     await savePreference({[key]: value});
+    if (id === "set-warm-cloud") refreshStorage();
     if (id === "set-live" && !ui("new-download").hidden) resetRemoteFilter();
     if (recheck && pickedPaths.length && !copyBusy) {
       toast("Параметры изменились. Проверьте файлы ещё раз.");
@@ -3300,19 +3421,15 @@ function connectSSE() {
   let refreshTimer = null;
   const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
   es.addEventListener("restarting", () => es.close());
-  es.addEventListener("catalog_idle", () => {
-    if (document.querySelector('[data-panel="settings"].active')) refreshStorage();
-  });
+  es.addEventListener("open", refreshStorage);
+  es.addEventListener("catalog_idle", refreshStorage);
   es.addEventListener("remote_index_synced", () => {
     if (!copyBusy && !state.selectedRemoteIds.size && !ui("new-download").hidden &&
         document.querySelector('[data-panel="new"].active')) refreshRemoteBrowser();
   });
   es.addEventListener("catalog_progress", ev => {
     const {count, verifying} = JSON.parse(ev.data);
-    if (document.querySelector('[data-panel="settings"].active')) {
-      storageStatus(verifying ? `Сверяем содержимое… Файл № ${verifying}`
-        : `Обновляем каталог iCloud… Обработано — ${count}`);
-    }
+    indexProgress({count, verifying});
     if (ui("dryrun-progress").hidden) return;
     ui("dr-step-label").textContent = verifying ? "Сверяем содержимое…" : "Обновляем каталог iCloud…";
     ui("dr-step-detail").textContent = verifying ? `Файл № ${verifying}` : `Объектов — ${count}`;
@@ -3340,6 +3457,7 @@ function connectSSE() {
     }
   });
   es.addEventListener("auth_updated", () => refreshAuth());
+  es.addEventListener("auth_expired", () => refreshAuth());
   es.addEventListener("update_status", ev => renderUpdateInfo(JSON.parse(ev.data)));
   es.addEventListener("update_progress", ev => {
     const d = JSON.parse(ev.data);
@@ -3400,6 +3518,9 @@ function startBootProgress() {
   refreshAuth();
   refreshJobs();
   connectSSE();
+  setInterval(() => {
+    if (storageData && !storageData.refreshing && !manualRefresh) renderIndex(storageData);
+  }, 10000);
 })();
 </script>
 </body>
