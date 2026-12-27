@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager, suppress
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
@@ -264,14 +264,22 @@ def create_app(
                 "will_restart": False, "confirm": info.is_frozen, "info": info.model_dump(),
             }
 
-    async def _apply_update(on_exit: bool) -> dict[str, Any]:
+    async def _apply_update(action: str, version: str) -> dict[str, Any]:
         downloaded = ctx.pending_update
         if downloaded is None:
             raise HTTPException(409, "Сначала скачайте обновление.")
-        if on_exit:
-            ctx.updater.last_info.install_on_exit = True
-            ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
-            return {"status": "scheduled", "will_restart": False}
+        info = ctx.updater.last_info
+        if info.state != "ready" or not version or version != info.latest_version:
+            raise HTTPException(409, "Версия обновления изменилась. Проверьте её ещё раз.")
+        if action in {"on_exit", "cancel"}:
+            info.install_on_exit = action == "on_exit"
+            ctx.events.publish("update_status", info.model_dump())
+            return {
+                "status": "scheduled" if info.install_on_exit else "ready",
+                "will_restart": False, "info": info.model_dump(),
+            }
+        if action != "restart":
+            raise HTTPException(400, "Подтвердите установку обновления.")
         _check_install_allowed(automatic=False)
         async with install_lock:
             ctx.pending_update = None
@@ -402,7 +410,7 @@ def create_app(
         injected = content.replace("__LLLARGE_SESSION_TOKEN__", ctx.session_token)
         nonce = secrets.token_urlsafe(20)
         return HTMLResponse(
-            content=injected.replace("<script>", f'<script nonce="{nonce}">'),
+            content=injected.replace("<script", f'<script nonce="{nonce}"'),
             headers={
                 "Cache-Control": "no-store",
                 "Referrer-Policy": "no-referrer",
@@ -413,6 +421,10 @@ def create_app(
                 ),
             },
         )
+
+    @app.get("/gsap-3.13.0.min.js")
+    async def serve_motion_library() -> FileResponse:
+        return FileResponse(STATIC_DIR / "gsap-3.13.0.min.js", media_type="text/javascript")
 
     @app.get("/icon.png")
     async def serve_icon() -> FileResponse:
@@ -857,9 +869,11 @@ def create_app(
         return await _download_update(automatic=False)
 
     @app.post("/api/updates/apply", dependencies=[Depends(verify_token)])
-    async def update_apply(on_exit: bool = False) -> dict[str, Any]:
+    async def update_apply(
+        action: Literal["restart", "on_exit", "cancel"], version: str
+    ) -> dict[str, Any]:
         require_updates()
-        return await _apply_update(on_exit)
+        return await _apply_update(action, version)
 
     # ------------------------------------------------------------------
     # Real-time SSE Stream

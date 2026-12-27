@@ -76,6 +76,7 @@ async function test() {
   jobs.push(download);
   await context.refreshJobs();
   assert.equal(element("jd-errors").hidden, false);
+  assert.equal(element("job-detail-panel")["data-result"], "");
   assert.equal(element("jobs-list").hidden, false);
   assert.match(element("jobs-list").innerHTML, /&lt;demo&gt;/);
   items = [{filename: "<file>", primary_path: "demo", last_error_user_message: "Нет места", last_error_message: "debug"}];
@@ -99,6 +100,13 @@ async function test() {
   assert.equal(element("jd-percent").textContent, "40%");
   context.jdActivity("demo.mov", 100, 100);
   assert.equal(element("jd-percent").textContent, "99%");
+  assert.equal(element("job-detail-panel")["data-result"], "");
+  Object.assign(download, {status:"completed", completed_items:1, transferred_bytes:100});
+  context.renderSelectedJob();
+  assert.equal(element("job-detail-panel")["data-result"], "success");
+  Object.assign(download, {status:"running", completed_items:0, transferred_bytes:0});
+  context.renderSelectedJob();
+  assert.equal(element("job-detail-panel")["data-result"], "");
   items = [{filename: "demo.mov", status: "queued", remote_asset_id: "technical-id"}];
   element("jd-files").open = true;
   await context.renderJobItems();

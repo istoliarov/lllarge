@@ -38,6 +38,12 @@ def test_security_token_and_ui_serving(tmp_path: Path) -> None:
         assert "test-secret-token" in r_ui.text
         assert r_ui.headers["cache-control"] == "no-store"
         assert "frame-ancestors 'none'" in r_ui.headers["content-security-policy"]
+        nonce = r_ui.headers["content-security-policy"].split("'nonce-")[1].split("'")[0]
+        assert r_ui.text.count(f'<script nonce="{nonce}"') == 2
+        assert 'defer src="/gsap-3.13.0.min.js"' in r_ui.text
+        motion = client.get("/gsap-3.13.0.min.js")
+        assert motion.status_code == 200 and "GSAP 3.13.0" in motion.text
+        assert motion.headers["content-type"].startswith("text/javascript")
         assert client.get("/", headers={"Host": "example.invalid"}).status_code == 400
         assert 'id="app-boot-splash"' in r_ui.text
         assert 'class="m3-scroll-area"' in r_ui.text

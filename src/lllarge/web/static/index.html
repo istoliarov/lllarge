@@ -859,6 +859,14 @@
   .jd-heading h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
   .jd-direction { display: grid; place-items: center; flex: none; width: 2.9rem; height: 2.9rem; border-radius: 0.85rem; color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
   .jd-direction svg { width: 1.5rem; height: 1.5rem; }
+  .jd-check { display: none; }
+  .jd-detail[data-result="success"] .jd-direction {
+    background: var(--md-sys-color-tertiary-container);
+    color: var(--md-sys-color-on-tertiary-container);
+  }
+  .jd-detail[data-result="success"] .jd-direction path:not(.jd-check) { display: none; }
+  .jd-detail[data-result="success"] .jd-check { display: block; }
+  .jd-detail[data-result="success"] #jd-prog-fill { background: var(--md-sys-color-tertiary); }
   .jd-actions { position: relative; margin-left: auto; }
   .jd-more { position: absolute; z-index: 2; right: 0; top: calc(100% + 0.25rem); padding: 0.35rem; gap: 0; box-shadow: var(--md-sys-elevation-1); border-radius: var(--md-sys-shape-md); }
   .jd-more .m3-btn { justify-content: flex-start; border: none; border-radius: 0.5rem; }
@@ -1077,7 +1085,69 @@
     max-width: min(32rem, calc(100vw - 3rem));
   }
   @media (max-width: 639px) { .m3-snackbar { bottom: 5.5rem; left: 1rem; right: 1rem; } }
+
+  /* Short, one-shot feedback. Never animate the rows rebuilt by progress events. */
+  @keyframes enter-surface {
+    from { opacity: 0; transform: translateY(6px) scale(.986); }
+    to   { opacity: 1; transform: none; }
+  }
+  @keyframes veil { from { opacity: 0; } }
+  @keyframes icon-settle {
+    0% { scale: .88; }
+    60% { scale: 1.10; }
+    100% { scale: 1; }
+  }
+  @keyframes segment-slide {
+    from { transform: translateX(var(--from-x, 0px)) scaleX(var(--from-width, 1)); }
+  }
+  @keyframes tab-line { from { transform: scaleX(.32); opacity: .4; } }
+  @keyframes draw-check { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: no-preference) {
+    :root { --motion-out: cubic-bezier(.2,.75,.22,1); }
+    .m3-btn, .m3-fab, .job-card {
+      transition: scale 150ms var(--motion-out), translate 170ms var(--motion-out),
+        background-color 150ms, color 150ms, box-shadow 160ms, border-color 150ms, filter 160ms;
+    }
+    :is(.m3-btn,.m3-fab,.job-card):enabled:active { scale: .976; translate: 0 1px; transition-duration: 75ms; }
+    .m3-nav-btn.active .ico { animation: icon-settle 285ms var(--motion-out); }
+    .jd-direction { transition: background-color 230ms, color 230ms; }
+    .jd-detail[data-result="success"] .jd-check {
+      stroke-dasharray: 1; animation: draw-check 320ms var(--motion-out) 80ms backwards;
+    }
+    .m3-fab .ico, .jd-chevron, .disclosure > summary::after {
+      transition: transform 210ms var(--motion-out), margin-top 210ms var(--motion-out);
+    }
+    .m3-seg { position: relative; isolation: isolate; }
+    .m3-seg button { position: relative; font-weight: 600; transition: color 140ms; }
+    .m3-seg button.active { background: transparent; }
+    .m3-seg button.active::before {
+      content: ""; position: absolute; inset: 0; z-index: -1;
+      background: var(--md-sys-color-secondary-container);
+      transform-origin: left center;
+    }
+    .m3-seg button.active.sliding::before { animation: segment-slide 225ms var(--motion-out); }
+    .m3-tabs button.active { position: relative; border-bottom-color: transparent; }
+    .m3-tabs button.active::after {
+      content: ""; position: absolute; inset: auto 0 -3px; height: 3px; border-radius: 3px;
+      background: currentColor; animation: tab-line 195ms var(--motion-out);
+    }
+    dialog[open] { animation: enter-surface 210ms var(--motion-out); }
+    dialog[open]::backdrop { animation: veil 160ms ease-out; }
+    .disclosure[open] > :not(summary), .confirm-box.open, #jd-more:not([hidden]) {
+      transform-origin: top center; animation: enter-surface 180ms var(--motion-out);
+    }
+    .m3-snackbar { animation: enter-surface 220ms var(--motion-out); }
+    .m3-snackbar.leaving { animation: enter-surface 155ms ease-in reverse both; }
+    @media (hover: hover) {
+      .m3-fab:hover .ico { transform: rotate(90deg); }
+      :is(.m3-fab,.m3-btn.filled,.job-card):enabled:hover:not(:active) { translate: 0 -1px; }
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
 </style>
+<script defer src="/gsap-3.13.0.min.js"></script>
 </head>
 <body>
 <div class="m3-boot-splash" id="app-boot-splash" aria-label="Загрузка lllarge">
@@ -1155,13 +1225,13 @@
     <div class="m3-scroll-area">
     <main class="m3-content">
       <dialog id="confirm-update" aria-labelledby="update-heading" aria-describedby="update-help">
-        <form method="dialog" class="copy-stack">
+        <div class="copy-stack">
           <h2 id="update-heading">Обновление готово</h2>
-          <div id="update-help" class="muted">При установке сейчас приложение перезапустится. Можно установить при выходе из трея. Сворачивание окна установку не запустит.</div>
-          <button class="m3-btn filled" value="now">Установить и перезапустить</button>
-          <button class="m3-btn tonal" value="exit">Установить при выходе</button>
-          <button class="m3-btn" value="cancel" autofocus>Отмена</button>
-        </form>
+          <div id="update-help" class="muted">Обновление скачано и проверено. Выберите, когда его установить.</div>
+          <button type="button" class="m3-btn filled" value="restart">Установить и перезапустить</button>
+          <button type="button" class="m3-btn tonal" id="update-on-exit" value="on_exit">Установить при выходе</button>
+          <button type="button" class="m3-btn" value="dismiss" autofocus>Не сейчас</button>
+        </div>
       </dialog>
 
       <!-- ==================== M3 UPDATE AVAILABLE BANNER ==================== -->
@@ -1208,7 +1278,10 @@
           <div class="between">
             <div class="jd-heading">
               <span class="jd-direction" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5"/><path id="jd-arrow" d="M12 15V4m-5 5 5-5 5 5"/></svg>
+                <svg viewBox="0 0 24 24">
+                  <path d="M4 15v5h16v-5"/><path id="jd-arrow" d="M12 15V4m-5 5 5-5 5 5"/>
+                  <path class="jd-check" pathLength="1" d="m4.5 12.5 5 5 10-11"/>
+                </svg>
               </span>
               <div>
                 <h2 class="m3-card-title" id="jd-title"></h2>
@@ -1699,12 +1772,55 @@ function renderPages(id, {offset, limit, total}, go) {
   button("Далее", offset + limit, offset + limit >= total);
 }
 
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let pageEntrance;
+function finishEntrance() {
+  pageEntrance?.progress(1);
+  pageEntrance = null;
+}
+reduceMotion.addEventListener("change", finishEntrance);
+document.addEventListener("visibilitychange", finishEntrance);
+
+function animatePage(panel) {
+  finishEntrance();
+  if (!panel || !window.gsap || reduceMotion.matches || document.hidden) return;
+  const groups = Array.from(panel.children).filter(el => el.getClientRects().length).slice(0, 5);
+  pageEntrance = window.gsap.timeline({defaults: {ease: "power2.out", clearProps: "opacity,transform"}});
+  pageEntrance.fromTo("#topbar-title", {y: 4, opacity: .45}, {y: 0, opacity: 1, duration: .17});
+  if (groups.length) {
+    pageEntrance.fromTo(groups, {y: 9, opacity: .35}, {
+      y: 0, opacity: 1, duration: .23, stagger: .026,
+    }, .018);
+  }
+}
+
+// Capture the old segment before the click changes the active button.
+document.querySelectorAll("#dir-seg, #set-theme-seg").forEach(group => {
+  group.addEventListener("click", event => {
+    const next = event.target.closest("button");
+    const old = group.querySelector("button.active");
+    if (!next || !old || old === next || reduceMotion.matches || !next.clientWidth) return;
+    old.classList.remove("sliding");
+    next.style.setProperty("--from-x", (old.offsetLeft - next.offsetLeft) + "px");
+    next.style.setProperty("--from-width", old.clientWidth / next.clientWidth);
+    next.classList.add("sliding");
+  }, true);
+  group.addEventListener("animationend", event => {
+    if (event.animationName === "segment-slide") event.target.classList.remove("sliding");
+  });
+});
+
 function toast(msg) {
   const el = document.getElementById("toast");
+  el.classList.remove("leaving");
   el.textContent = msg;
   el.style.display = "block";
   clearTimeout(window.__toastTimer);
-  window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 3400);
+  window.__toastTimer = setTimeout(() => {
+    if (reduceMotion.matches) { el.style.display = "none"; return; }
+    el.classList.add("leaving");
+    window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 160);
+  }, 3400);
 }
 
 async function api(path, opts = {}) {
@@ -1723,6 +1839,7 @@ async function api(path, opts = {}) {
 }
 
 function openPage(name) {
+  const previous = document.querySelector(".page.active");
   const navPage = name === "journal" ? "settings" : name;
   document.querySelectorAll(".m3-nav-btn").forEach(b => b.classList.toggle("active", b.dataset.page === navPage));
   document.querySelector(".m3-scroll-area").scrollTop = 0;
@@ -1733,6 +1850,8 @@ function openPage(name) {
   if (name === "account") refreshAuth();
   if (name === "settings") refreshSettings();
   if (name === "journal") refreshJournal();
+  const current = document.querySelector(".page.active");
+  if (current !== previous) animatePage(current);
 }
 document.querySelectorAll(".m3-nav-btn").forEach(b => b.addEventListener("click", () => openPage(b.dataset.page)));
 document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => openPage(b.dataset.jump)));
@@ -2081,6 +2200,8 @@ function renderSelectedJob() {
   const remaining = Math.max(0, total - j.completed_items - j.failed_items);
   const pct = total ? Math.min(100, Math.floor(100 * j.completed_items / total)) : null;
   jd("job-detail-panel").hidden = false;
+  const success = done && total > 0 && !j.failed_items && j.completed_items === total;
+  jd("job-detail-panel").setAttribute("data-result", success ? "success" : "");
   jd("jd-arrow").setAttribute("d", upload ? "M12 15V4m-5 5 5-5 5 5" : "M12 4v11m-5-5 5 5 5-5");
   jd("jd-title").textContent = jdTitle(j);
   jd("jd-title").title = upload ? j.source_root : j.target_root;
@@ -2303,6 +2424,7 @@ async function copyAction(button, work) {
 }
 
 document.querySelectorAll("#dir-seg button").forEach(button => button.addEventListener("click", () => {
+  const changed = !button.classList.contains("active");
   for (const item of ui("dir-seg").children) {
     item.classList.toggle("active", item === button);
     item.setAttribute("aria-pressed", String(item === button));
@@ -2310,6 +2432,13 @@ document.querySelectorAll("#dir-seg button").forEach(button => button.addEventLi
   const upload = button.dataset.dir === "upload";
   ui("new-upload").hidden = !upload;
   ui("new-download").hidden = upload;
+  if (changed && !reduceMotion.matches) {
+    const surface = ui(upload ? "new-upload" : "new-download");
+    surface.animate([
+      {opacity: .42, transform: `translateX(${upload ? -8 : 8}px)`},
+      {opacity: 1, transform: "none"},
+    ], {duration: 210, easing: "cubic-bezier(.2,.75,.22,1)"});
+  }
   copyError(null);
   if (!upload) refreshRemoteBrowser();
 }));
@@ -2815,7 +2944,7 @@ function askUpdate() {
   const dialog = ui("confirm-update");
   if (dialog.open || !readyVersion) return;
   ui("update-heading").textContent = `Версия ${readyVersion} готова к установке`;
-  dialog.returnValue = "cancel";
+  dialog.dataset.version = readyVersion;
   dialog.showModal();
 }
 
@@ -2849,12 +2978,17 @@ function renderUpdateInfo(u) {
       showUpdateProgress("");
       const first = u.is_frozen && readyVersion !== u.latest_version;
       if (u.is_frozen) readyVersion = u.latest_version;
+      ui("update-on-exit").value = u.install_on_exit ? "cancel" : "on_exit";
+      ui("update-on-exit").textContent = u.install_on_exit ? "Отменить установку при выходе" : "Установить при выходе";
+      ui("update-help").textContent = u.install_on_exit
+        ? "Установка запланирована при полном выходе из приложения."
+        : "Обновление скачано и проверено. Установка начнётся только с вашего согласия.";
       sub.textContent = ui("upd-banner-sub").textContent = u.install_on_exit
         ? "Установим при полном выходе из приложения." : "Обновление скачано и проверено.";
       if (first && !u.install_on_exit) askUpdate();
     }
     btnSet.textContent = ui("btn-upd-install-top").textContent =
-      u.install_on_exit ? "Установить сейчас…" : readyVersion ? "Установить…" : "Обновить";
+      u.install_on_exit ? "Изменить решение…" : readyVersion ? "Установить…" : "Скачать обновление";
     if (u.state === "error") {
       readyVersion = null;
       btnSet.textContent = ui("btn-upd-install-top").textContent = "Обновить";
@@ -2899,17 +3033,23 @@ async function triggerUpdateInstall() {
   }
 }
 
-ui("confirm-update").addEventListener("close", async event => {
-  const choice = event.target.returnValue;
-  if (!readyVersion || !["now", "exit"].includes(choice)) return;
-  showUpdateProgress(choice === "now" ? "Готовим установку…" : "Сохраняем выбор…");
+ui("confirm-update").addEventListener("click", async event => {
+  const dialog = event.currentTarget;
+  const button = event.target.closest("button");
+  if (!event.isTrusted || !dialog.open || !button || button.disabled) return;
+  const choice = button.value;
+  const version = dialog.dataset.version;
+  dialog.close();
+  if (!version || version !== readyVersion || !["restart", "on_exit", "cancel"].includes(choice)) return;
+  showUpdateProgress(choice === "restart" ? "Готовим установку…" : "Сохраняем выбор…");
   try {
-    const res = await api("/api/updates/apply?on_exit=" + (choice === "exit"), {method:"POST"});
+    const query = new URLSearchParams({action: choice, version});
+    const res = await api("/api/updates/apply?" + query, {method:"POST"});
     if (res.will_restart) {
       showUpdateProgress("Перезапускаем приложение…");
     } else {
-      renderUpdateInfo(await api("/api/updates/status"));
-      toast("Обновление установится при выходе");
+      renderUpdateInfo(res.info);
+      toast(res.info.install_on_exit ? "Обновление установится при выходе" : "Установка при выходе отменена");
     }
   } catch (e) {
     showUpdateProgress("");

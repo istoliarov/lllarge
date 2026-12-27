@@ -15,11 +15,15 @@ from lllarge.updater import UpdateInfo
 from lllarge.web import app as web
 
 INSTALL = "/api/updates/install"
-APPLY = "/api/updates/apply"
+DECIDE = "/api/updates/apply"
+APPLY = DECIDE + "?action=restart&version=1.0.0"
+DEFER = DECIDE + "?action=on_exit&version=1.0.0"
 
 
 def make_app(tmp_path, *, window_ready=None):
-    info = UpdateInfo(current_version="0.1.0", update_available=True, is_frozen=True)
+    info = UpdateInfo(
+        current_version="0.1.0", latest_version="1.0.0", update_available=True, is_frozen=True
+    )
     updater = Mock(
         last_info=info,
         check_for_updates=AsyncMock(return_value=info),
@@ -166,6 +170,39 @@ async def test_failed_update_stops_restart_loop_but_allows_manual_retry(tmp_path
     ctx.updater.launch_self_replace.assert_called_once()
 
 
+@pytest.mark.parametrize("cancel_deferred", [False, True])
+async def test_automatic_download_does_not_authorize_installation(
+    tmp_path, monkeypatch, cancel_deferred
+):
+    from argparse import Namespace
+
+    from lllarge.cli import _finish_run
+
+    monkeypatch.setattr(web, "STARTUP_CHECK_DELAY", 0)
+    window = threading.Event()
+    window.set()
+    app, client, ctx = make_app(tmp_path, window_ready=window)
+    async with asyncio.timeout(5), app.router.lifespan_context(app), client:
+        while not ctx.pending_update:
+            await asyncio.sleep(0.01)
+        for query in ("", "?on_exit=false", "?action=restart", "?version=1.0.0",
+                      "?action=unknown&version=1.0.0"):
+            assert (await client.post(DECIDE + query)).status_code == 422
+        for action in ("restart", "on_exit"):
+            stale = await client.post(DECIDE, params={"action": action, "version": "0.9.0"})
+            assert stale.status_code == 409
+        if cancel_deferred:
+            assert (await client.post(DEFER)).json()["status"] == "scheduled"
+            cancel = await client.post(DECIDE, params={"action": "cancel", "version": "1.0.0"})
+            assert cancel.json()["status"] == "ready"
+        assert not ctx.updater.last_info.install_on_exit
+        assert not ctx.restarting
+        ctx.on_request_exit.assert_not_called()
+        assert await app.state.tray_exit(False) == "closing"
+    assert _finish_run(app, Namespace(no_browser=True)) == 0
+    ctx.updater.launch_self_replace.assert_not_called()
+
+
 async def test_deferred_update_only_after_confirmed_exit_and_shutdown(tmp_path):
     from argparse import Namespace
 
@@ -177,7 +214,7 @@ async def test_deferred_update_only_after_confirmed_exit_and_shutdown(tmp_path):
         await client.post(INSTALL)
         ctx.engine.has_running_jobs = Mock(return_value=True)
         assert (await client.post(APPLY)).status_code == 409
-        assert (await client.post(APPLY + "?on_exit=true")).json()["status"] == "scheduled"
+        assert (await client.post(DEFER)).json()["status"] == "scheduled"
         assert (await client.post("/api/updates/check")).json()["install_on_exit"]
         assert await app.state.tray_exit(False) == "confirm"
         assert not ctx.restarting
