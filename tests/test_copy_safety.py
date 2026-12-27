@@ -24,6 +24,56 @@ async def _run(store: StateStore, backend: MockFaultInjectionBackend, job_id: st
     return store.get_job(job_id)
 
 
+async def test_multiple_archives_share_live_components_only_once(store, tmp_path):
+    files = {
+        "a/frame.jpg": b"still", "a/clip.mov": b"video",
+        "b/one.heic": b"still", "b/one.mov": b"video",
+        "c/two.heic": b"still", "c/two.mov": b"video",
+        "d/three.heic": b"still", "d/three.mov": b"different",
+        "e/four.heic": b"other", "e/four.mov": b"video",
+    }
+    for name, payload in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(payload)
+    unique = set(files.values())
+    quota = sum(map(len, unique))
+    backend = MockFaultInjectionBackend()
+    job, plan = run_upload_dry_run(
+        store=store, sources=[tmp_path / d for d in "abcde"], service="mock",
+        settings=UserSettings(), quota_available_bytes=quota,
+    )
+    assert plan.discovered_files == 10 and plan.in_batch_duplicate_files == 6
+    assert plan.live_pairs_to_transfer == 1 and plan.to_transfer_count == 3
+    assert plan.quota_sufficient and plan.to_transfer_bytes == quota
+    assert plan.in_batch_duplicate_bytes + quota == plan.discovered_bytes
+    assert not backend.upload_calls
+    result = await _run(store, backend, job.id)
+    assert result.completed_items == 3 and not result.failed_items
+    assert len(backend.upload_calls) == len(unique)
+    assert set(backend.remote_payloads.values()) == unique
+    assert {name: (tmp_path / name).read_bytes() for name in files} == files
+
+
+def test_multi_source_refreshes_cached_hashes_and_requires_every_root(store, tmp_path):
+    paths = [tmp_path / name for name in ("left.jpg", "right.jpg")]
+    for path in paths:
+        path.write_bytes(b"same")
+
+    def scan(sources):
+        return run_upload_dry_run(
+            store=store, sources=sources, settings=UserSettings(), service="mock",
+        )[1]
+
+    assert scan(paths).in_batch_duplicate_files == 1
+    stamp = paths[1].stat().st_mtime_ns
+    paths[1].write_bytes(b"diff")
+    os.utime(paths[1], ns=(stamp, stamp))
+    assert scan(paths).to_transfer_count == 2
+    with pytest.raises(FileNotFoundError):
+        scan([*paths, tmp_path / "offline"])
+
+
 @pytest.mark.parametrize("kind", ["valid", "corrupt", "opaque", "foreign"])
 async def test_complete_part_after_crash(store, tmp_path, kind):
     backend = MockFaultInjectionBackend()

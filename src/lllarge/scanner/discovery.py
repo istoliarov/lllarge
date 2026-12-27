@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -61,7 +61,7 @@ def _iter_source_files(
     for src in sources:
         os_src = to_os_path(src)
         if not os_src.exists():
-            continue
+            raise FileNotFoundError(str(src))
         if os_src.is_file():
             if ignore_system_files and is_system_junk(src):
                 continue
@@ -165,14 +165,56 @@ def _group_live_photos(files: list[Path], live_photo_mode: str) -> list[_Candida
     return units
 
 
-def _get_or_compute_hash(store: StateStore, path: Path, size: int, mtime_ns: int) -> str:
+def _get_or_compute_hash(
+    store: StateStore, path: Path, size: int, mtime_ns: int, *, refresh: bool = False
+) -> str:
     key = normalize_path_key(path)
     cached = store.get_cached_hash(key, size, mtime_ns)
-    if cached:
+    if cached and not refresh:
         return cached
     digest = compute_sha256_streaming(path)
-    store.put_cached_hash(key, size, mtime_ns, digest)
+    current = to_os_path(path).stat()
+    if (current.st_size, current.st_mtime_ns) != (size, mtime_ns):
+        raise OSError("Source changed during scan")
+    if digest != cached:
+        store.put_cached_hash(key, size, mtime_ns, digest)
     return digest
+
+
+def _deduplicate_units(
+    units: list[_CandidateUnit],
+) -> Iterator[tuple[_CandidateUnit, str | None]]:
+    """Keep intact pairs first, then emit each remaining distinct component once."""
+    # Digest -> (first path, paired video digest if this is a paired still).
+    seen: dict[str, tuple[str, str | None]] = {}
+    for unit in sorted(units, key=lambda u: u.companion_path is None):
+        still, movie = unit.sha256, unit.companion_sha256
+        assert still
+        first = seen.get(still)
+        if not movie or (first and first[1] == movie):
+            seen.setdefault(still, (str(unit.primary_path), None))
+            yield unit, first[0] if first else None
+            continue
+        assert unit.companion_path is not None
+        if not first and movie not in seen and movie != still:
+            seen[still] = (str(unit.primary_path), movie)
+            seen[movie] = (str(unit.companion_path), None)
+            yield unit, None
+            continue
+        # A partial overlap must neither duplicate the shared bytes nor lose the other file.
+        for path, digest, size, stamp in (
+            (unit.primary_path, still, unit.primary_size, unit.primary_mtime_ns),
+            (unit.companion_path, movie, unit.companion_size, unit.companion_mtime_ns),
+        ):
+            assert stamp is not None
+            previous = seen.get(digest)
+            seen.setdefault(digest, (str(path), None))
+            yield _CandidateUnit(
+                item_kind="file", primary_path=path, companion_path=None,
+                filename=normalize_filename(path.name), primary_size=size,
+                companion_size=0, total_size=size, primary_mtime_ns=stamp,
+                companion_mtime_ns=None, captured_at=unit.captured_at, sha256=digest,
+            ), previous[0] if previous else None
 
 
 def run_upload_dry_run(
@@ -235,10 +277,12 @@ def run_upload_dry_run(
     if on_progress:
         on_progress(2, "Поиск локальных дублей", 5.0, "Вычисление потоковых SHA-256…")
 
-    seen_in_batch: dict[tuple[str, str | None], str] = {}
+    readable: list[_CandidateUnit] = []
+    refresh = len(sources) > 1
     items_to_insert: list[dict[str, Any]] = []
 
     in_batch_dup_count = 0
+    in_batch_files = previous_files = 0
     in_batch_dup_bytes = 0
     local_db_dup_count = 0
     local_db_dup_bytes = 0
@@ -254,11 +298,12 @@ def run_upload_dry_run(
         # Compute streaming SHA-256 (cached by path + size + mtime_ns)
         try:
             u.sha256 = _get_or_compute_hash(
-                store, u.primary_path, u.primary_size, u.primary_mtime_ns
+                store, u.primary_path, u.primary_size, u.primary_mtime_ns, refresh=refresh
             )
             if u.companion_path is not None and u.companion_mtime_ns is not None:
                 u.companion_sha256 = _get_or_compute_hash(
-                    store, u.companion_path, u.companion_size, u.companion_mtime_ns
+                    store, u.companion_path, u.companion_size, u.companion_mtime_ns,
+                    refresh=refresh,
                 )
         except OSError as exc:
             error = format_error(exc)
@@ -281,22 +326,25 @@ def run_upload_dry_run(
             pct = round(idx * 100.0 / total_units, 1)
             on_progress(2, "Поиск локальных дублей", pct, f"Проверено {idx} / {len(units)}")
 
-        batch_key = (u.sha256, u.companion_sha256)
+        readable.append(u)
+
+    del units
+    for u, duplicate_path in _deduplicate_units(readable):
+        assert u.sha256
         status = "queued"
         skip_reason: str | None = None
         dup_of: str | None = None
         remote_id: str | None = None
 
         # Level 1: In-batch duplicate (e.g. Camera Roll vs Videos/Live Photos)
-        if batch_key in seen_in_batch:
+        if duplicate_path is not None:
             status = "skipped"
             skip_reason = "in_batch_duplicate"
-            dup_of = seen_in_batch[batch_key]
+            dup_of = duplicate_path
             in_batch_dup_count += 1
+            in_batch_files += 2 if u.companion_path else 1
             in_batch_dup_bytes += u.total_size
         else:
-            seen_in_batch[batch_key] = str(u.primary_path)
-
             # Level 2: Previously completed in local SQLite
             prev_path = store.has_completed_sha256(
                 u.sha256, service=service, companion_sha256=u.companion_sha256,
@@ -341,6 +389,8 @@ def run_upload_dry_run(
             to_transfer_bytes += u.total_size
             if u.item_kind == "live_photo_pair":
                 live_pairs_to_transfer += 1
+        elif skip_reason != "in_batch_duplicate":
+            previous_files += 2 if u.companion_path else 1
 
         items_to_insert.append(
             {
@@ -365,7 +415,7 @@ def run_upload_dry_run(
     if on_progress:
         on_progress(3, "Сверка с iCloud Photos", 50.0, "Сохранение очереди и проверка квоты…")
 
-    del units, seen_in_batch
+    del readable
     store.add_items_bulk(items_to_insert)
     store.inherit_upload_checks(job.id)
     store.update_job_status(job.id, "ready")
@@ -409,6 +459,8 @@ def run_upload_dry_run(
         discovered_files=discovered_files,
         discovered_bytes=discovered_bytes,
         in_batch_duplicate_count=in_batch_dup_count,
+        in_batch_duplicate_files=in_batch_files,
+        previous_duplicate_files=previous_files,
         in_batch_duplicate_bytes=in_batch_dup_bytes,
         local_db_duplicate_count=local_db_dup_count,
         local_db_duplicate_bytes=local_db_dup_bytes,

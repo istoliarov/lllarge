@@ -50,7 +50,8 @@ def test_security_token_and_ui_serving(tmp_path: Path) -> None:
         assert 'id="scale-dec"' in r_ui.text
         topbar_html = r_ui.text.split('<header class="m3-topbar">', 1)[1].split("</header>", 1)[0]
         assert 'id="scale-dec"' not in topbar_html
-        assert 'placeholder="Путь к папке или файлам"' in r_ui.text
+        assert 'id="btn-pick-folder">Добавить папку' in r_ui.text
+        assert 'id="btn-run-dryrun" disabled' in r_ui.text
         assert 'class="m3-nav-label">Копирование</span>' in r_ui.text
 
         r_ico = client.get("/icon.png")
@@ -387,6 +388,34 @@ def test_retry_after_crash_requires_per_item_consent(tmp_path):
         client.portal.call(app.state.ctx.engine.wait_job, jid, 5)
         assert backend.upload_calls == [source.name]
         assert client.post(retry, json=body).json()["requeued"] == 0
+
+
+def test_multi_folder_preview_and_start(tmp_path: Path):
+    app, client, backend = _make_client(tmp_path, MockFaultInjectionBackend(authenticated=True))
+    left, right = tmp_path / "left", tmp_path / "right"
+    nested = left / "nested"
+    nested.mkdir(parents=True)
+    right.mkdir()
+    (nested / "frame.jpg").write_bytes(b"original")
+    (right / "frame.jpg").write_bytes(b"distinct")
+    (right / "renamed.jpg").write_bytes(b"original")
+    with client:
+        client.headers.update({"X-LLLarge-Token": "test-secret-token"})
+        paths = [str(p) for p in (left, nested, right, right / "frame.jpg")]
+        plan = client.post(
+            "/api/jobs/dry-run/upload", json={"paths": paths, "preview": True}
+        ).json()
+        assert plan["discovered_files"] == 3 and plan["in_batch_duplicate_files"] == 1
+        assert plan["to_transfer_count"] == 2 and plan["to_transfer_bytes"] == 16
+        jid = plan["job_id"]
+        skips = client.get(f"/api/jobs/{jid}/items?tab=skips").json()
+        assert skips["total"] == 1 and not backend.upload_calls
+        skipped = skips["items"][0]
+        assert Path(skipped["primary_path"]).name == "renamed.jpg"
+        assert Path(skipped["duplicate_of_path"]).name == "frame.jpg"
+        assert client.post(f"/api/jobs/{jid}/start").is_success
+        client.portal.call(app.state.ctx.engine.wait_job, jid, 5)
+        assert sorted(backend.remote_payloads.values()) == [b"distinct", b"original"]
 
 
 def test_ui_previews_do_not_start_transfers_or_hide_existing_jobs(tmp_path: Path):

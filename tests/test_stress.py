@@ -152,11 +152,16 @@ async def test_auto_round_trip(tmp_path: Path):
     source.mkdir()
     target.mkdir()
     expected = {}
+    extra = [tmp_path / "z-archive", tmp_path / "z-backup"]
+    for folder in extra:
+        folder.mkdir()
     for i in range(14000):
         path = source / f"demo{i:05d}.jpg"
         data = i.to_bytes(4, "little") * 256
         path.write_bytes(data)
         expected[path.name] = (hashlib.sha256(data).digest(), path.stat().st_mtime_ns)
+        if i < 1400:
+            (extra[i % 2] / f"copy{i:05d}.jpg").write_bytes(data)
 
     db = StateStore(tmp_path / "parallel.sqlite")
     be = MockFaultInjectionBackend(transfer_delay=0.003)
@@ -195,9 +200,12 @@ async def test_auto_round_trip(tmp_path: Path):
         return limits
 
     try:
-        upload, _ = run_upload_dry_run(
-            store=db, sources=[source], settings=settings, service="mock"
+        upload, plan = run_upload_dry_run(
+            store=db, sources=[source, *extra], settings=settings, service="mock"
         )
+        assert plan.discovered_files == 15400 and plan.in_batch_duplicate_files == 1400
+        assert plan.to_transfer_count == 14000 and plan.to_transfer_bytes == 14000 * 1024
+        print("3 sources: 15400 files, 1400 skipped, 14000 unique")
         limits = await transfer(upload, "upload_file")
         assert 1 in limits and len(be.upload_calls) == 14002
         assert len(be.remote_assets) == len(expected) == len(set(be.upload_calls))
@@ -214,7 +222,10 @@ async def test_auto_round_trip(tmp_path: Path):
             p.name: (hashlib.sha256(p.read_bytes()).digest(), p.stat().st_mtime_ns)
             for p in source.iterdir()
         } == expected
-        print("Verified 14000 originals and 14000 copies, no extra files or duplicate assets")
+        for i in range(1400):
+            path = extra[i % 2] / f"copy{i:05d}.jpg"
+            assert path.read_bytes() == i.to_bytes(4, "little") * 256
+        print("Verified 15400 originals and 14000 copies, no extra files or duplicate assets")
     finally:
         await engine.shutdown()
         db.close()

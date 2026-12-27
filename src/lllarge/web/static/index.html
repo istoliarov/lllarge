@@ -983,6 +983,9 @@
   .copy-path input, .copy-filter input { flex: 1 1 10rem; min-width: 0; }
   .copy-filter select { width: auto; max-width: min(100%, 16rem); }
   .copy-path .line-icon { flex: none; }
+  #up-list, #dr-skip-list { max-height: 18rem; overflow: auto; overflow-wrap: anywhere; }
+  #up-list span { flex: 1 1 12rem; min-width: 0; }
+  #up-pages:empty, #dr-skip-pages:empty { display: none; }
   #dl-list, #log-entries { padding: 0; }
   #dl-list .table-wrap { max-height: clamp(12rem, 41vh, 32rem); border: none; border-radius: 0; }
   #dl-list table { min-width: 0; }
@@ -1389,20 +1392,32 @@
             <div class="copy-label">
               <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg></span>
               <div><h2 class="m3-card-title">Что загрузить в iCloud?</h2>
-                <p class="m3-subtitle">Сначала проверим файлы. Загрузка начнётся после вашего подтверждения.</p>
+                <p class="m3-subtitle">Добавьте папки с разных дисков. Проверим их вместе и пропустим одинаковые файлы.</p>
               </div>
             </div>
             <div class="row">
-              <button class="m3-btn filled" id="btn-pick-folder">Выбрать папку</button>
-              <button class="m3-btn tonal" id="btn-pick-files">Выбрать файлы</button>
+              <button class="m3-btn tonal" id="btn-pick-folder">Добавить папку</button>
+              <button class="m3-btn outlined" id="btn-pick-files">Добавить файлы</button>
             </div>
             <details class="disclosure compact">
               <summary>Указать путь вручную</summary>
               <div class="row copy-path">
-                <input type="text" id="up-path" aria-label="Пути через точку с запятой" placeholder="Путь к папке или файлам">
-                <button class="m3-btn tonal sm" id="btn-run-dryrun">Проверить</button>
+                <input type="text" id="up-path" aria-label="Пути через точку с запятой" placeholder="Несколько путей через ;">
+                <button class="m3-btn tonal sm" id="btn-add-path">Добавить</button>
               </div>
             </details>
+            <div id="up-selection" hidden>
+              <div class="between">
+                <strong id="up-count" aria-live="polite"></strong>
+                <button class="m3-btn sm" id="btn-clear-sources">Очистить список</button>
+              </div>
+              <div id="up-list" class="inset"></div>
+              <div id="up-pages" class="row"></div>
+            </div>
+            <div class="row">
+              <button class="m3-btn filled" id="btn-run-dryrun" disabled>Проверить</button>
+              <span class="muted">Загрузка начнётся после подтверждения.</span>
+            </div>
           </div>
 
           <div id="dryrun-progress" class="m3-card" role="status" hidden>
@@ -1428,6 +1443,8 @@
               <details class="disclosure compact" id="dr-duplicates">
                 <summary id="dr-skipped"></summary>
                 <div id="dr-kpis" class="inset"></div>
+                <div id="dr-skip-list" class="inset" aria-live="polite"></div>
+                <div id="dr-skip-pages" class="row"></div>
               </details>
               <div class="copy-alert" id="dr-extra" hidden>
                 <span id="dr-warning"></span>
@@ -2388,7 +2405,7 @@ let pickedPaths = [], planRevision = 0, copyBusy = false;
 function clearCopySelection() {
   ++remoteRequest;
   remotePending = false;
-  pickedPaths = [];
+  clearSources();
   state.dlOffset = state.remoteTotal = 0;
   state.selectedRemoteIds.clear();
   state.dlFilter = {album: null, year: null, media_type: null};
@@ -2430,6 +2447,7 @@ async function copyAction(button, work) {
     copyError(error);
   } finally {
     setBusy(button, false);
+    if (button === ui("btn-run-dryrun")) updateCheckButton();
     panel.inert = false;
     copyBusy = false;
     updateSelectionInfo();
@@ -2463,6 +2481,8 @@ ui("copy-settings").addEventListener("click", () => {
 
 function resetPlan() {
   ++planRevision;
+  ui("dr-skip-list").replaceChildren();
+  ui("dr-skip-pages").replaceChildren();
   state.lastDryRunJobId = null;
   ui("btn-start-from-dryrun").disabled = true;
   ui("dryrun-result").hidden = true;
@@ -2470,9 +2490,52 @@ function resetPlan() {
   copyError(null);
 }
 ui("btn-change-source").addEventListener("click", resetPlan);
-ui("up-path").addEventListener("input", () => {
-  pickedPaths = [];
+function manualPaths() {
+  return ui("up-path").value.split(";").map(s => s.trim()).filter(Boolean);
+}
+function updateCheckButton() {
+  ui("btn-run-dryrun").disabled = !pickedPaths.length && !manualPaths().length;
+}
+function renderSources(offset = 0) {
+  const total = pickedPaths.length, limit = 50;
+  ui("up-selection").hidden = !total;
+  ui("up-count").textContent = `Выбрано источников — ${total}`;
+  const list = ui("up-list");
+  list.innerHTML = pickedPaths.slice(offset, offset + limit).map(path =>
+    `<div class="between"><span>${escapeHtml(path)}</span>
+      <button class="m3-btn sm" aria-label="Убрать из списка ${escapeHtml(path)}">Убрать</button></div>`
+  ).join("");
+  list.scrollTop = 0;
+  list.querySelectorAll("button").forEach((button, i) => button.addEventListener("click", () => {
+    pickedPaths.splice(offset + i, 1);
+    resetPlan();
+    renderSources(offset >= pickedPaths.length ? Math.max(0, offset - limit) : offset);
+  }));
+  renderPages("up-pages", {offset, limit, total}, renderSources);
+  updateCheckButton();
+}
+function addSources(paths) {
+  if (!paths.length) return;
   resetPlan();
+  pickedPaths = [...new Set([...pickedPaths, ...paths])];
+  renderSources(Math.floor((pickedPaths.length - 1) / 50) * 50);
+}
+function addManualPaths() {
+  const paths = manualPaths();
+  ui("up-path").value = "";
+  addSources(paths);
+}
+function clearSources() {
+  pickedPaths = [];
+  ui("up-path").value = "";
+  resetPlan();
+  renderSources();
+}
+ui("btn-clear-sources").addEventListener("click", clearSources);
+ui("btn-add-path").addEventListener("click", addManualPaths);
+ui("up-path").addEventListener("input", () => {
+  resetPlan();
+  updateCheckButton();
 });
 
 function pick(id, mode, download = false) {
@@ -2484,9 +2547,7 @@ function pick(id, mode, download = false) {
       return;
     }
     // A semicolon is legal in a filename. Never split native dialog results.
-    pickedPaths = paths;
-    ui("up-path").value = paths.join("; ");
-    await analyzeUpload();
+    addSources(paths);
   }));
 }
 pick("btn-pick-folder", "folder");
@@ -2499,12 +2560,12 @@ function duplicateSummary(count, bytes) {
 }
 
 document.getElementById("btn-run-dryrun").addEventListener("click", event => {
-  if (!pickedPaths.length) pickedPaths = ui("up-path").value.split(";").map(s => s.trim()).filter(Boolean);
+  addManualPaths();
   if (!pickedPaths.length) return toast("Укажите папку или файлы");
   return copyAction(event.currentTarget, analyzeUpload);
 });
 ui("up-path").addEventListener("keydown", e => {
-  if (e.key === "Enter") ui("btn-run-dryrun").click();
+  if (e.key === "Enter") addManualPaths();
 });
 async function analyzeUpload() {
   resetPlan();
@@ -2525,12 +2586,34 @@ async function analyzeUpload() {
   }
 }
 
+async function showSkipped(offset = 0) {
+  const id = state.lastDryRunJobId, list = ui("dr-skip-list");
+  if (!id || !ui("dr-duplicates").open) return;
+  list.textContent = "Загружаем список…";
+  ui("dr-skip-pages").replaceChildren();
+  try {
+    const page = await api(`/api/jobs/${encodeURIComponent(id)}/items?tab=skips&limit=50&offset=${offset}`);
+    if (id !== state.lastDryRunJobId) return;
+    list.innerHTML = page.items.map(it => {
+      const paths = [it.primary_path, it.companion_path].filter(Boolean).map(escapeHtml).join("<br>");
+      const reason = it.duplicate_of_path ? "Совпадает с " + escapeHtml(it.duplicate_of_path)
+        : jdSkipReasons[it.skip_reason] || "Повтор";
+      return `<div>${paths}<br><span class="muted">${reason}</span></div>`;
+    }).join("");
+    list.scrollTop = 0;
+    renderPages("dr-skip-pages", page, showSkipped);
+  } catch (error) {
+    if (id === state.lastDryRunJobId) list.textContent = error.message;
+  }
+}
+ui("dr-duplicates").addEventListener("toggle", () => showSkipped());
+
 function showPlan(s) {
   state.lastDryRunJobId = s.job_id;
   const hasFiles = s.to_transfer_count > 0;
   ui("btn-start-from-dryrun").disabled = !s.quota_sufficient || !hasFiles;
   ui("dr-source").textContent = pickedPaths.length === 1
-    ? pickedPaths[0].split(/[\\/]/).filter(Boolean).pop() || pickedPaths[0] : "Выбранные файлы";
+    ? pickedPaths[0].split(/[\\/]/).filter(Boolean).pop() || pickedPaths[0] : `Источников — ${pickedPaths.length}`;
   ui("dr-source").title = pickedPaths.length === 1 ? pickedPaths[0] : "";
   ui("dr-found").textContent = `${jdFiles(s.discovered_files)} · ${fmtBytes(s.discovered_bytes)}`;
   ui("dr-total").textContent = hasFiles
@@ -2542,14 +2625,15 @@ function showPlan(s) {
   quota.querySelector("span").textContent = !s.quota_sufficient ? "В iCloud мало места"
     : s.quota_available_bytes == null ? "Место не проверено" : "Места хватает";
   quota.title = s.quota_available_bytes == null ? "" : `Свободно ${fmtBytes(s.quota_available_bytes)}`;
-  const previous = s.remote_duplicate_count + s.local_db_duplicate_count;
-  const skipped = previous + s.in_batch_duplicate_count;
+  const previous = s.previous_duplicate_files ?? (s.remote_duplicate_count + s.local_db_duplicate_count);
+  const local = s.in_batch_duplicate_files ?? s.in_batch_duplicate_count;
+  const skipped = previous + local;
   ui("dr-duplicates").open = false;
   ui("dr-duplicates").hidden = !skipped;
   const noun = {one:"копию", few:"копии", many:"копий"}[jdPlurals.select(skipped)];
   ui("dr-skipped").textContent = `Пропустим ${skipped} ${noun}`;
   document.getElementById("dr-kpis").innerHTML = `
-    <div class="between">В подборке<span>${duplicateSummary(s.in_batch_duplicate_count, s.in_batch_duplicate_bytes)}</span></div>
+    <div class="between">В подборке<span>${duplicateSummary(local, s.in_batch_duplicate_bytes)}</span></div>
     <div class="between">В iCloud или истории загрузок<span>${duplicateSummary(previous, s.remote_duplicate_bytes + s.local_db_duplicate_bytes)}</span></div>`;
   const warnings = [];
   if (!s.discovered_files) warnings.push("В подборке нет поддерживаемых фото и видео.");
@@ -2576,9 +2660,7 @@ ui("btn-start-from-dryrun").addEventListener("click", event => {
   return copyAction(event.currentTarget, async () => {
     if (id !== state.lastDryRunJobId) return;
     await startPlan(id);
-    pickedPaths = [];
-    ui("up-path").value = "";
-    resetPlan();
+    clearSources();
   });
 });
 
@@ -2875,7 +2957,6 @@ for (const [id, key] of Object.entries(preferences)) {
     await savePreference({[key]: value});
     if (id === "set-live" && !ui("new-download").hidden) resetRemoteFilter();
     if (recheck && pickedPaths.length && !copyBusy) {
-      ui("up-source").querySelector("details").open = true;
       toast("Параметры изменились. Проверьте файлы ещё раз.");
     }
   });

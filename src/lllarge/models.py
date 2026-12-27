@@ -141,6 +141,8 @@ class DryRunSummary(BaseModel):
     discovered_files: int
     discovered_bytes: int
     in_batch_duplicate_count: int = 0
+    in_batch_duplicate_files: int = 0
+    previous_duplicate_files: int = 0
     in_batch_duplicate_bytes: int = 0
     local_db_duplicate_count: int = 0
     local_db_duplicate_bytes: int = 0
