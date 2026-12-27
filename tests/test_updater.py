@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
 from lllarge.errors import PermanentAssetError
+from lllarge.platform import windows_update
 from lllarge.updater import (
     GitHubUpdater,
     TokenStore,
-    build_windows_apply_script,
     is_newer_version,
     parse_semver,
     parse_sha256sums,
@@ -52,7 +54,7 @@ def test_semver_and_sha256sums_parsing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_check_and_download_verified_release_from_private_repo(tmp_path: Path) -> None:
+async def test_check_and_download_verified_release_from_private_repo(tmp_path, monkeypatch) -> None:
     exe_payload = b"MZ-FAKE-WINDOWS-EXE-PAYLOAD-" * 4000
     exe_sha = hashlib.sha256(exe_payload).hexdigest()
     sums_text = f"{exe_sha}  lllarge-v0.4.0-windows-x64.exe\n"
@@ -118,6 +120,64 @@ async def test_check_and_download_verified_release_from_private_repo(tmp_path: P
     assert all(h == "Bearer ghp_secret_test" for h in seen_auth_headers)
     # Dev mode (is_frozen=False) must NOT launch self-replace
     assert updater.launch_self_replace(downloaded) is False
+    assert not updater.previous_apply_failed()
+    (updater.updates_dir / "apply-0.3.9.failed").write_text("busy")
+    assert not updater.previous_apply_failed()
+    (updater.updates_dir / "apply-0.4.0.failed").write_text("launch-failed")
+    assert updater.previous_apply_failed()
+
+    # A previous failure must still allow a manual, verified retry.
+    schedule = Mock()
+    monkeypatch.setattr("lllarge.updater.schedule_update", schedule)
+    monkeypatch.setattr(sys, "platform", "win32")
+    updater._is_frozen = True
+    with pytest.raises(PermanentAssetError):
+        updater.launch_self_replace(tmp_path / "different.exe")
+    schedule.assert_not_called()
+    assert updater.launch_self_replace(downloaded)
+    assert updater.last_info.state == "applying"
+    assert schedule.call_args.kwargs["expected_sha"] == exe_sha
+    assert schedule.call_args.kwargs["downloaded"] == downloaded
+    with pytest.raises(PermanentAssetError):
+        updater.launch_self_replace(downloaded)
+    schedule.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["checksum", "helper_exit", "helper_timeout"])
+def test_helper_must_start_before_old_app_exits(tmp_path, monkeypatch, failure):
+    target = tmp_path / "test app.exe"
+    target.write_bytes(b"original")
+    downloaded = tmp_path / "input.exe"
+    downloaded.write_bytes(b"candidate")
+    expected = hashlib.sha256(downloaded.read_bytes()).hexdigest()
+    if failure == "checksum":
+        downloaded.write_bytes(b"damaged")
+    child = Mock()
+    child.poll.return_value = None if failure == "helper_timeout" else 1
+    popen = Mock(return_value=child)
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setattr(windows_update.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(windows_update.subprocess, "Popen", popen)
+    monkeypatch.setattr(windows_update, "HELPER_TIMEOUT", 0)
+    with pytest.raises(PermanentAssetError):
+        windows_update.schedule_update(
+            target=target, downloaded=downloaded, expected_sha=expected,
+            failure_marker=tmp_path / "failed", args=["--no-browser"],
+        )
+    if failure == "checksum":
+        popen.assert_not_called()
+    else:
+        popen.assert_called_once()
+        assert popen.call_args.kwargs["creationflags"] == 0x08000000
+        command = popen.call_args.args[0]
+        assert command[0].endswith("powershell.exe")
+        assert str(target) not in command[-1]
+        assert "tasklist" not in command[-1].lower()
+        if failure == "helper_timeout":
+            child.terminate.assert_called_once()
+            child.wait.assert_called_once()
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob(".lllarge-update-*"))
 
 
 @pytest.mark.asyncio
@@ -191,22 +251,6 @@ async def test_download_rejects_corrupted_sha256_and_handles_auth_errors(tmp_pat
     info401 = await u_bad_tok.check_for_updates()
     assert info401.state == "error"
     assert info401.error and "401" in info401.error
-
-
-def test_build_windows_apply_script_contains_safe_swap(tmp_path: Path) -> None:
-    script = build_windows_apply_script(
-        pid=12345,
-        new_exe=tmp_path / "new.exe",
-        target_exe=tmp_path / "lllarge.exe",
-        script_path=tmp_path / "apply_update.cmd",
-    )
-    text = script.read_text(encoding="utf-8")
-    assert "PID=12345" in text
-    assert 'move /Y "%TARGET_EXE%" "%BAK_EXE%"' in text
-    assert 'move /Y "%NEW_EXE%" "%TARGET_EXE%"' in text
-    assert 'start "" "%TARGET_EXE%"' in text
-    assert "exit /b 1\n:apply" in text
-    assert b"\r\r\n" not in script.read_bytes()
 
 
 @pytest.mark.parametrize("problem", ["missing", "unavailable", "malformed", "other", "wrong_url"])

@@ -1,0 +1,157 @@
+"""Update lifecycle with a synthetic updater and in-process HTTP clients."""
+
+import asyncio
+import sqlite3
+import threading
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+
+from lllarge.backends.mock import MockFaultInjectionBackend
+from lllarge.config import AppPaths
+from lllarge.errors import PermanentAssetError
+from lllarge.updater import UpdateInfo
+from lllarge.web import app as web
+
+INSTALL = "/api/updates/install"
+
+
+def make_app(tmp_path, *, window_ready=None):
+    info = UpdateInfo(current_version="0.1.0", update_available=True, is_frozen=True)
+    updater = Mock(
+        last_info=info,
+        check_for_updates=AsyncMock(return_value=info),
+        previous_apply_failed=Mock(return_value=False),
+        download_update=AsyncMock(return_value=tmp_path / "synthetic.exe"),
+        launch_self_replace=Mock(return_value=True),
+    )
+    app = web.create_app(
+        paths=AppPaths(tmp_path),
+        backend=MockFaultInjectionBackend(),
+        updater=updater,
+        on_request_exit=Mock(),
+        auto_check_on_startup=window_ready is not None,
+        window_ready=window_ready,
+    )
+    ctx = app.state.ctx
+    ctx.settings.auto_install_updates = True
+    ctx.engine.shutdown = AsyncMock(wraps=ctx.engine.shutdown)
+    client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://127.0.0.1",
+        headers={"X-LLLarge-Token": ctx.session_token},
+    )
+    return app, client, ctx
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+async def test_update_drains_idle_and_late_streams_then_closes_db(tmp_path, monkeypatch, automatic):
+    monkeypatch.setattr(web, "STARTUP_CHECK_DELAY", 0)
+    window = threading.Event() if automatic else None
+    app, client, ctx = make_app(tmp_path, window_ready=window)
+    subscribed, closing = asyncio.Event(), asyncio.Event()
+    ctx.on_request_exit.side_effect = closing.set
+    subscribe = ctx.events.subscribe
+
+    def listen():
+        events = subscribe()
+        subscribed.set()
+        return events
+
+    monkeypatch.setattr(ctx.events, "subscribe", listen)
+    async with asyncio.timeout(5), app.router.lifespan_context(app), client:
+        stream = asyncio.create_task(client.get("/api/events"))
+        await subscribed.wait()
+        ctx.updater.check_for_updates.assert_not_awaited()
+        if automatic:
+            window.set()
+        else:
+            assert (await client.post(INSTALL)).json()["will_restart"]
+        assert "event: restarting" in (await stream).text
+        assert "event: restarting" in (await client.get("/api/events")).text
+        assert not ctx.events._subscribers
+        assert (await client.post(INSTALL)).status_code == 409
+        await closing.wait()
+        ctx.on_request_exit.assert_called_once()
+        ctx.updater.launch_self_replace.assert_called_once_with(tmp_path / "synthetic.exe")
+        assert ctx.restart_after_update and not ctx.restart_after_install
+        ctx.engine.shutdown.assert_not_awaited()
+        assert not ctx.shutdown_complete
+
+    ctx.engine.shutdown.assert_awaited_once()
+    assert ctx.shutdown_complete
+    with pytest.raises(sqlite3.ProgrammingError):
+        ctx.store.list_jobs()
+
+
+@pytest.mark.parametrize("error", [PermanentAssetError("synthetic failure"), OSError("private")])
+async def test_failed_helper_keeps_server_and_engine_available(tmp_path, error):
+    app, client, ctx = make_app(tmp_path)
+    ctx.updater.launch_self_replace.side_effect = error
+    async with app.router.lifespan_context(app), client:
+        response = await client.post(INSTALL)
+        assert response.status_code == 500 and "private" not in response.text
+        assert ctx.updater.last_info.state == "error"
+        assert not ctx.restarting
+        ctx.on_request_exit.assert_not_called()
+        ctx.engine.shutdown.assert_not_awaited()
+        assert (await client.post("/api/auth/logout")).status_code == 200
+
+
+async def test_install_blocks_competing_operations_while_helper_starts(tmp_path, monkeypatch):
+    app, client, ctx = make_app(tmp_path)
+    started, release = threading.Event(), threading.Event()
+
+    def launch(_path):
+        started.set()
+        return release.wait(timeout=5)
+
+    ctx.updater.launch_self_replace.side_effect = launch
+    monkeypatch.setattr(ctx.engine, "has_running_jobs", Mock(side_effect=[True, False, False]))
+    async with app.router.lifespan_context(app), client:
+        assert (await client.post(INSTALL)).status_code == 409
+        ctx.updater.download_update.assert_not_awaited()
+        request = asyncio.create_task(client.post(INSTALL))
+        try:
+            assert await asyncio.to_thread(started.wait, 3)
+            urls = (INSTALL, "/api/updates/check", "/api/auth/logout", "/api/remote/sync-index")
+            for url in urls:
+                assert (await client.post(url)).status_code == 409
+            assert not ctx.restarting
+        finally:
+            release.set()
+        assert (await request).json()["will_restart"]
+    ctx.updater.launch_self_replace.assert_called_once()
+
+
+async def test_update_cannot_interrupt_inflight_request(tmp_path, monkeypatch):
+    app, client, ctx = make_app(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def logout():
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(ctx.backend, "logout", logout)
+    async with asyncio.timeout(5), app.router.lifespan_context(app), client:
+        request = asyncio.create_task(client.post("/api/auth/logout"))
+        await started.wait()
+        assert (await client.post(INSTALL)).status_code == 409
+        ctx.updater.download_update.assert_not_awaited()
+        release.set()
+        assert (await request).status_code == 200
+
+
+async def test_failed_update_stops_restart_loop_but_allows_manual_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(web, "STARTUP_CHECK_DELAY", 0)
+    window = threading.Event()
+    window.set()
+    app, client, ctx = make_app(tmp_path, window_ready=window)
+    checked = threading.Event()
+    ctx.updater.previous_apply_failed.side_effect = lambda: checked.set() or True
+    async with app.router.lifespan_context(app), client:
+        assert await asyncio.to_thread(checked.wait, 3)
+        ctx.updater.download_update.assert_not_awaited()
+        assert (await client.post(INSTALL)).json()["will_restart"]
+    ctx.updater.launch_self_replace.assert_called_once()

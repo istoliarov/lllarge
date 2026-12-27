@@ -1,12 +1,13 @@
 """Entrypoint checks without opening a real server, account or UI."""
 
+import asyncio
 import sqlite3
 import sys
 import threading
 from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,17 +25,24 @@ def test_mock_cli_isolates_state_and_does_not_restore_an_account(tmp_path, monke
     monkeypatch.setattr(cli, "configure_logging", lambda paths: None)
     monkeypatch.setattr(cli, "_close_splash", lambda: None)
     monkeypatch.setattr(cli.webbrowser, "open", reject)
+    notify = Mock()
+    monkeypatch.setattr(cli.windows_update, "notify_update_ready", notify)
     sentinel = tmp_path / "state.sqlite"
     sentinel.write_bytes(b"synthetic, deliberately not a database")
 
     class LocalServer:
         def __init__(self, config):
             assert config.host == "127.0.0.1" and config.port == 18765
+            self.config = config
             self.app = config.app
 
         def run(self):
             headers = {"X-LLLarge-Token": self.app.state.ctx.session_token}
             with TestClient(self.app, base_url="http://127.0.0.1:18765") as client:
+                notify.assert_not_called()
+                asyncio.run(self.config.callback_notify())
+                assert self.config.callback_notify is None
+                notify.assert_called_once_with()
                 assert client.get("/").status_code == 200
                 health = client.get("/api/health", headers=headers).json()
                 assert health["version"] == __version__ and health["backend"] == "mock"
@@ -49,11 +57,13 @@ def test_mock_cli_isolates_state_and_does_not_restore_an_account(tmp_path, monke
     assert not (tmp_path / "sessions").exists()
 
 
-def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, monkeypatch):
+@pytest.mark.parametrize("update", [False, True])
+def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, monkeypatch, update):
     backend = MockFaultInjectionBackend()
     backend.service_name = "fake"
     actions = []
     closed = threading.Event()
+    ready = threading.Event()
     state = {}
 
     async def close_backend():
@@ -63,6 +73,12 @@ def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, mon
         actions.append("window closed")
         closed.set()
 
+    def launch_helper(downloaded):
+        assert downloaded == tmp_path / "synthetic.exe"
+        assert state["ctx"].store.list_jobs() == []
+        actions.append("helper started")
+        return True
+
     class LocalServer:
         should_exit = False
 
@@ -70,15 +86,22 @@ def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, mon
             self.app = config.app
             state["ctx"] = self.app.state.ctx
             state["ctx"].settings.auto_check_updates = False
+            updater = state["ctx"].updater
+            updater.download_update = AsyncMock(return_value=tmp_path / "synthetic.exe")
+            updater.launch_self_replace = launch_helper
 
         def run(self):
             with TestClient(self.app, base_url="http://127.0.0.1") as client:
+                assert ready.wait(timeout=3)
                 headers = {"X-LLLarge-Token": state["ctx"].session_token}
-                response = client.post("/api/installation/install", headers=headers)
+                url = "/api/updates/install" if update else "/api/installation/install"
+                response = client.post(url, headers=headers)
                 assert response.json()["will_restart"]
                 assert closed.wait(timeout=4) and self.should_exit
 
-    def run_window(*args, **kwargs):
+    def run_window(*args, on_ready, **kwargs):
+        on_ready()
+        on_ready()  # WebView may load the page again.
         assert closed.wait(timeout=5)
         return True
 
@@ -93,8 +116,10 @@ def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, mon
     monkeypatch.setattr(cli, "enable_windows_dpi_awareness", lambda: None)
     monkeypatch.setattr(cli, "configure_logging", lambda paths: None)
     monkeypatch.setattr(cli, "_resolve_window_bg", lambda theme: "#ffffff")
-    monkeypatch.setattr(cli, "_wait_for_port", lambda *args, **kwargs: True)
+    monkeypatch.setattr(cli, "_wait_for_server", lambda *args, **kwargs: True)
     monkeypatch.setattr(cli, "_run_native_window", run_window)
+    notify = Mock(side_effect=ready.set)
+    monkeypatch.setattr(cli.windows_update, "notify_update_ready", notify)
     webview = SimpleNamespace(windows=[SimpleNamespace(destroy=destroy)])
     monkeypatch.setitem(sys.modules, "webview", webview)
     monkeypatch.setattr(cli.uvicorn, "Server", LocalServer)
@@ -103,7 +128,57 @@ def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, mon
     })
     monkeypatch.setattr(cli.installation, "launch_installed", launch)
     assert cli.main(["--port", "18765", "--data-dir", str(tmp_path)]) == 0
-    assert actions == ["window closed", "backend closed", "installed copy launched"]
+    notify.assert_called_once_with()
+    assert state["ctx"].shutdown_complete
+    if update:
+        assert actions == ["helper started", "window closed", "backend closed"]
+    else:
+        assert actions == ["window closed", "backend closed", "installed copy launched"]
+
+
+def test_splash_timeout_does_not_acknowledge_a_blank_window(monkeypatch):
+    loaded = threading.Event()
+    notify = Mock()
+
+    class DelayedLoad:
+        def wait(self, timeout):
+            return False
+
+        def __iadd__(self, callback):
+            self.callback = callback
+            return self
+
+        def is_set(self):
+            return loaded.is_set()
+
+    events = SimpleNamespace(loaded=DelayedLoad(), closed=threading.Event())
+    window = SimpleNamespace(events=events, show=Mock())
+    monkeypatch.setattr(cli, "_finish_splash", Mock())
+    monkeypatch.setattr(cli, "_close_splash", Mock())
+    cli._reveal_window(window, Mock(), notify)
+    window.show.assert_called_once()
+    notify.assert_not_called()
+    loaded.set()
+    events.loaded.callback()
+    notify.assert_called_once()
+
+
+def test_only_our_live_server_can_confirm_startup():
+    server = SimpleNamespace(started=False)
+    thread = Mock()
+    thread.is_alive.side_effect = [True, False, True, False]
+    assert not cli._wait_for_server(server, thread, timeout=1)
+    server.started = True
+    assert cli._wait_for_server(server, thread, timeout=1)
+    assert not cli._wait_for_server(server, thread, timeout=1)
+
+
+def test_browser_failure_cannot_confirm_startup(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(cli.shutil, "which", lambda _: None)
+    monkeypatch.setattr(cli.webbrowser, "open", lambda _: False)
+    with pytest.raises(OSError):
+        cli._open_browser_fallback("http://127.0.0.1")
 
 
 def test_incomplete_shutdown_blocks_restart(monkeypatch):

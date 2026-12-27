@@ -32,6 +32,7 @@ uv run --no-sync python scripts/package_windows.py `
     --name $exeBaseName `
     --paths src `
     --add-data "src\lllarge\web\static;lllarge\web\static" `
+    --add-data "src\lllarge\platform\apply_update.ps1;lllarge\platform" `
     --collect-all pyicloud `
     --collect-all keyring `
     --collect-all tzdata `

@@ -6,8 +6,9 @@ import asyncio
 import secrets
 import sys
 from collections.abc import AsyncIterator, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager, suppress
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -40,6 +41,7 @@ def _resolve_static_dir() -> Path:
 
 
 STATIC_DIR = _resolve_static_dir()
+STARTUP_CHECK_DELAY = 2.0
 
 
 class LoginRequest(BaseModel):
@@ -118,7 +120,12 @@ class AppContext:
         self.session_token = session_token
         self.on_request_exit = on_request_exit
         self.restart_after_install = False
+        self.restart_after_update = False
         self.shutdown_complete = False
+
+    @property
+    def restarting(self) -> bool:
+        return self.restart_after_install or self.restart_after_update
 
 
 def _native_pick_dialog(mode: str) -> list[str]:
@@ -152,6 +159,7 @@ def create_app(
     engine_kwargs: dict[str, Any] | None = None,
     auto_check_on_startup: bool = False,
     on_request_exit: Callable[[], None] | None = None,
+    window_ready: Event | None = None,
 ) -> FastAPI:
     """Build configured FastAPI application with token guard and lifecycle management."""
     paths.ensure()
@@ -187,41 +195,108 @@ def create_app(
     )
 
     install_lock = asyncio.Lock()
+    check_lock = asyncio.Lock()
+    launching_helper = False
     active_changes = 0
     account_change = False
     copy_requests = 0
 
-    async def _run_startup_update_check() -> None:
-        await asyncio.sleep(2.0)
-        if not ctx.settings.auto_check_updates:
-            return
-        info = await ctx.updater.check_for_updates()
-        ctx.events.publish("update_status", info.model_dump())
+    def _request_restart() -> None:
+        # Wake idle SSE subscribers before Uvicorn starts draining connections.
+        ctx.events.publish("restarting", {})
+        if ctx.on_request_exit is not None:
+            asyncio.get_running_loop().call_later(0.4, ctx.on_request_exit)
+
+    def _check_install_allowed(*, automatic: bool) -> None:
+        if ctx.engine.has_running_jobs():
+            raise HTTPException(status_code=409, detail="Перед установкой приостановите передачу.")
+        # A manual POST counts as one active change. Startup has no request.
         if (
-            info.update_available
-            and ctx.settings.auto_install_updates
-            and not ctx.engine.has_running_jobs()
-            and not install_lock.locked()
-            and not ctx.restart_after_install
+            active_changes > (0 if automatic else 1)
+            or install_lock.locked() or check_lock.locked() or ctx.restarting
+            or ctx.updater.last_info.state in {"downloading", "applying"}
         ):
+            raise HTTPException(status_code=409, detail="Дождитесь завершения текущей операции.")
+
+    async def _install_update(*, automatic: bool) -> dict[str, Any]:
+        nonlocal launching_helper
+        _check_install_allowed(automatic=automatic)
+        async with install_lock:
             try:
                 downloaded = await ctx.updater.download_update(
                     on_progress=lambda d, t: ctx.events.publish(
                         "update_progress", {"bytes_done": d, "total_bytes": t}
                     )
                 )
+            except LLLargeError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=500, detail="Ошибка скачивания обновления."
+                ) from exc
+
+            if ctx.engine.has_running_jobs() or (
+                automatic and not ctx.settings.auto_install_updates
+            ):
+                raise HTTPException(status_code=409, detail="Установка обновления отложена.")
+            # The helper must acknowledge startup before we commit to closing.
+            # Only lifespan shuts down the engine, backend and database, in order.
+            launching_helper = True
+            try:
+                will_restart = await asyncio.to_thread(ctx.updater.launch_self_replace, downloaded)
+            except Exception as exc:
+                detail = str(exc) if isinstance(exc, LLLargeError) else (
+                    "Не удалось запустить установку обновления."
+                )
+                ctx.updater.last_info.state = "error"
+                ctx.updater.last_info.error = detail
+                raise HTTPException(status_code=500, detail=detail) from exc
+            finally:
+                launching_helper = False
                 ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
-                if (
-                    ctx.engine.has_running_jobs() or not ctx.settings.auto_install_updates
-                    or install_lock.locked() or ctx.restart_after_install
-                ):
-                    return
-                if ctx.updater.launch_self_replace(downloaded):
-                    await ctx.engine.shutdown()
-                    if ctx.on_request_exit:
-                        ctx.on_request_exit()
-            except Exception:
-                ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
+
+            if will_restart:
+                ctx.restart_after_update = True
+                _request_restart()
+            return {
+                "status": "applying" if will_restart else "downloaded",
+                "downloaded_path": str(downloaded),
+                "will_restart": will_restart,
+            }
+
+    async def _check_updates() -> UpdateInfo:
+        if check_lock.locked():
+            raise HTTPException(status_code=409, detail="Проверка обновлений уже идёт.")
+        async with check_lock:
+            info = await ctx.updater.check_for_updates()
+            ctx.events.publish("update_status", info.model_dump())
+            return info
+
+    async def _run_startup_update_check() -> None:
+        while window_ready is not None and not window_ready.is_set():
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(STARTUP_CHECK_DELAY)
+        if (
+            not ctx.settings.auto_check_updates or ctx.restarting or install_lock.locked()
+            or ctx.updater.last_info.state in {"downloading", "applying"}
+        ):
+            return
+        try:
+            info = await _check_updates()
+            if (
+                info.update_available and ctx.settings.auto_install_updates
+                and not await asyncio.to_thread(ctx.updater.previous_apply_failed)
+            ):
+                await _install_update(automatic=True)
+        except Exception:
+            ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
+
+    async def _stop_startup_check(task: asyncio.Task[None]) -> None:
+        # Cancelling to_thread cannot stop an already running helper launch.
+        if not launching_helper:
+            task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -232,7 +307,7 @@ def create_app(
             cleanup.push_async_callback(ctx.engine.shutdown)
             if auto_check_on_startup and not offline_demo:
                 bg_check = asyncio.create_task(_run_startup_update_check())
-                cleanup.callback(bg_check.cancel)
+                cleanup.push_async_callback(_stop_startup_check, bg_check)
             yield
         ctx.shutdown_complete = True
 
@@ -256,7 +331,7 @@ def create_app(
             return
         # Count in-flight scans, sign-ins and job starts, including time spent
         # awaiting a worker before a transfer becomes visible to the engine.
-        if install_lock.locked() or ctx.restart_after_install:
+        if install_lock.locked() or ctx.restarting:
             raise HTTPException(status_code=409, detail="Дождитесь завершения установки.")
         # A catalog refresh from the previous account must not finish after
         # logout has cleared the index. Also serialize job starts with login.
@@ -681,10 +756,7 @@ def create_app(
     async def install_application() -> InstallationStatus:
         if ctx.backend.service_name == "mock":
             raise HTTPException(status_code=409, detail="В деморежиме установка недоступна.")
-        if ctx.engine.has_running_jobs():
-            raise HTTPException(status_code=409, detail="Перед установкой приостановите передачу.")
-        if active_changes > 1 or ctx.updater.last_info.state in {"downloading", "applying"}:
-            raise HTTPException(status_code=409, detail="Дождитесь завершения текущей операции.")
+        _check_install_allowed(automatic=False)
         async with install_lock:
             try:
                 result = await asyncio.to_thread(installation.install_for_current_user)
@@ -695,9 +767,7 @@ def create_app(
                 raise HTTPException(status_code=409, detail="Не удалось проверить установку.")
             if not status.running_installed and ctx.on_request_exit is not None:
                 ctx.restart_after_install = status.will_restart = True
-                # Wake idle SSE subscribers before Uvicorn drains connections.
-                ctx.events.publish("restarting", {})
-                asyncio.get_running_loop().call_later(0.4, ctx.on_request_exit)
+                _request_restart()
             return status
 
     # ------------------------------------------------------------------
@@ -724,9 +794,7 @@ def create_app(
     )
     async def update_check() -> UpdateInfo:
         require_updates()
-        info = await ctx.updater.check_for_updates()
-        ctx.events.publish("update_status", info.model_dump())
-        return info
+        return await _check_updates()
 
     @app.post(
         "/api/updates/token",
@@ -747,31 +815,7 @@ def create_app(
     @app.post("/api/updates/install", dependencies=[Depends(verify_token)])
     async def update_install() -> dict[str, Any]:
         require_updates()
-        try:
-            downloaded = await ctx.updater.download_update(
-                on_progress=lambda d, t: ctx.events.publish(
-                    "update_progress", {"bytes_done": d, "total_bytes": t}
-                )
-            )
-        except LLLargeError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail="Ошибка скачивания обновления.") from exc
-
-        if ctx.updater.last_info.is_frozen:
-            await ctx.engine.shutdown()
-        will_restart = ctx.updater.launch_self_replace(downloaded)
-        ctx.events.publish("update_status", ctx.updater.last_info.model_dump())
-
-        if will_restart and ctx.on_request_exit is not None:
-            loop = asyncio.get_running_loop()
-            loop.call_later(0.4, ctx.on_request_exit)
-
-        return {
-            "status": "applying" if will_restart else "downloaded",
-            "downloaded_path": str(downloaded),
-            "will_restart": will_restart,
-        }
+        return await _install_update(automatic=False)
 
     # ------------------------------------------------------------------
     # Real-time SSE Stream
@@ -780,12 +824,15 @@ def create_app(
     async def sse_events() -> StreamingResponse:
         async def _stream():
             yield 'event: connected\ndata: {"ok": true}\n\n'
-            if ctx.restart_after_install:
-                return
-            async for chunk in ctx.events.subscribe():
-                yield chunk
-                if ctx.restart_after_install:
-                    return
+            if not ctx.restarting:
+                async with aclosing(ctx.events.subscribe()) as stream:
+                    async for chunk in stream:
+                        if ctx.restarting:
+                            break
+                        yield chunk
+            # Even a late connection or a subscriber with older events queued
+            # should receive the signal that stops EventSource reconnecting.
+            yield 'event: restarting\ndata: {}\n\n'
 
         return StreamingResponse(_stream(), media_type="text/event-stream")
 

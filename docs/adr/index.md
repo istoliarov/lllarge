@@ -15,3 +15,4 @@
 | [ADR-0006](0006-live-photos-and-bandwidth.md) | Передача Live Photos и общий лимит скорости | Принят |
 | [ADR-0007](0007-installation-and-session.md) | Установка для пользователя Windows и повторный вход | Принят |
 | [ADR-0008](0008-copy-safety-and-journal.md) | Безопасное копирование и журнал событий | Принят |
+| [ADR-0009](0009-windows-update.md) | Установка обновлений в Windows и подтверждение запуска | Принят |

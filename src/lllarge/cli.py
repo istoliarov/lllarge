@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from lllarge import __version__
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths, configure_logging, load_settings
-from lllarge.platform import installation
+from lllarge.platform import installation, windows_update
 from lllarge.platform.paths import detect_system_dark_mode, enable_windows_dpi_awareness
 from lllarge.web.app import STATIC_DIR, create_app
 
@@ -33,14 +34,13 @@ def _pick_free_port(host: str = "127.0.0.1") -> int:
         return int(s.getsockname()[1])
 
 
-def _wait_for_port(host: str, port: int, timeout: float = 10.0) -> bool:
+def _wait_for_server(server: uvicorn.Server, thread: threading.Thread, timeout: float) -> bool:
+    """Only accept our own socket binding, even when another app has our port."""
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.2)
-            if s.connect_ex((host, port)) == 0:
-                return True
-        time.sleep(0.05)
+    while thread.is_alive() and time.monotonic() < deadline:
+        if server.started:
+            return True
+        thread.join(timeout=0.05)
     return False
 
 
@@ -65,7 +65,8 @@ def _open_browser_fallback(url: str) -> None:
         assert exe is not None
         subprocess.Popen([exe, f"--app={url}"])
         return
-    webbrowser.open(url)
+    if not webbrowser.open(url):
+        raise OSError("No browser available")
 
 
 def _resolve_window_bg(theme: str) -> str:
@@ -130,9 +131,10 @@ def _finish_splash(splash: Any) -> None:
         logger.warning("Splash did not confirm completion: %s", type(exc).__name__)
 
 
-def _reveal_window(window: Any, splash: Any) -> None:
+def _reveal_window(window: Any, splash: Any, on_ready: Callable[[], None] | None = None) -> None:
     """pywebview runs this function once in a worker while the GUI loop is active."""
-    if not window.events.loaded.wait(timeout=12):
+    loaded = window.events.loaded.wait(timeout=12)
+    if not loaded:
         logger.warning("WebView load timed out, revealing window")
     if window.events.closed.is_set():
         return
@@ -140,11 +142,24 @@ def _reveal_window(window: Any, splash: Any) -> None:
         _finish_splash(splash)
         if not window.events.closed.is_set():
             window.show()
+            if on_ready:
+                # A loading timeout reveals the window, but a blank WebView
+                # must not confirm startup and discard the previous EXE.
+                if not loaded:
+                    window.events.loaded += on_ready
+                if loaded or window.events.loaded.is_set():
+                    on_ready()
     finally:
         _close_splash()
 
 
-def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8FAFD") -> bool:
+def _run_native_window(
+    url: str,
+    server: uvicorn.Server,
+    *,
+    bg_color: str = "#F8FAFD",
+    on_ready: Callable[[], None] | None = None,
+) -> bool:
     """Open a native OS desktop window (WebView2 on Windows / WKWebView on macOS)."""
     try:
         import webview  # type: ignore[import-untyped]
@@ -169,8 +184,10 @@ def _run_native_window(url: str, server: uvicorn.Server, *, bg_color: str = "#F8
         icon_path = _resolve_window_icon()
         logger.info("Opening native WebView window (icon=%s)", icon_path or "embedded")
         if splash:
-            webview.start(_reveal_window, (win, splash), icon=icon_path)
+            webview.start(_reveal_window, (win, splash, on_ready), icon=icon_path)
         else:
+            if on_ready:
+                win.events.loaded += on_ready
             webview.start(icon=icon_path)
         _close_splash()
         server.should_exit = True
@@ -248,6 +265,12 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     server_ref: list[uvicorn.Server] = []
+    window_ready = threading.Event()
+
+    def _mark_ready() -> None:
+        if not window_ready.is_set():
+            windows_update.notify_update_ready()
+            window_ready.set()
 
     def _request_clean_exit() -> None:
         if server_ref:
@@ -265,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         backend=backend,
         auto_check_on_startup=not args.no_browser and not args.mock,
         on_request_exit=_request_clean_exit,
+        window_ready=window_ready,
     )
 
     host = "127.0.0.1"
@@ -277,6 +301,12 @@ def main(argv: list[str] | None = None) -> int:
     server_ref.append(server)
 
     if args.no_browser:
+        # Uvicorn's first tick follows successful startup and socket binding.
+        async def _server_ready() -> None:
+            config.callback_notify = None
+            _mark_ready()
+
+        config.callback_notify = _server_ready
         _close_splash()
         if sys.stdout is not None:
             print(f"lllarge {__version__}: {url} (data: {paths.root})", flush=True)
@@ -286,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     server_thread = threading.Thread(target=server.run, name="lllarge-server", daemon=True)
     server_thread.start()
 
-    if not _wait_for_port(host, port, timeout=15.0):
+    if not _wait_for_server(server, server_thread, timeout=15.0):
         logger.error("Local server failed to bind on %s", url)
         _close_splash()
         server.should_exit = True
@@ -295,9 +325,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.browser:
         user_settings = load_settings(paths)
         bg_color = _resolve_window_bg(user_settings.theme)
-        opened = _run_native_window(url, server, bg_color=bg_color)
+        opened = _run_native_window(url, server, bg_color=bg_color, on_ready=_mark_ready)
         if opened:
-            server_thread.join(timeout=None if app.state.ctx.restart_after_install else 5.0)
+            server_thread.join(timeout=None if app.state.ctx.restarting else 5.0)
             return _finish_run(app, args)
 
     # Browser fallback mode (keep server alive until terminated)
@@ -305,7 +335,14 @@ def main(argv: list[str] | None = None) -> int:
         _finish_splash(splash)
         _close_splash()
         url += "/#native-splash"
-    _open_browser_fallback(url)
+    try:
+        _open_browser_fallback(url)
+    except OSError:
+        logger.error("Could not open browser")
+        server.should_exit = True
+        server_thread.join(timeout=5)
+        return 1
+    _mark_ready()
     try:
         while server_thread.is_alive():
             server_thread.join(timeout=0.5)

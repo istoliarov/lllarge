@@ -20,9 +20,17 @@ $folder = "lllarge-smoke-" + [guid]::NewGuid().ToString("N")
 $data = Join-Path $tempRoot $folder
 $null = New-Item -ItemType Directory -Path $data
 $process = $null
+$readyName = 'Local\lllarge-update-' + [guid]::NewGuid().ToString('N')
+$ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', $readyName)
 try {
     $launch = @("--mock", "--no-browser", "--port", "$port", "--data-dir", ('"' + $data + '"'))
-    $process = Start-Process -WindowStyle Hidden -FilePath $exe -ArgumentList $launch -PassThru
+    $priorSignal = $env:LLLARGE_UPDATE_READY
+    try {
+        $env:LLLARGE_UPDATE_READY = $readyName
+        $process = Start-Process -WindowStyle Hidden -FilePath $exe -ArgumentList $launch -PassThru
+    } finally {
+        $env:LLLARGE_UPDATE_READY = $priorSignal
+    }
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
         if ($process.HasExited) { throw "EXE exited during startup ($($process.ExitCode))" }
@@ -48,8 +56,10 @@ try {
         $info.db_path -ne (Join-Path $data "mock\state.sqlite")) {
         throw "Unexpected API response, version or database for the mock build"
     }
-    Write-Host "Smoke passed: /, /api/health and /api/auth/status returned 200 (mock v$Version)"
+    if (!$ready.WaitOne(5000)) { throw "Missing startup signal for Windows update helper" }
+    Write-Host "Smoke passed: startup signal and HTTP 200 for /, /api/health and /api/auth/status (mock v$Version)"
 } finally {
+    $ready.Dispose()
     if ($process -and !$process.HasExited) {
         # PyInstaller's parent cleans its extraction directory when its child exits.
         Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)" |

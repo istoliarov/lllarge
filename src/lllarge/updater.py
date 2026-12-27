@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from lllarge import __version__
 from lllarge.errors import PermanentAssetError, TransientNetworkError
+from lllarge.platform.windows_update import schedule_update
 
 logger = logging.getLogger("lllarge.updater")
 
@@ -141,53 +142,6 @@ class TokenStore:
         return None, "none"
 
 
-def build_windows_apply_script(
-    *,
-    pid: int,
-    new_exe: Path,
-    target_exe: Path,
-    script_path: Path,
-) -> Path:
-    """
-    Generate a clean self-replacing Windows batch helper:
-      1. Waits up to 20s for the running PID to exit so Windows unlocks the .exe
-      2. Atomically swaps target_exe with new_exe (keeping .bak on failure)
-      3. Launches the updated .exe and deletes itself
-    """
-    script_path.parent.mkdir(parents=True, exist_ok=True)
-    bak_exe = target_exe.with_suffix(".exe.bak")
-    content = (
-        "@echo off\r\n"
-        "setlocal DisableDelayedExpansion\r\n"
-        "chcp 65001 >NUL\r\n"
-        f'set "PID={pid}"\r\n'
-        f'set "NEW_EXE={str(new_exe).replace("%", "%%")}"\r\n'
-        f'set "TARGET_EXE={str(target_exe).replace("%", "%%")}"\r\n'
-        f'set "BAK_EXE={str(bak_exe).replace("%", "%%")}"\r\n'
-        "for /L %%i in (1,1,20) do (\r\n"
-        '  tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL\r\n'
-        "  if errorlevel 1 goto :apply\r\n"
-        "  ping -n 2 127.0.0.1 >NUL\r\n"
-        ")\r\n"
-        "exit /b 1\r\n"
-        ":apply\r\n"
-        'if not exist "%NEW_EXE%" exit /b 1\r\n'
-        'if exist "%BAK_EXE%" exit /b 1\r\n'
-        'move /Y "%TARGET_EXE%" "%BAK_EXE%" >NUL 2>&1\r\n'
-        "if errorlevel 1 exit /b 1\r\n"
-        'move /Y "%NEW_EXE%" "%TARGET_EXE%" >NUL 2>&1\r\n'
-        "if errorlevel 1 (\r\n"
-        '  if exist "%BAK_EXE%" move /Y "%BAK_EXE%" "%TARGET_EXE%" >NUL 2>&1\r\n'
-        "  exit /b 1\r\n"
-        ")\r\n"
-        'if exist "%BAK_EXE%" del /F /Q "%BAK_EXE%" >NUL 2>&1\r\n'
-        'start "" "%TARGET_EXE%"\r\n'
-        'del /F /Q "%~f0" >NUL 2>&1\r\n'
-    )
-    script_path.write_text(content, encoding="utf-8", newline="")
-    return script_path
-
-
 class GitHubUpdater:
     """Checks GitHub Releases, downloads with SHA-256 verification, and applies Windows updates."""
 
@@ -205,6 +159,7 @@ class GitHubUpdater:
         self.updates_dir = Path(updates_dir)
         self.updates_dir.mkdir(parents=True, exist_ok=True)
         self.current_version = current_version
+        self._verified_update: tuple[Path, str] | None = None
         self.token_store = token_store or TokenStore()
         self._client_factory = client_factory or httpx.AsyncClient
         self._is_frozen = bool(getattr(sys, "frozen", False)) if is_frozen is None else is_frozen
@@ -332,6 +287,7 @@ class GitHubUpdater:
         if self.last_info.state in ("downloading", "applying"):
             raise PermanentAssetError("Обновление уже запущено.")
         self.last_info.state = "downloading"
+        self._verified_update = None
         self.last_info.error = None
         self.last_info.downloaded_path = None
 
@@ -396,6 +352,7 @@ class GitHubUpdater:
             if not done or (total and total != done):
                 raise PermanentAssetError("Размер файла обновления не совпадает с ожидаемым.")
             os.replace(part_path, final_path)
+            self._verified_update = (final_path, expected_sha)
             self.last_info.state = "ready"
             self.last_info.downloaded_path = str(final_path)
             return final_path
@@ -408,30 +365,31 @@ class GitHubUpdater:
             )
             raise
 
+    def _failure_marker(self) -> Path:
+        version = ".".join(map(str, parse_semver(self.last_info.latest_version or "")))
+        return self.updates_dir / f"apply-{version}.failed"
+
+    def previous_apply_failed(self) -> bool:
+        """Stop an automatic restart loop, but allow a manual retry or a later release."""
+        return self._failure_marker().exists()
+
     def launch_self_replace(self, downloaded_exe: Path) -> bool:
-        """
-        Launch detached Windows helper to swap current frozen .exe and restart.
-        Returns True if swap was scheduled (caller should exit), False in non-frozen dev mode.
-        """
+        """Ask the caller to exit only after a verified handoff to the Windows helper."""
         if not self._is_frozen or sys.platform != "win32":
             return False
 
-        target_exe = Path(sys.executable).resolve()
-        script_path = build_windows_apply_script(
-            pid=os.getpid(),
-            new_exe=downloaded_exe.resolve(),
-            target_exe=target_exe,
-            script_path=self.updates_dir / "apply_update.cmd",
-        )
+        verified = self._verified_update
+        if self.last_info.state != "ready" or not verified or verified[0] != downloaded_exe:
+            raise PermanentAssetError("Сначала скачайте и проверьте обновление.")
+        try:
+            schedule_update(
+                target=Path(sys.executable), downloaded=downloaded_exe, expected_sha=verified[1],
+                failure_marker=self._failure_marker(), args=sys.argv[1:],
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise PermanentAssetError(
+                "Не удалось подготовить обновление. Проверьте доступ к папке приложения "
+                "и свободное место на диске."
+            ) from exc
         self.last_info.state = "applying"
-        creation_flags = (
-            getattr(subprocess, "DETACHED_PROCESS", 0)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        )
-        subprocess.Popen(
-            ["cmd.exe", "/c", str(script_path)],
-            creationflags=creation_flags,
-            close_fds=True,
-        )
         return True
