@@ -28,9 +28,10 @@ from lllarge.journal import Journal
 from lllarge.models import AuthState, DryRunSummary, JobRecord, PaginatedItems
 from lllarge.platform import installation
 from lllarge.platform.paths import reveal_in_file_manager
-from lllarge.scanner.catalog import UploadCatalog, refresh_catalog
+from lllarge.scanner.catalog import CatalogInterrupted, UploadCatalog
 from lllarge.scanner.discovery import prepare_catalog, run_download_dry_run, run_upload_dry_run
 from lllarge.updater import GitHubUpdater, UpdateInfo
+from lllarge.web.catalog import CloudCatalog
 
 
 def _resolve_static_dir() -> Path:
@@ -72,6 +73,7 @@ class UploadDryRunRequest(BaseModel):
 
 
 class DownloadDryRunRequest(BaseModel):
+    catalog_revision: str | None = None
     target_dir: str = Field(pattern=r"\S")
     preview: bool = False
     search: str | None = None
@@ -202,10 +204,17 @@ def create_app(
 
     install_lock = asyncio.Lock()
     check_lock = asyncio.Lock()
-    catalog_lock = asyncio.Lock()
     active_changes = 0
     account_change = False
     copy_requests = 0
+    cloud = CloudCatalog(
+        db, backend, events,
+        enabled=lambda: (
+            ctx.settings.warm_cloud_catalog and not account_change and not ctx.restarting
+            and not ctx.engine.has_running_jobs() and not install_lock.locked()
+        ),
+        idle=lambda: not active_changes and (window_ready is None or window_ready.is_set()),
+    )
 
     def _request_restart() -> None:
         # Wake idle SSE subscribers before Uvicorn starts draining connections.
@@ -355,6 +364,8 @@ def create_app(
                 cleanup.callback(ctx.store.close)
             cleanup.push_async_callback(ctx.backend.close)
             cleanup.push_async_callback(ctx.engine.shutdown)
+            warm_task = asyncio.create_task(cloud.run())
+            cleanup.push_async_callback(cloud.stop, warm_task)
             if auto_check_on_startup and not offline_demo:
                 bg_check = asyncio.create_task(_run_startup_update_check())
                 cleanup.push_async_callback(_stop_startup_check, bg_check)
@@ -397,11 +408,16 @@ def create_app(
             copy_requests += 1
         active_changes += 1
         try:
+            if changing:
+                # Let a background request finish its current page before changing sessions.
+                async with cloud.lock:
+                    cloud.reset()
             yield
         finally:
             active_changes -= 1
             if changing:
                 account_change = False
+                cloud.wake.set()
             if copying:
                 copy_requests -= 1
 
@@ -534,27 +550,16 @@ def create_app(
     async def _refresh(
         account: str, catalog: UploadCatalog | None = None, verify_content: bool = False,
     ) -> int:
-        def progress(count: int, verifying: int) -> None:
-            ctx.events.publish("catalog_progress", {"count": count, "verifying": verifying})
-
         try:
-            async with catalog_lock:
-                progress(0, 0)
-                total = await refresh_catalog(
-                    ctx.store, ctx.backend, account, catalog,
-                    verify_content=verify_content, progress=progress,
-                )
+            return await cloud.refresh(account, catalog, verify_content)
         except AuthExpiredError as exc:
             journal.record("auth_expired", http=exc.http_status)
             raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
-        except (LLLargeError, OSError, sqlite3.Error) as exc:
-            journal.record("index_error", http=getattr(exc, "http_status", None))
+        except (CatalogInterrupted, LLLargeError, OSError, sqlite3.Error) as exc:
             raise HTTPException(
                 status_code=503,
                 detail="Не удалось завершить сверку с iCloud. Повторите проверку.",
             ) from exc
-        ctx.events.publish("remote_index_synced", {"indexed": total})
-        return total
 
     @app.post("/api/remote/sync-index", dependencies=[Depends(verify_token)])
     async def sync_remote_index() -> dict[str, Any]:
@@ -574,6 +579,7 @@ def create_app(
         limit: int = Query(default=100, ge=1, le=500),
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
+        revision = ctx.store.catalog_revision(ctx.backend.service_name)
         total, items = ctx.store.browse_remote_index(
             ctx.backend.service_name,
             album=album,
@@ -585,6 +591,7 @@ def create_app(
         )
         facets = ctx.store.get_remote_facets(ctx.backend.service_name)
         return {
+            "catalog_revision": revision,
             "total": total,
             "limit": limit,
             "offset": offset,
@@ -702,6 +709,15 @@ def create_app(
         auth = await ctx.backend.get_auth_state()
         if not auth.authenticated or not auth.account_key:
             raise HTTPException(status_code=401, detail="Перед скачиванием войдите в аккаунт.")
+
+        def verify_selection() -> None:
+            if (
+                req.catalog_revision is not None
+                and req.catalog_revision != ctx.store.catalog_revision(ctx.backend.service_name)
+            ):
+                raise HTTPException(409, "Каталог изменился. Обновите список и проверьте выбор.")
+
+        verify_selection()
         _, summary = await asyncio.to_thread(
             run_download_dry_run,
             store=ctx.store,
@@ -716,6 +732,7 @@ def create_app(
             media_type=req.media_type,
             search=req.search,
         )
+        verify_selection()
         journal.plan(summary)
         return summary
 
@@ -816,10 +833,22 @@ def create_app(
     async def get_settings() -> UserSettings:
         return ctx.settings
 
+    @app.get("/api/storage", dependencies=[Depends(verify_token)])
+    async def storage(response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        result = await asyncio.to_thread(ctx.store.catalog_storage, backend.service_name)
+        return {
+            **result, "database_bytes": ctx.paths.db_size_bytes(),
+            "refreshing": cloud.running, "processed": cloud.processed, "failed": cloud.failed,
+        }
+
     @app.put("/api/settings", response_model=UserSettings, dependencies=[Depends(verify_token)])
     async def put_settings(updated: UserSettings) -> UserSettings:
         merged = ctx.settings.model_copy(update=updated.model_dump(exclude_unset=True))
+        warm_changed = merged.warm_cloud_catalog != ctx.settings.warm_cloud_catalog
         ctx.settings = save_settings(ctx.paths, merged)
+        if warm_changed:
+            cloud.wake.set()
         ctx.engine.update_settings(ctx.settings)
         ctx.updater.repo = ctx.settings.update_repo
         return ctx.settings

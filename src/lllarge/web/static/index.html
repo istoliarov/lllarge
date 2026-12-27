@@ -1643,6 +1643,28 @@
           </div>
         </div>
         <div>
+          <h2 class="group-title">Хранилище</h2>
+          <div class="m3-card simple-card">
+            <details class="disclosure" id="storage-details">
+              <summary>
+                <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg> Индекс iCloud на компьютере</span>
+                <span class="m3-chip neutral" id="storage-index">—</span>
+              </summary>
+              <div class="inset">
+                <div class="between"><span>Объекты в индексе</span><strong id="storage-count">—</strong></div>
+                <div class="between"><span>Последнее обновление</span><span id="storage-time">—</span></div>
+                <div class="between"><span>Вся база приложения</span><strong id="storage-database">—</strong></div>
+                <p class="muted" id="storage-note"></p>
+              </div>
+            </details>
+            <div class="between">
+              <label for="set-warm-cloud">Обновлять каталог iCloud в фоне</label>
+              <label class="m3-switch"><input type="checkbox" role="switch" id="set-warm-cloud" disabled><span class="m3-switch-track"></span></label>
+            </div>
+            <p class="muted" id="storage-status" role="status" hidden></p>
+          </div>
+        </div>
+        <div>
           <h2 class="group-title">Приложение</h2>
           <div class="m3-card simple-card">
             <details class="disclosure" id="upd-settings" hidden>
@@ -2762,6 +2784,7 @@ async function refreshRemoteBrowser() {
   try {
     const data = await api(`/api/remote/browse?${q}`);
     if (request !== remoteRequest) return;
+    state.catalogRevision = data.catalog_revision;
     state.remoteTotal = data.total;
     renderPages("dl-pages", data, offset => { state.dlOffset = offset; refreshRemoteBrowser(); });
     renderFacets(data.facets);
@@ -2840,6 +2863,7 @@ ui("btn-start-download").addEventListener("click", event => copyAction(event.cur
     method: "POST",
     body: {
       target_dir: target,
+      catalog_revision: state.catalogRevision,
       preview: true,
       search: ui("dl-search").value.trim() || null,
       remote_asset_ids: selected.length ? selected : null,
@@ -2948,8 +2972,35 @@ portableButton.addEventListener("click", async () => {
   renderInstallation();
 });
 
+let storageRequest = 0;
+function storageStatus(text) {
+  ui("storage-status").hidden = !text;
+  ui("storage-status").textContent = text;
+}
+function showStorage(s) {
+  ui("storage-index").textContent = (s.estimated && s.catalog_bytes ? "≈ " : "") + fmtBytes(s.catalog_bytes);
+  ui("storage-database").textContent = fmtBytes(s.database_bytes);
+  ui("storage-count").textContent = s.objects.toLocaleString("ru-RU");
+  ui("storage-time").textContent = s.checked_at
+    ? new Date(s.checked_at).toLocaleString("ru-RU", {dateStyle:"short", timeStyle:"short"}) : "—";
+  ui("storage-note").textContent = (s.estimated ? "Размер индекса указан примерно. " : "") +
+    "Индекс входит в размер базы. В нём только сведения об объектах iCloud, без фото и видео.";
+  storageStatus(s.refreshing ? `Обновляем каталог iCloud… Обработано — ${s.processed}`
+    : s.failed ? "Не удалось обновить каталог. Предыдущие данные сохранены." : "");
+}
+async function refreshStorage() {
+  const request = ++storageRequest;
+  try {
+    const data = await api("/api/storage");
+    if (request === storageRequest) showStorage(data);
+  } catch {
+    if (request === storageRequest) storageStatus("Не удалось узнать размер индекса.");
+  }
+}
+
 // Serialize small preference updates. A theme change must not reset other options.
 const preferences = {
+  "set-warm-cloud": "warm_cloud_catalog",
   "set-sleep": "prevent_sleep", "up-check-remote": "check_remote", "set-conc": "concurrency",
   "set-speed": "speed_limit_mbps", "set-live": "live_photo_mode",
   "set-auto-check": "auto_check_updates", "set-auto-install": "auto_install_updates",
@@ -2968,6 +3019,7 @@ function displaySettings(s) {
   applyThemeAndScale();
 }
 async function refreshSettings() {
+  refreshStorage();
   const revision = prefRevision;
   ui("settings-feedback").textContent = "";
   api("/api/updates/status").then(renderUpdateInfo).catch(() => toast("Не удалось проверить состояние обновлений"));
@@ -3248,9 +3300,20 @@ function connectSSE() {
   let refreshTimer = null;
   const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
   es.addEventListener("restarting", () => es.close());
+  es.addEventListener("catalog_idle", () => {
+    if (document.querySelector('[data-panel="settings"].active')) refreshStorage();
+  });
+  es.addEventListener("remote_index_synced", () => {
+    if (!copyBusy && !state.selectedRemoteIds.size && !ui("new-download").hidden &&
+        document.querySelector('[data-panel="new"].active')) refreshRemoteBrowser();
+  });
   es.addEventListener("catalog_progress", ev => {
-    if (ui("dryrun-progress").hidden) return;
     const {count, verifying} = JSON.parse(ev.data);
+    if (document.querySelector('[data-panel="settings"].active')) {
+      storageStatus(verifying ? `Сверяем содержимое… Файл № ${verifying}`
+        : `Обновляем каталог iCloud… Обработано — ${count}`);
+    }
+    if (ui("dryrun-progress").hidden) return;
     ui("dr-step-label").textContent = verifying ? "Сверяем содержимое…" : "Обновляем каталог iCloud…";
     ui("dr-step-detail").textContent = verifying ? `Файл № ${verifying}` : `Объектов — ${count}`;
     ui("dr-step-fill").setAttribute("data-scanning", "");

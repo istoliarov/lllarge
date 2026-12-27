@@ -66,6 +66,7 @@ function run(from, until) {
 run("function fmtBytes(", "function renderPages(");
 run("const jdPlurals =", "function jdTitle(");
 run("const ui = id =>", "// Windows installation.");
+run("let storageRequest =", "// Serialize small preference updates");
 const press = id => el(id).click({currentTarget:el(id)});
 const starts = () => calls.filter(c => c.path.endsWith("/start")).length;
 function enableAutoStart() {
@@ -76,6 +77,18 @@ function enableAutoStart() {
   assert.equal(el("btn-run-dryrun").textContent, "Проверить и загрузить");
 }
 async function test() {
+  const usage = {catalog_bytes: 1048576, database_bytes: 3145728, objects: 14000, estimated:true};
+  ctx.showStorage({...usage, refreshing:true, processed:128});
+  assert.equal(el("storage-index").textContent, "≈ 1,0 МБ");
+  assert.equal(el("storage-database").textContent, "3,0 МБ");
+  assert.equal(el("storage-count").textContent.replace(/\s/g,""), "14000");
+  assert.match(el("storage-status").textContent, /128/);
+  ctx.showStorage({...usage, estimated:false, failed:true});
+  assert.equal(el("storage-index").textContent, "1,0 МБ");
+  assert.match(el("storage-status").textContent, /сохранены/);
+  ctx.showStorage({...usage, checked_at:"2026-01-01T10:00:00+00:00"});
+  assert.equal(el("storage-status").hidden, true);
+  assert.notEqual(el("storage-time").textContent, "—");
   assert.equal(el("up-auto-start").checked, false);
   for (const paths of [["X:/test"], ["Y:/test"], ["X:/test"], []]) {
     selection = paths;
@@ -135,7 +148,9 @@ async function test() {
   assert.ok(!calls.some(c => c.path.endsWith("/download")));
 
   state.selectedRemoteIds.set("chosen", 100);
+  state.catalogRevision = "version";
   await press("btn-start-download");
+  assert.equal(calls.at(-2).body.catalog_revision, "version");
   assert.deepEqual([...calls.at(-2).body.remote_asset_ids], ["chosen"]);
   assert.equal(starts(), 2);
   const all = press("btn-start-download");

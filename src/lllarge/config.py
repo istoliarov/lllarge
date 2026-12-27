@@ -19,6 +19,7 @@ class UserSettings(BaseModel):
     speed_limit_mbps: float | None = Field(default=None, ge=0.5, le=1000.0)
     prevent_sleep: bool = True
     check_remote: bool = True
+    warm_cloud_catalog: bool = True
     live_photo_mode: str = Field(default="pair", pattern="^(pair|still_only|separate)$")
     ignore_system_files: bool = True
     theme: str = Field(default="system", pattern="^(system|light|dark)$")
@@ -71,8 +72,11 @@ class AppPaths:
         total = 0
         for suffix in ("", "-wal", "-shm"):
             p = Path(f"{self.db_path}{suffix}")
-            if p.exists():
+            try:
                 total += p.stat().st_size
+            except FileNotFoundError:
+                # SQLite may finish a checkpoint while the settings page is opening.
+                continue
         return total
 
 

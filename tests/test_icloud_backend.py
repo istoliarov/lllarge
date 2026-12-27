@@ -165,6 +165,25 @@ async def test_bounded_catalog_and_evicted_download(tmp_path):
     assert len(backend._asset_cache) == ASSET_CACHE_LIMIT
 
 
+async def test_catalog_cursor_checks_changes_without_downloading(tmp_path):
+    service = _FakePyiCloudService("synthetic")
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = service
+    assert await backend.catalog_cursor() is None
+    service.photos.sync_cursor = lambda: "cursor"
+    assert await backend.catalog_cursor() == "cursor"
+    service.photos.iter_changes = lambda since: iter(()) if since == "cursor" else iter([1])
+    assert await backend.catalog_unchanged("cursor")
+    assert not await backend.catalog_unchanged("other")
+
+    def expired(*, since):
+        raise ValueError("expired")
+
+    service.photos.iter_changes = expired
+    assert not await backend.catalog_unchanged("expired")
+    assert not service.session_obj.last_headers
+
+
 async def test_incomplete_listing_must_not_look_like_empty_library(tmp_path):
     class TruncatedAlbum(list):
         def __len__(self):

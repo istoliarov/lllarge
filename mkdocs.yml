@@ -91,3 +91,4 @@ nav:
           - ADR-0010 Трей Windows и безопасный выход: adr/0010-tray-exit.md
           - ADR-0011 Автоматический выбор числа передач: adr/0011-adaptive-transfers.md
           - ADR-0012 Обновление каталога и сверка перед загрузкой: adr/0012-catalog-refresh.md
+          - ADR-0013 Фоновое обновление индекса iCloud Photos: adr/0013-cloud-warmup.md

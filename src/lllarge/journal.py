@@ -205,6 +205,8 @@ class Journal:
             self.record("auth_expired", http=data.get("http_status"))
         elif event == "remote_index_synced":
             self.record("index", data["indexed"])
+        elif event == "catalog_failed":
+            self.record("index_error")
         elif event in ("item_failed", "network_offline", "network_online"):
             # Bound disk writes even if every file in a large
             # batch fails. Job summaries above still include exact totals.

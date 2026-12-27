@@ -193,6 +193,12 @@ class MockFaultInjectionBackend:
     async def close(self) -> None:
         await self.logout()
 
+    async def catalog_cursor(self) -> str | None:
+        return None
+
+    async def catalog_unchanged(self, cursor: str) -> bool:
+        return False
+
     async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
         if not self._authenticated:
             raise AuthExpiredError("Требуется авторизация iCloud.")

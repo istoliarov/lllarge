@@ -545,6 +545,37 @@ class ICloudPhotosBackend:
             live_video_checksum=video_checksum or getattr(live_video, "checksum", None),
         )
 
+    async def catalog_cursor(self) -> str | None:
+        # Capture before enumeration. A change during pagination must invalidate reuse.
+        def capture() -> str | None:
+            photos = self._require_api().photos
+            cursor = getattr(photos, "sync_cursor", None)
+            return cursor() if cursor else None
+
+        try:
+            return await asyncio.to_thread(capture)
+        except Exception as exc:
+            error = _classify_icloud_exception(exc)
+            if isinstance(error, (AuthExpiredError, RateLimitError)):
+                raise error from exc
+            return None
+
+    async def catalog_unchanged(self, cursor: str) -> bool:
+        def check() -> bool:
+            photos = self._require_api().photos
+            # Stop at the first event, even a removal or an unknown record type.
+            events = photos.iter_changes(since=cursor)
+            return next(iter(events), None) is None
+
+        try:
+            return await asyncio.to_thread(check)
+        except Exception as exc:
+            error = _classify_icloud_exception(exc)
+            if isinstance(error, (AuthExpiredError, RateLimitError)):
+                raise error from exc
+            # The cursor may have expired. Fall back to the full metadata listing.
+            return False
+
     async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
         try:
             album = await asyncio.to_thread(lambda: self._require_api().photos.all)

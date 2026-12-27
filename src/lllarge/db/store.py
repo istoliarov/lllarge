@@ -113,6 +113,12 @@ CREATE TABLE IF NOT EXISTS remote_index (
 CREATE INDEX IF NOT EXISTS idx_remote_match ON remote_index(service, size_bytes, filename);
 CREATE INDEX IF NOT EXISTS idx_remote_checksum ON remote_index(service, checksum);
 
+CREATE TABLE IF NOT EXISTS catalog_state (
+    service TEXT PRIMARY KEY,
+    account_key TEXT NOT NULL,
+    checked_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS resource_hashes (
     service TEXT NOT NULL,
     account_key TEXT NOT NULL,
@@ -184,6 +190,19 @@ class StateStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def trim_idle_wal(self) -> None:
+        """Return checkpointed space to the filesystem without waiting for other readers."""
+        with self._lock:
+            timeout = self._conn.execute("PRAGMA busy_timeout").fetchone()[0]
+            try:
+                self._conn.execute("PRAGMA busy_timeout=0")
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            except sqlite3.OperationalError:
+                # The catalog has already committed. Leave the WAL to SQLite if busy.
+                pass
+            finally:
+                self._conn.execute(f"PRAGMA busy_timeout={int(timeout)}")
 
     @contextmanager
     def transaction(self):
@@ -750,7 +769,7 @@ class StateStore:
                 self._catalog_rows(service, assets),
             )
 
-    def publish_catalog(self, service: str) -> None:
+    def publish_catalog(self, service: str, account: str) -> None:
         """Reconcile a complete listing atomically, retaining unchanged rows."""
         with self.transaction() as conn:
             conn.execute("""
@@ -775,6 +794,90 @@ class StateStore:
                      r.album, r.is_live_photo, r.live_video_size_bytes, r.live_video_checksum)
             """)
 
+            # Only prune learned hashes for this account after a complete listing.
+            conn.execute("""
+                DELETE FROM resource_hashes AS h
+                WHERE h.service=? AND h.account_key=? AND NOT EXISTS (
+                    SELECT 1 FROM remote_index r
+                    WHERE r.service=h.service AND r.remote_asset_id=h.remote_asset_id
+                      AND ((h.variant='file' AND h.fingerprint=r.checksum
+                            AND h.size_bytes=r.size_bytes)
+                        OR (h.variant='live_photo_video' AND h.fingerprint=r.live_video_checksum
+                            AND h.size_bytes=r.live_video_size_bytes))
+                )
+            """, (service, account))
+            conn.execute(
+                "INSERT OR REPLACE INTO catalog_state VALUES (?, ?, ?)",
+                (service, account, datetime.now(UTC).isoformat()),
+            )
+
+    def catalog_stamp(self, service: str, account: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT checked_at FROM catalog_state WHERE service=? AND account_key=?",
+                (service, account),
+            ).fetchone()
+            return row[0] if row else None
+
+    def catalog_revision(self, service: str) -> str:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT checked_at FROM catalog_state WHERE service=?", (service,)
+            ).fetchone()
+            return row[0] if row else ""
+
+    def catalog_count(self, service: str) -> int:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT COUNT(*) FROM remote_index WHERE service=?", (service,)
+            ).fetchone()[0]
+
+    def catalog_page(self, service: str, after: str, limit: int = 256) -> list[RemoteAsset]:
+        with self._lock:
+            rows = self._conn.execute("""
+                SELECT * FROM remote_index WHERE service=? AND remote_asset_id>?
+                ORDER BY remote_asset_id LIMIT ?
+            """, (service, after, limit)).fetchall()
+            return [self._row_to_remote(row) for row in rows]
+
+    def catalog_storage(self, service: str) -> dict[str, Any]:
+        """Report cloud metadata and its indexes separately from jobs and local file hashes."""
+        with self._lock:
+            count, checked = self._conn.execute("""
+                SELECT COUNT(*), (SELECT checked_at FROM catalog_state WHERE service=?)
+                FROM remote_index WHERE service=?
+            """, (service, service)).fetchone()
+            approximate = False
+            try:
+                size = self._conn.execute("""
+                    SELECT COALESCE(SUM(pgsize), 0) FROM dbstat
+                    WHERE name IN (SELECT name FROM sqlite_schema WHERE tbl_name IN
+                        ('remote_index', 'resource_hashes', 'catalog_state'))
+                """).fetchone()[0]
+            except sqlite3.OperationalError as exc:
+                if "dbstat" not in str(exc):
+                    raise
+                # Some Windows runtimes omit dbstat. Include UTF-8 bytes repeated in
+                # the PK and secondary indexes plus approximate record/key overhead.
+                approximate = True
+                size = self._conn.execute("""
+                    SELECT COALESCE(SUM(96 + 4*length(CAST(service AS BLOB))
+                        + 2*length(CAST(remote_asset_id AS BLOB))
+                        + 2*length(CAST(filename AS BLOB))
+                        + 2*length(CAST(COALESCE(checksum,'') AS BLOB))
+                        + length(CAST(COALESCE(created_at,'') || media_type ||
+                          COALESCE(album,'') || COALESCE(live_video_checksum,'') ||
+                          indexed_at AS BLOB))), 0) FROM remote_index
+                """).fetchone()[0]
+                size += self._conn.execute("""
+                    SELECT COALESCE(SUM(64 + length(CAST(
+                        service || account_key || remote_asset_id || variant || fingerprint ||
+                        sha256 || service || account_key || remote_asset_id || variant ||
+                        service || account_key || sha256 AS BLOB))), 0) FROM resource_hashes
+                """).fetchone()[0]
+            return {"catalog_bytes": size, "estimated": approximate,
+                    "objects": count, "checked_at": checked}
+
     def discard_catalog(self) -> None:
         with self.transaction() as conn:
             conn.execute("DROP TABLE IF EXISTS temp.incoming")
@@ -784,6 +887,7 @@ class StateStore:
     ) -> int:
         rows = self._catalog_rows(service, assets)
         with self.transaction() as conn:
+            conn.execute("DELETE FROM catalog_state WHERE service=?", (service,))
             if replace:
                 conn.execute("DELETE FROM remote_index WHERE service = ?", (service,))
             conn.executemany(
@@ -812,6 +916,7 @@ class StateStore:
 
     def clear_remote_index(self, service: str) -> None:
         with self.transaction() as conn:
+            conn.execute("DELETE FROM catalog_state WHERE service=?", (service,))
             conn.execute("DELETE FROM remote_index WHERE service = ?", (service,))
 
     def remote_hash_coverage(self, service: str, account_key: str | None) -> tuple[int, int]:
