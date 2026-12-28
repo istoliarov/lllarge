@@ -70,7 +70,6 @@ nav:
   - Исследование iCloud:
       - Проверка прямых зависимостей: research/dependencies.md
       - Транзитивные пакеты: research/transitive-dependencies.md
-      - Конкуренты lllarge: research/competitors.md
       - Ускорение загрузки и HTTP 503: research/upload-efficiency.md
       - Ограничения и протоколы: research/icloud-constraints.md
       - Анализ реального архива: research/sample-archive-analysis.md
