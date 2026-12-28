@@ -10,7 +10,8 @@ from lllarge.config import UserSettings
 from lllarge.engine import adaptive
 from lllarge.engine.events import EventBus
 from lllarge.engine.runner import TransferEngine
-from lllarge.errors import RateLimitError
+from lllarge.errors import RateLimitError, ServiceUnavailableError
+from lllarge.journal import Journal
 from lllarge.scanner.discovery import run_upload_dry_run
 
 
@@ -22,35 +23,98 @@ def control(monkeypatch):
 
 def test_growth_plateau_and_reprobe(control):
     assert control.limit == 2
-    for t, volume, expected in [(3, 100, 3), (6, 130, 4), (9, 132, 3), (12, 130, 3)]:
+    for t, volume, expected in [
+        (3, 30, 2), (9, 60, 2), (10, 10, 3), (20, 130, 4),
+        (30, 132, 4), (40, 130, 3), (50, 130, 3), (60, 130, 3), (70, 130, 4),
+    ]:
         control.record(volume)
         control.sample(t)
         assert control.limit == expected
-    control.record(1300)
-    control.sample(42)
-    assert control.limit == 4
     for i in range(1, 6):
         control.record(130 * 2**i)
-        control.sample(42 + 3*i)
+        control.sample(70 + 10*i)
     assert control.limit == adaptive.MAX_PARALLEL
 
 
-def test_recovery_speed_cap_and_pressure(control, monkeypatch):
-    control.record(3 * 1024**2)
-    control.sample(3, speed_mib=1)
+def test_single_weak_window_does_not_cancel_probe_or_lower_limit(control):
+    for t, volume, expected in [
+        (10, 100, 3), (20, 50, 3), (30, 120, 4), (40, 150, 5), (50, 200, 6),
+        (60, 250, 6), (70, 100, 6), (80, 240, 6), (90, 120, 6), (100, 125, 5),
+    ]:
+        control.record(volume)
+        control.sample(t)
+        assert control.limit == expected
+
+
+def test_healthy_floor_and_recovery_even_when_bandwidth_is_capped(control):
+    for i, volume in enumerate([100, 90, 90, 40, 40, 10, 10, 0, 100, 90, 90], 1):
+        control.record(volume)
+        control.sample(i * 10)
+        assert control.limit >= 2
     assert control.limit == 2
-    control.reduce(4, throttled=True, cooldown=15)
-    for t in (7, 10, 13, 16):
+    control.reduce(111, cooldown=12)
+    control.record(20 * 1024**2)
+    control.sample(122, 1)
+    assert control.limit == 1
+    control.sample(123, 1)
+    assert control.limit == 2
+    control.record(10 * 1024**2)
+    control.sample(133, 1)
+    assert control.limit == 2
+
+
+def test_recovery_speed_cap_and_pressure(control, monkeypatch):
+    control.record(10 * 1024**2)
+    control.sample(10, speed_mib=1)
+    assert control.limit == 2
+    control.reduce(11, throttled=True, cooldown=15)
+    for t in (14, 17, 21, 25):
         control.record(500)
         control.sample(t)
         assert control.limit == 1
-    control.record(500)
-    control.sample(19)
+    control.sample(26)
     assert control.limit == 2
+    control.record(500)
+    control.sample(36)
+    assert control.limit == 3
     monkeypatch.setattr(adaptive, "memory_pressure", lambda: True)
     control.record(1500)
-    control.sample(22)
-    assert control.limit == 1
+    control.sample(46)
+    assert control.limit == 2
+
+
+def test_reduction_journal_reasons_and_no_duplicates(app_paths, store, monkeypatch):
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    bus = EventBus(observer=journal.observe)
+    engine = TransferEngine(
+        store=store, backend=MockFaultInjectionBackend(), settings=UserSettings(), events=bus,
+    )
+    control = engine._adaptive
+    monkeypatch.setattr(adaptive, "memory_pressure", lambda: False)
+    start = time.monotonic()
+    for i, n in enumerate([100, 130, 130, 130, 60, 60], 1):
+        control.record(n)
+        control.sample(start + i * 10)
+    control.record(100)
+    control.sample(start + 70)
+    monkeypatch.setattr(adaptive, "memory_pressure", lambda: True)
+    control.sample(start + 80)
+    control.reduce(start + 81)
+    control.reduce(start + 82)
+    control.sample(start + 100)
+    engine.defer_requests(RateLimitError("private", retry_after=60))
+    control.sample(start + 200)
+    engine.defer_requests(ServiceUnavailableError("private", retry_after=120))
+    bus.publish("auto_reduced", {"reason": "private", "previous": 2, "limit": 1})
+    reloaded = Journal(app_paths, store, demo=True, recovered=0)
+    rows = [r for r in reloaded.snapshot()["items"] if r["category"] == "Авто"]
+    assert len(rows) == 6
+    assert "HTTP 503" in rows[0]["detail"] and "HTTP 429" in rows[1]["detail"]
+    for row, reason, limits in zip(rows, [
+        "недоступен", "частоту", "сети", "памяти", "30%", "8%",
+    ], ["2 → 1", "2 → 1", "2 → 1", "3 → 2", "3 → 2", "4 → 3"], strict=True):
+        assert reason in row["message"] and limits in row["detail"]
+    assert "private" not in (app_paths.logs_dir / "journal-demo.jsonl").read_text()
 
 
 async def test_global_auto_budget_and_live_manual_change(tmp_path, store):

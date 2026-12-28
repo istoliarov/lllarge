@@ -908,7 +908,8 @@
     font-variant-numeric: tabular-nums;
   }
   .jd-transfer-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .jd-transfer-rate { text-align: right; min-width: 6rem; }
+  .jd-transfer-rate { text-align: right; min-width: 6rem; white-space: nowrap; }
+  #jd-meta { font-variant-numeric: tabular-nums; }
   .jd-transfer .muted { overflow-wrap: anywhere; }
   .jd-transfer .m3-progress { grid-column: 1 / -1; height: .25rem; }
   .jd-transfer .m3-progress-bar { background: var(--md-sys-color-tertiary); }
@@ -1871,12 +1872,15 @@ osDarkMedia.addEventListener("change", () => {
   if (state.theme === "system") applyThemeAndScale();
 });
 
-function fmtBytes(b) {
+function fmtBytes(b, units = ["Б", "КБ", "МБ", "ГБ", "ТБ"]) {
   if (!b) return "0 Б";
-  const u = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
   let i = 0, v = b;
-  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
-  return v.toFixed(i >= 3 ? 2 : 1).replace(".", ",") + " " + u[i];
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return v.toFixed(i >= 3 ? 2 : 1).replace(".", ",") + " " + units[i];
+}
+
+function fmtRate(bps) {
+  return fmtBytes(bps, ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ"]) + "/с";
 }
 
 function escapeHtml(value) {
@@ -2347,7 +2351,7 @@ function renderTransfers(j, files) {
     name.textContent = name.title = f.filename;
     volume.textContent = total ? fmtBytes(done) + " из " + fmtBytes(total) + " · " + pct + "%" : fmtBytes(done);
     rate.textContent = pct === 100 ? (j.direction === "upload" ? "Ждём iCloud" : "Проверка")
-      : f.speed_bps ? fmtBytes(f.speed_bps) + "/с" : done ? "0 Б/с" : "Подготовка";
+      : f.speed_bps ? fmtRate(f.speed_bps) : done ? "0 Б/с" : "Подготовка";
     bar.hidden = pct === null;
     bar.setAttribute("aria-label", f.filename);
     bar.setAttribute("aria-valuenow", pct || 0);
@@ -2372,9 +2376,13 @@ function renderRuntime(j) {
     const meta = [];
     if (!awaiting || files.length) meta.push(j.direction === "upload" ? "Загрузка" : "Скачивание");
     if (awaiting) meta.push("Ждём подтверждения iCloud · " + rt.awaiting_confirmation);
-    if (rt.average_bps) meta.push("В среднем " + fmtBytes(rt.average_bps) + "/с");
+    if (rt.speed_bps != null) meta.push("Сейчас " + fmtRate(rt.speed_bps));
+    if (rt.average_bps) meta.push("В среднем " + fmtRate(rt.average_bps));
     jd("jd-meta").textContent = meta.join(" · ");
   }
+  jd("jd-meta").title = running
+    ? "Сейчас — общая скорость задачи за последние 5 секунд. В среднем — с запуска или возобновления, включая ожидание."
+    : "";
   const remaining = Math.max(0, j.total_items - j.skipped_items - j.completed_items - j.failed_items);
   jd("jd-remaining").textContent = j.status === "cancelled" ? "" : remaining ? `Осталось ${remaining}` : jdFiles(j.total_items);
   if (running && rt.auto_concurrency && rt.transfer_limit) {

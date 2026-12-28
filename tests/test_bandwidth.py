@@ -9,6 +9,7 @@ import requests
 from lllarge.backends.bandwidth import BandwidthLimiter
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.upload_stream import UPLOAD_BLOCK
+from lllarge.engine.progress import TransferProgress
 
 
 def test_workers_share_one_byte_budget():
@@ -33,6 +34,13 @@ async def test_paced_upload_stream_and_callbacks(tmp_path: Path, monkeypatch):
     chunks = []
     progress = []
     reserved = []
+    rates = TransferProgress(0)
+    rates.begin(1, source.name, len(payload), 0)
+
+    def observe(done, total):
+        progress.append(done)
+        # Virtual connection at 0.5 MiB/s, including the duplicate final callback.
+        rates.update(1, done, total, 0, sum(reserved) / 524288)
 
     class Sink(requests.adapters.BaseAdapter):
         def send(self, request, **kwargs):
@@ -63,13 +71,14 @@ async def test_paced_upload_stream_and_callbacks(tmp_path: Path, monkeypatch):
             photos=SimpleNamespace(session=session, upload=upload),
         )
         monkeypatch.setattr(backend.bandwidth, "wait", reserved.append)
-        result = await backend.upload_file(
-            source, on_progress=lambda done, _: progress.append(done)
-        )
+        result = await backend.upload_file(source, on_progress=observe)
     assert result.remote_size_bytes == len(payload)
     assert sent.digest() == hashlib.sha256(payload).digest()
     assert reserved == chunks == [UPLOAD_BLOCK] * 4 + [5]
     assert progress[0] == 0 and progress[1] == UPLOAD_BLOCK and progress[-1] == len(payload)
+    sample = rates.snapshot(len(payload) / 524288)
+    assert sample["speed_bps"] == sample["average_bps"] == 524288
+    assert sample["transfers"][0]["speed_bps"] == 524288
     assert source.read_bytes() == payload
 
 

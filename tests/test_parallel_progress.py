@@ -23,12 +23,42 @@ def test_rates_count_only_new_bytes_and_expire():
     assert progress.update(10, 5000, 10000, 4000, 1) == 0
     assert progress.update(11, 3000, 20000, 0, 1) == 3000
     sample = progress.snapshot(2)
-    assert sample["average_bps"] == 2000
+    assert sample["speed_bps"] == sample["average_bps"] == 2000
     assert [f["speed_bps"] for f in sample["transfers"]] == [500, 1500]
     assert all(f["speed_bps"] == 0 for f in progress.snapshot(7)["transfers"])
     progress.finish(10)
     progress.begin(10, "same.mov", 10000, 8)
     assert progress.snapshot(8)["transfers"][1]["bytes_done"] == 0
+
+
+def test_continuous_upload_rate_across_rolling_window_boundary():
+    progress = TransferProgress(0)
+    progress.begin(1, "stream.mov", 20 * 1024**2, 0)
+    for chunk in range(1, 201):
+        now = chunk / 16
+        progress.update(1, chunk * 65536, 20 * 1024**2, 0, now)
+        sample = progress.snapshot(now)
+        assert sample["speed_bps"] == sample["average_bps"] == 1024**2
+        assert sample["transfers"][0]["speed_bps"] == 1024**2
+
+
+def test_job_speed_retains_finished_files_and_decays_during_confirmation():
+    progress = TransferProgress(0)
+    progress.begin(1, "still.heic", 512, 0)
+    progress.update(1, 512, 512, 0, 0.5)
+    progress.finish(1)
+    sample = progress.snapshot(0.5)
+    assert not sample["transfers"]
+    assert sample["speed_bps"] == sample["average_bps"] == 1024
+    # The already uploaded still is part of the visible pair but isn't sent twice.
+    progress.begin(1, "pair", 2560, 1)
+    progress.update(1, 512, 2560, 512, 1)
+    progress.update(1, 2560, 2560, 512, 2)
+    progress.update(1, 2560, 2560, 512, 2.1)
+    progress.finish(1)
+    assert progress.snapshot(5)["speed_bps"] == 512
+    assert progress.snapshot(6)["speed_bps"] == 409.6
+    assert progress.snapshot(8) == {"transfers": [], "speed_bps": 0, "average_bps": 320}
 
 
 async def test_paused_outage_timer_survives_restart(tmp_path):
@@ -101,11 +131,13 @@ async def test_parallel_sse_files_have_distinct_ids_and_drain(tmp_path, store):
     try:
         async with asyncio.timeout(6):
             while True:
-                transfers = (await snapshots.get())["transfers"]
+                runtime = await snapshots.get()
+                transfers = runtime["transfers"]
                 if sorted(t["bytes_done"] for t in transfers) == [30, 60]:
                     break
             assert len({row["item_id"] for row in transfers}) == 2
             assert all(row["speed_bps"] > 0 for row in transfers)
+            assert runtime["speed_bps"] > max(row["speed_bps"] for row in transfers)
             remaining = next(t for t in transfers if t["bytes_done"] == 60)
             gates[1].set()
             while len(active := (await snapshots.get())["transfers"]) != 1:

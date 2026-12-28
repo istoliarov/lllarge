@@ -30,8 +30,20 @@ _STAGES = {
 _START = "Версия {}.{}.{} · SQLite с WAL и SHM при запуске {:,} Б · Возвращено в очередь {}"
 _PLAN = "Найдено {} · К копированию {} ({:,} Б) · Пар Live Photos {} · Макс. размер {:,} Б"
 _JOB = "Скопировано {} из {} ({:,} Б) · Пропущено {} · Ошибок {}"
+_AUTO_REASONS = {
+    "plateau": ("info", "Дополнительная передача не дала прироста 8% за два замера подряд"),
+    "slow": ("info", "Общая скорость ниже прежней более чем на 30% два замера подряд"),
+    "memory": ("warning", "Мало свободной оперативной памяти"),
+    "network": ("warning", "Временная ошибка сети"),
+    "throttle": ("warning", "iCloud ограничил частоту запросов"),
+    "unavailable": ("warning", "Сервис iCloud временно недоступен"),
+}
 # Only these constants and validated integers may reach the file or the UI.
 _EVENTS = {
+    **{
+        "auto_" + reason: (level, "Авто", message, "Лимит одновременных передач · {} → {}")
+        for reason, (level, message) in _AUTO_REASONS.items()
+    },
     "start": ("info", "Приложение", "Приложение запущено", "iCloud Photos · " + _START),
     "demo": ("info", "Приложение", "Приложение запущено в деморежиме", _START),
     "auth": ("info", "Аккаунт", "Вход выполнен", "Веб-доступ подтверждён"),
@@ -238,7 +250,13 @@ class Journal:
             self._account_state = kind
 
     def observe(self, event: str, data: dict[str, Any]) -> None:
-        if event == "upload_stage":
+        if event == "auto_reduced":
+            reason = data.get("reason")
+            if type(reason) is str and reason in _AUTO_REASONS:
+                self.record(
+                    "auto_" + reason, data["previous"], data["limit"], http=data.get("http_status")
+                )
+        elif event == "upload_stage":
             stage = data.get("stage")
             if type(stage) is str and stage in self._stages:
                 with self._lock:

@@ -161,14 +161,28 @@ class TransferEngine:
         remaining = until - time.time()
         self._unavailable_streak = int(remaining > 0 and self._throttle_status == 503)
         self._rate_limited_until = now + remaining if remaining > 0 else 0.0
-        self._adaptive = AdaptiveLimit(now)
-        if remaining > 0 and settings.concurrency == "auto":
-            self._adaptive.reduce(now, cooldown=remaining + 10, throttled=True)
+        self._adaptive = self._new_adaptive(now)
         self._inflight = 0
         self._confirming: dict[int, str] = {}
         self._capacity_changed = asyncio.Event()
         if isinstance(self.backend, ManagedUploadBackend):
             self.backend.configure_requests(self.service_wait, self._observe_request)
+
+    def _new_adaptive(self, now: float) -> AdaptiveLimit:
+        control = AdaptiveLimit(now, self._report_decrease)
+        if self.settings.concurrency == "auto" and (
+            now < self._rate_limited_until or self._unavailable_streak
+        ):
+            control.reduce(
+                now, cooldown=max(0, self._rate_limited_until - now) + 10,
+                throttled=True, http=self._throttle_status,
+            )
+        return control
+
+    def _report_decrease(self, reason: str, old: int, new: int, http: int | None) -> None:
+        self.events.publish("auto_reduced", {
+            "reason": reason, "previous": old, "limit": new, "http_status": http,
+        })
 
     def _observe_request(
         self, stage: str, seconds: float, status: int | None, waited: float,
@@ -179,10 +193,11 @@ class TransferEngine:
         })
 
     def update_settings(self, settings: UserSettings) -> None:
-        if settings.concurrency != self.settings.concurrency:
-            self._adaptive = AdaptiveLimit(time.monotonic())
-            self._capacity_changed.set()
+        changed = settings.concurrency != self.settings.concurrency
         self.settings = settings
+        if changed:
+            self._adaptive = self._new_adaptive(time.monotonic())
+            self._capacity_changed.set()
         self.backend.bandwidth.configure(settings.speed_limit_mbps)
         self._sleep_guard.enabled = settings.prevent_sleep
         if not settings.prevent_sleep:
@@ -200,7 +215,7 @@ class TransferEngine:
             if stats["transfers"]:
                 first = stats["transfers"][0]
                 stats.update(current_file=first["filename"], current_file_bytes=first["bytes_done"],
-                             current_file_total=first["total_bytes"], speed_bps=first["speed_bps"])
+                             current_file_total=first["total_bytes"])
             auto = self.settings.concurrency == "auto"
             stats["auto_concurrency"] = auto
             stats["transfer_limit"] = self._adaptive.limit if auto else self.settings.concurrency
@@ -255,7 +270,7 @@ class TransferEngine:
             )
         delay = self._rate_limited_until - now
         if self.settings.concurrency == "auto":
-            self._adaptive.reduce(now, cooldown=delay + 10, throttled=True)
+            self._adaptive.reduce(now, cooldown=delay + 10, throttled=True, http=exc.http_status)
         return delay
 
     async def _validate_account(self, job_id: str) -> None:
@@ -287,8 +302,8 @@ class TransferEngine:
         if job.status not in ("ready", "paused", "paused_auth", "completed"):
             raise ValueError("Эту задачу сейчас нельзя запустить.")
 
-        if not self.has_running_jobs() and time.monotonic() >= self._rate_limited_until:
-            self._adaptive = AdaptiveLimit(time.monotonic())
+        if not self.has_running_jobs() and not self.service_wait() and not self._unavailable_streak:
+            self._adaptive = self._new_adaptive(time.monotonic())
         stop_ev = asyncio.Event()
         self._stop_flags[job_id] = stop_ev
         self._cancel_flags[job_id] = False
@@ -456,7 +471,8 @@ class TransferEngine:
                 # No await between checking capacity, claiming a row and reserving a slot.
                 mode = self.settings.concurrency
                 if mode == "auto":
-                    self._adaptive.sample(time.monotonic(), self.settings.speed_limit_mbps)
+                    if not self._unavailable_streak:
+                        self._adaptive.sample(time.monotonic(), self.settings.speed_limit_mbps)
                     senders = self._inflight - len(self._confirming)
                     full = senders >= self._adaptive.limit or self._inflight >= MAX_AUTO_INFLIGHT
                 else:
@@ -572,8 +588,6 @@ class TransferEngine:
             if done == last_done or (done != total and now - last_report < 0.2):
                 return
             last_report, last_done = now, done
-            elapsed = max(0.001, now - t0)
-            speed = max(0, done - offset) / elapsed
             self.events.publish(
                 "item_progress",
                 {
@@ -582,7 +596,7 @@ class TransferEngine:
                     "filename": item.filename,
                     "bytes_done": done,
                     "total_bytes": total,
-                    "speed_bps": round(speed, 1),
+                    "speed_bps": progress.file_speed(item.id, now),
                 },
             )
 
@@ -666,7 +680,9 @@ class TransferEngine:
             else:
                 delay = self._compute_backoff(attempt_no, retry_after=exc.retry_after)
                 if self.settings.concurrency == "auto":
-                    self._adaptive.reduce(time.monotonic(), cooldown=delay + 10, throttled=False)
+                    self._adaptive.reduce(
+                        time.monotonic(), cooldown=delay + 10, http=exc.http_status,
+                    )
             self.store.record_attempt(
                 item_id=item.id,
                 attempt_no=attempt_no,

@@ -3,9 +3,11 @@
 import ctypes
 import os
 import threading
+from collections.abc import Callable
 
+MIN_PARALLEL = 2
 MAX_PARALLEL = 6  # Local safety ceiling, not an Apple API quota.
-WINDOW = 3.0
+WINDOW = 10.0
 
 
 def memory_pressure() -> bool:
@@ -28,13 +30,17 @@ def memory_pressure() -> bool:
 class AdaptiveLimit:
     """Compare aggregate bytes per second before and after a one-slot probe."""
 
-    def __init__(self, now: float):
-        self.limit = 2
+    def __init__(
+        self, now: float, on_decrease: Callable[[str, int, int, int | None], None] | None = None,
+    ):
+        self.limit = MIN_PARALLEL
+        self._on_decrease = on_decrease
         self.rate = 0.0
         self._start = now
         self._lock = threading.Lock()
         self._bytes = 0
         self._baseline = 0.0
+        self._weak_window = False
         self._probe_after = now
 
     def record(self, delta: int) -> None:
@@ -48,35 +54,68 @@ class AdaptiveLimit:
             count, self._bytes = self._bytes, 0
         return count
 
-    def reduce(self, now: float, *, cooldown: float = 10.0, throttled: bool = False) -> None:
-        self.limit = 1 if throttled else max(1, self.limit // 2)
-        self._probe_after = max(self._probe_after, now + cooldown)
+    def _lower(self, limit: int, reason: str, http: int | None = None) -> None:
+        if limit < self.limit:
+            previous, self.limit = self.limit, limit
+            if self._on_decrease:
+                self._on_decrease(reason, previous, limit, http)
+
+    def reduce(
+        self, now: float, *, cooldown: float = 10.0, throttled: bool = False,
+        http: int | None = None,
+    ) -> None:
+        # Only an explicit transport failure may go below the healthy floor.
+        previous = self.limit
+        if throttled:
+            self._lower(1, "unavailable" if http == 503 else "throttle", http)
+        else:
+            self._lower(max(1, self.limit // 2), "network", http)
+        # A pause between throughput probes must not prolong error recovery.
+        self._probe_after = (
+            max(self._probe_after, now + cooldown) if previous < MIN_PARALLEL else now + cooldown
+        )
         self._baseline = self.rate = 0.0
+        self._weak_window = False
         self._take(now)
 
     def sample(self, now: float, speed_mib: float | None = None) -> None:
+        # Restoring the floor isn't a throughput probe. Even a capped connection
+        # must be able to leave single-transfer recovery.
+        if self.limit < MIN_PARALLEL:
+            if now >= self._probe_after:
+                self.limit = MIN_PARALLEL
+                self._take(now)
+            return
         elapsed = now - self._start
         if elapsed < WINDOW:
             return
-        if memory_pressure():
-            self.reduce(now)
-            return
         rate = self._take(now) / elapsed
-        previous, self.rate = self.rate, rate
+        if memory_pressure():
+            self._lower(MIN_PARALLEL, "memory")
+            self._baseline = self.rate = 0.0
+            self._weak_window = False
+            return
         if not rate:
-            self._baseline = 0.0
+            self._baseline = self.rate = 0.0
+            self._weak_window = False
             return
-        if self._baseline:
-            # Keep the new slot only for a measurable gain. Avoid oscillation on noise.
-            baseline, self._baseline = self._baseline, 0.0
-            if rate < baseline * 1.08:
-                self.limit -= 1
-                self._probe_after = now + 30
+        # Compare both windows with the SAME reference. One brief dip during
+        # registration or a transition between a photo and a video is harmless.
+        probing = bool(self._baseline)
+        threshold = self._baseline * 1.08 if probing else self.rate * 0.70
+        if rate < threshold:
+            if not self._weak_window:
+                self._weak_window = True
                 return
-        elif previous and rate < previous * 0.70 and self.limit > 1:
-            self.limit -= 1
-            self._probe_after = now + 10
+            self._lower(max(MIN_PARALLEL, self.limit - 1), "plateau" if probing else "slow")
+            self._probe_after = now + (30 if probing else 10)
+            self._weak_window = False
+            self._baseline = 0.0
+            self.rate = rate
             return
+        self._weak_window = False
+        self._baseline = 0.0
+        self.rate = rate
         if speed_mib and rate >= speed_mib * 1024**2 * 0.92:
             return
         if now >= self._probe_after and self.limit < MAX_PARALLEL:
