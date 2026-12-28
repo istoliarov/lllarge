@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     updated_at      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS upload_baseline (
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    remote_id TEXT NOT NULL,
+    PRIMARY KEY(job_id, remote_id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS items (
     id                      INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id                  TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -177,10 +182,12 @@ class StateStore:
             # Additive migrations also run on databases created by earlier binaries.
             additions = {
                 "transfer_throttles": {"http_status": "INTEGER"},
+                "jobs": {"closed_at": "TEXT", "audit": "TEXT", "baseline_ready": "INTEGER"},
                 "items": {
                     "companion_remote_asset_id": "TEXT",
                     "remote_fingerprint": "TEXT",
                     "upload_uncertain": "INTEGER NOT NULL DEFAULT 0",
+                    "audit_status": "TEXT",
                     "pending_master_id": "TEXT",
                     "pending_asset_id": "TEXT",
                 },
@@ -305,7 +312,13 @@ class StateStore:
                 ) AS transfer_bytes,
                 COALESCE(
                     SUM(CASE WHEN status = 'completed' THEN total_size_bytes ELSE 0 END), 0
-                ) AS transferred_bytes
+                ) AS transferred_bytes,
+                -- A registered original needs confirmation only. A Live Photo
+                -- still can also have a video that has yet to be sent.
+                SUM(CASE WHEN status IN ('queued','in_progress','verifying','retry_wait')
+                    AND (pending_asset_id IS NULL
+                         OR (item_kind = 'live_photo_pair' AND remote_asset_id IS NULL))
+                    THEN total_size_bytes ELSE 0 END) AS queued_bytes
             FROM items
             WHERE job_id = ?
             """,
@@ -319,6 +332,7 @@ class StateStore:
             target_root=row["target_root"],
             status=row["status"],
             config_json=row["config_json"],
+            audit=json.loads(row["audit"]) if row["audit"] else None,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             total_items=int(stats["total_items"] or 0),
@@ -329,14 +343,34 @@ class StateStore:
             total_bytes=int(stats["total_bytes"] or 0),
             transfer_bytes=int(stats["transfer_bytes"] or 0),
             transferred_bytes=int(stats["transferred_bytes"] or 0),
+            queued_bytes=int(stats["queued_bytes"] or 0),
         )
 
     def get_job(self, job_id: str) -> JobRecord | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            row = self._conn.execute(
+                "SELECT * FROM jobs WHERE id = ? AND closed_at IS NULL", (job_id,)
+            ).fetchone()
             if row is None:
                 return None
             return self._hydrate_job(row, self._conn)
+
+    def close_job(self, job_id: str) -> None:
+        """Hide a finished job, keeping prior uploads and unresolved writes for future scans."""
+        with self.transaction() as conn:
+            changed = conn.execute(
+                """UPDATE jobs SET closed_at = ?
+                   WHERE id = ? AND closed_at IS NULL AND status IN ('completed', 'cancelled')""",
+                (utc_now_iso(), job_id),
+            )
+            if changed.rowcount:
+                conn.execute("DELETE FROM upload_baseline WHERE job_id=?", (job_id,))
+            if not changed.rowcount:
+                if not conn.execute(
+                    "SELECT 1 FROM jobs WHERE id = ? AND closed_at IS NULL", (job_id,)
+                ).fetchone():
+                    raise KeyError(job_id)
+                raise ValueError("Сначала завершите или отмените задачу.")
 
     def list_jobs(self, limit: int = 50) -> list[JobRecord]:
         """Keep unconfirmed UI previews out of the job list, except for scan errors."""
@@ -344,9 +378,11 @@ class StateStore:
             rows = self._conn.execute(
                 """
                 SELECT * FROM jobs
-                WHERE status NOT IN ('scanning', 'ready')
-                   OR COALESCE(json_extract(config_json, '$.preview'), 0) = 0
-                   OR EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id AND status = 'failed')
+                WHERE closed_at IS NULL AND (
+                    status NOT IN ('scanning', 'ready')
+                    OR COALESCE(json_extract(config_json, '$.preview'), 0) = 0
+                    OR EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id AND status = 'failed')
+                )
                 ORDER BY created_at DESC, rowid DESC LIMIT ?
                 """,
                 (limit,),
@@ -437,6 +473,48 @@ class StateStore:
                 (master_id, asset_id, item_id),
             )
 
+    def update_plan_matches(self, changes: list[tuple[str, int]]) -> None:
+        with self.transaction() as conn:
+            conn.executemany(
+                """UPDATE items SET remote_asset_id=?, status='skipped',
+                   skip_reason='already_in_icloud', duplicate_of_path=NULL
+                   WHERE id=? AND upload_uncertain=0 AND pending_asset_id IS NULL
+                   AND status IN ('queued','retry_wait')
+                """, changes,
+            )
+
+    def prepare_audit(self, job: JobRecord, account: str, *, capture: bool) -> None:
+        """Keep only IDs, never a second copy of the catalog. Preserve them across pauses."""
+        with self.transaction() as conn:
+            if not self.catalog_stamp(job.service, account):
+                raise ValueError("Каталог аккаунта изменился.")
+            if capture and conn.execute(
+                "UPDATE jobs SET baseline_ready=1 WHERE id=? AND baseline_ready IS NULL",
+                (job.id,),
+            ).rowcount:
+                conn.execute(
+                    "INSERT INTO upload_baseline SELECT ?, remote_asset_id FROM remote_index "
+                    "WHERE service=?", (job.id, job.service),
+                )
+            conn.execute("UPDATE jobs SET audit=NULL WHERE id=?", (job.id,))
+
+    def baseline(self, job_id: str) -> set[str] | None:
+        with self._lock:
+            if not self._conn.execute(
+                "SELECT baseline_ready FROM jobs WHERE id=?", (job_id,)
+            ).fetchone()[0]:
+                return None
+            return {r[0] for r in self._conn.execute(
+                "SELECT remote_id FROM upload_baseline WHERE job_id=?", (job_id,)
+            )}
+
+    def save_audit(
+        self, job_id: str, counts: dict[str, int], results: list[tuple[str, int]],
+    ) -> None:
+        with self.transaction() as conn:
+            conn.executemany("UPDATE items SET audit_status=? WHERE id=?", results)
+            conn.execute("UPDATE jobs SET audit=? WHERE id=?", (json.dumps(counts), job_id))
+
     def mark_upload_uncertain(self, item_id: int) -> None:
         with self.transaction() as conn:
             conn.execute("UPDATE items SET upload_uncertain = 1 WHERE id = ?", (item_id,))
@@ -450,7 +528,8 @@ class StateStore:
                    retry_count = 0, next_retry_at = NULL, last_error_code = NULL,
                    last_error_user_message = NULL,
                    last_error_message = NULL, updated_at = ?
-                   WHERE id = ? AND item_kind = 'live_photo_pair' AND status = 'in_progress'
+                   WHERE id = ? AND item_kind = 'live_photo_pair'
+                   AND status IN ('in_progress', 'verifying')
                    AND remote_asset_id IS NULL
                    AND (pending_asset_id IS NULL OR pending_asset_id = ?)
                 """,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 import time
 from collections import deque
 from contextlib import suppress
@@ -19,6 +20,7 @@ from lllarge.db.store import StateStore
 from lllarge.models import DryRunSummary
 
 _LIMIT = 200
+_STALE_TEMP_SECONDS = 24 * 60 * 60
 _STAGES = {
     "reserve": "Получение адреса",
     "bytes": "Отправка данных",
@@ -65,6 +67,13 @@ _EVENTS = {
     "auth_error": ("error", "Аккаунт", "Не удалось войти", ""),
     "auth_expired": ("warning", "Аккаунт", "Для продолжения нужен повторный вход", ""),
     "index": ("info", "Каталог", "Каталог обновлён", "Объектов в каталоге {}"),
+    "auto_growth": ("info", "Авто", "Увеличен лимит передач", "Одновременно до {}"),
+    "manual": ("info", "Копирование", "Выбран ручной режим", "Одновременно до {}"),
+    "automatic": ("info", "Копирование", "Включён автоматический режим", ""),
+    "pending": ("warning", "Копирование", "Ожидает итоговой сверки", "Файл №{}"),
+    "audit": ("info", "Каталог", "Итоговая сверка",
+              "Подтверждено {} · Не найдено {} · Отличаются {} · Без хеша {} · "
+              "Спорных {} · Новых копий {}"),
     "index_error": ("error", "Каталог", "Не удалось обновить каталог", ""),
     "warm_error": ("warning", "Каталог", "Не удалось обновить каталог в фоне", ""),
     "empty_index": ("info", "Каталог", "Каталог пуст", "В каталоге нет объектов для сравнения"),
@@ -153,9 +162,11 @@ def _delay_field(value: Any) -> int:
 
 
 def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
-    index, service, status, nested, code, header, body, starts, gap = counts
+    index, service, status, nested, code, header, body, starts, gap = counts[:9]
+    if len(counts) not in (9, 13):
+        raise ValueError
     if (index >= len(_ENDPOINTS) or service >= len(_SERVICES) or code >= len(_CODES)
-            or status not in (421, 429, 503) or (nested and not 100 <= nested <= 599)):
+            or status not in (409, 421, 429, 503) or (nested and not 100 <= nested <= 599)):
         raise ValueError
     endpoint = tuple(_ENDPOINTS.values())[index]
     message = f"{endpoint} · код {status}"
@@ -167,9 +178,14 @@ def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
     for label, delay in (("Retry-After", header), ("retryAfter в ответе", body)):
         if delay:
             fields.append(f"{label} {(delay - 1) / 1000:g} с")
-    if not header and not body:
+    if status != 409 and not header and not body:
         fields.append("Сервер не указал время ожидания")
     fields.append(f"Запросов к сервису за 1 с при старте · {starts}")
+    if len(counts) == 13:
+        serial, ten, minute, five = counts[9:]
+        if serial:
+            fields.append(f"Файл №{serial}")
+        fields.append(f"За 10 / 60 / 300 с · {ten} / {minute} / {five}")
     if gap:
         fields.append(f"Новый интервал · {gap} мс")
     return message, " · ".join(fields)
@@ -210,19 +226,43 @@ class Journal:
     def __init__(self, paths: AppPaths, store: StateStore, *, demo: bool, recovered: int) -> None:
         self._store = store
         self._path = paths.logs_dir / ("journal-demo.jsonl" if demo else "journal.jsonl")
+        self._temp_prefix = f".lllarge-{self._path.name}-"
         self._rows: deque[list[Any]] = deque(maxlen=_LIMIT)
         self._stages = {stage: _StageStats() for stage in _STAGES}
         self._peaks = dict.fromkeys(_SERVICES, 0)
+        self._windows = {name: (0, 0, 0) for name in _SERVICES}
+        self._scans = dict.fromkeys(("plan", "resume", "final", "background", "manual"), 0)
+        self._files: dict[int, int] = {}
+        self._serial = 0
+        self._started = time.monotonic()
+        self._confirmed: deque[tuple[int, int]] = deque(maxlen=901)
+        self._hashed = self._retry_bytes = self._recovery_ms = 0
+        self._outage: float | None = None
         self._lock = RLock()
         self._recent: dict[str, float] = {}
         self._account_state = ""
         self._persisted = False
+        with suppress(OSError):
+            self._clean_stale_temps()
         with suppress(OSError):
             if self._path.is_file() and not self._path.is_symlink():
                 self._load()
         with suppress(OSError, ValueError):
             version = [int(part) for part in __version__.split(".")]
             self.record("demo" if demo else "start", *version, paths.db_size_bytes(), recovered)
+
+    def _clean_stale_temps(self) -> None:
+        # An interrupted atomic replace can leave a snapshot behind. Allow
+        # other instances to finish, and never guess who owns legacy tmp* files.
+        directory = self._path.parent
+        if directory.is_symlink() or directory.is_junction():
+            return
+        cutoff = time.time() - _STALE_TEMP_SECONDS
+        for path in directory.glob(f"{self._temp_prefix}????????.tmp"):
+            with suppress(OSError):
+                info = path.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                    path.unlink()
 
     def _load(self) -> None:
         with self._path.open("rb") as stream:
@@ -238,7 +278,10 @@ class Journal:
         # complete snapshot. No database, raw log or user file is opened here.
         if self._path.is_symlink():
             raise OSError
-        tmp = NamedTemporaryFile(dir=self._path.parent, mode="w", encoding="ascii", delete=False)
+        tmp = NamedTemporaryFile(
+            dir=self._path.parent, prefix=self._temp_prefix, suffix=".tmp",
+            mode="w", encoding="ascii", delete=False,
+        )
         try:
             with tmp:
                 for row in self._rows:
@@ -267,6 +310,17 @@ class Journal:
                     if stats.count or stats.deferred
                 ],
                 "service_peaks": dict(self._peaks),
+                "peaks_10_60_300s": dict(self._windows),
+                "full_scans": dict(self._scans),
+                "catalog_hashed_bytes": self._hashed,
+                "retried_bytes": self._retry_bytes,
+                "last_recovery_ms": self._recovery_ms,
+                "confirmed_bytes_per_sec": {
+                    str(window): round(
+                        sum(size for t, size in self._confirmed if t > time.monotonic() - window)
+                        / max(1, min(window, time.monotonic() - self._started))
+                    ) for window in (60, 300, 900)
+                },
             }
 
     def plan(self, summary: DryRunSummary) -> None:
@@ -308,8 +362,49 @@ class Journal:
                 self.record(kind)
             self._account_state = kind
 
+    def _number(self, data: dict) -> int:
+        item = data.get("item_id")
+        if type(item) is not int or item <= 0:
+            return 0
+        if item not in self._files:
+            self._serial += 1
+            if len(self._files) >= 2048:
+                del self._files[next(iter(self._files))]
+            self._files[item] = self._serial
+        return self._files[item]
+
     def observe(self, event: str, data: dict[str, Any]) -> None:
-        if event == "auto_reduced":
+        if event in ("item_completed", "retry_bytes", "catalog_hashed"):
+            amount = data.get("confirmed_bytes" if event == "item_completed" else "bytes")
+            if type(amount) is not int or not 0 <= amount < 2**63:
+                return
+            with self._lock:
+                if event == "retry_bytes":
+                    self._retry_bytes += amount
+                elif event == "catalog_hashed":
+                    self._hashed += amount
+                else:
+                    now = int(time.monotonic())
+                    if self._confirmed and self._confirmed[-1][0] == now:
+                        amount += self._confirmed.pop()[1]
+                    self._confirmed.append((now, amount))
+        elif event == "catalog_scan" and data.get("reason") in self._scans:
+            self._scans[data["reason"]] += 1
+        elif event == "auto_growth":
+            self.record(event, data["limit"])
+        elif event == "transfer_mode":
+            if data.get("mode") == "auto":
+                self.record("automatic")
+            else:
+                self.record("manual", data["mode"])
+        elif event == "audit_pending":
+            with self._lock:
+                self.record("pending", self._number(data), http=data.get("http_status"))
+        elif event == "audit_result":
+            self.record("audit", *(data.get(k, 0) for k in (
+                "verified", "missing", "different", "unknown", "unresolved", "copies"
+            )))
+        elif event == "auto_reduced":
             reason = data.get("reason")
             if type(reason) is str and reason in _AUTO_REASONS:
                 self.record(
@@ -330,8 +425,17 @@ class Journal:
                             or type(starts) is not int or not 0 <= starts < 2**31):
                         return
                     self._peaks[service] = max(self._peaks[service], starts)
-                    status = data.get("status")
-                    if status in (421, 429, 503):
+                    windows = data.get("windows", (0, 0, 0))
+                    if (type(windows) is not tuple or len(windows) != 3
+                            or any(type(n) is not int or not 0 <= n < 2**31 for n in windows)):
+                        return
+                    self._windows[service] = tuple(map(max, self._windows[service], windows))
+                    status = data.get("status") or data.get("http_status")
+                    if status not in (421, 429, 503) and data.get("response_status") == 409:
+                        status = 409
+                    if status == 503 and self._outage is None:
+                        self._outage = time.monotonic()
+                    if status in (409, 421, 429, 503):
                         code = data.get("server_code")
                         self.record(
                             "request_limit", tuple(_ENDPOINTS).index(stage),
@@ -339,6 +443,7 @@ class Journal:
                             _CODES.index(code) if code in _CODES else 0,
                             _delay_field(data.get("header_after")),
                             _delay_field(data.get("body_after")), starts, data.get("gap_ms", 0),
+                            self._number(data), *windows,
                             http=data.get("http_status"),
                         )
         elif event == "job_status":
@@ -366,6 +471,9 @@ class Journal:
             self.record("warm_error" if data.get("background") else "index_error",
                         http=data.get("http_status"))
         elif event in ("item_failed", "network_offline", "network_online"):
+            if event == "network_online" and self._outage is not None:
+                self._recovery_ms = round(1000 * (time.monotonic() - self._outage))
+                self._outage = None
             if event == "network_offline" and data.get("http_status") == 503:
                 event = "confirmation_wait" if data.get("confirming") is True else "service_wait"
             # Bound disk writes even if every file in a large

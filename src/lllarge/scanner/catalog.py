@@ -20,6 +20,9 @@ class UploadCatalog:
     unknown: set[int] = field(default_factory=set)
     total: int = 0
     missing: int = 0
+    stamp: str | None = None
+    hashed_bytes: int = 0
+    temporary: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def uncertain(self, size: int) -> bool:
         # A missing remote size cannot exclude any local file.
@@ -74,6 +77,9 @@ async def refresh_catalog(
                     await asyncio.to_thread(
                         store.cache_verified_hash, service, account, part, variant, digest
                     )
+                    if not part.checksum:
+                        catalog.temporary[asset.remote_asset_id, variant] = digest
+                    catalog.hashed_bytes += size
                     verified += 1
                 if not digest or not size:
                     missing.add(asset.remote_asset_id)

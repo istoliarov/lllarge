@@ -900,6 +900,8 @@
   .jd-stats { align-items: baseline; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .jd-stats strong { font-size: 1.7rem; margin-right: 0.75rem; letter-spacing: -0.03em; font-weight: 600; }
   .jd-detail .m3-progress { height: 0.56rem; margin-top: 0.6rem; }
+  #jd-eta { display: flex; align-items: center; gap: .45rem; margin-top: .75rem; font-size: .875rem; font-variant-numeric: tabular-nums; }
+  #jd-eta svg { width: 1rem; height: 1rem; }
   .jd-activity { font-size: 0.875rem; margin-top: 0.75rem; overflow-wrap: anywhere; }
   #jd-transfers { display: grid; gap: .85rem; margin-top: 1.1rem; }
   .jd-transfer {
@@ -961,6 +963,10 @@
     gap: 0.75rem;
   }
   .confirm-box.open { display: flex; }
+  #jd-close-box {
+    background: var(--md-sys-color-surface-container-low);
+    color: var(--md-sys-color-on-surface);
+  }
 
   /* Tables */
   .table-wrap {
@@ -1045,12 +1051,18 @@
   #dl-list input { flex: none; width: 1.1rem; height: 1.1rem; cursor: pointer; }
   #dl-pages:not(:empty) { display: flex; align-items: center; gap: .8rem; justify-content: center; padding-block: .7rem; font-size: .85rem; }
   #dl-info { display: block; margin-bottom: .3rem; font-weight: 500; }
-  #confirm-download, #confirm-update {
+  #confirm-download, #confirm-update, #duplicate-dialog {
     color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container);
     border: none; border-radius: var(--md-sys-shape-lg); padding: 1.4rem;
     width: min(27rem, 94%); overflow-wrap: anywhere;
   }
-  #confirm-download::backdrop, #confirm-update::backdrop { background: rgb(0 0 0 / .45); }
+  dialog::backdrop { background: rgb(0 0 0 / .45); }
+  #duplicate-dialog { width: min(39rem, 94%); max-height: 86vh; }
+  #duplicate-list { max-height: 42vh; overflow-y: auto; }
+  #duplicate-list article { padding: .8rem; border-radius: 1rem; margin-bottom: .6rem; background: var(--md-sys-color-surface-container-low); }
+  #duplicate-list p { margin: .4rem 0 0; }
+  #jd-audit { flex-wrap: wrap; }
+  #jd-audit-text { flex: 1 1 18rem; }
   #confirm-download .row { justify-content: flex-end; }
   #confirm-update button { width: 100%; }
   .group-title { margin: 0 0 .5rem .5rem; font-size: .9rem; color: var(--md-sys-color-on-surface-variant); font-weight: 600; }
@@ -1288,6 +1300,19 @@
 
     <div class="m3-scroll-area">
     <main class="m3-content">
+      <dialog id="duplicate-dialog" aria-labelledby="duplicate-heading">
+        <form method="dialog" class="copy-stack">
+          <h2 id="duplicate-heading">Дубли в iCloud</h2>
+          <div id="duplicate-summary" role="status"></div>
+          <div id="duplicate-list"></div>
+          <div class="muted">Сравниваем оригиналы по размеру и SHA-256. Для Live Photo проверяем также видео. Файлы остаются в iCloud.</div>
+          <div class="row">
+            <button type="button" class="m3-btn tonal sm" id="duplicate-deep" hidden>Сверить содержимое</button>
+            <button type="button" class="m3-btn sm" id="duplicate-next" hidden>Ещё группы</button>
+            <button class="m3-btn filled sm" autofocus>Закрыть</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="confirm-update" aria-labelledby="update-heading" aria-describedby="update-help">
         <div class="copy-stack">
           <h2 id="update-heading">Обновление готово</h2>
@@ -1357,6 +1382,10 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path id="jd-toggle-icon"/></svg>
                 <span id="jd-toggle-label">Пауза</span>
               </button>
+              <button class="m3-btn" id="jd-close" aria-controls="jd-close-box" aria-expanded="false" hidden>
+                <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+                Убрать из списка
+              </button>
               <button class="m3-btn icon-only" id="jd-more-btn" aria-label="Действия с задачей" aria-controls="jd-more" aria-expanded="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
               </button>
@@ -1365,6 +1394,14 @@
                 <button class="m3-btn sm" data-jump="journal">Журнал</button>
                 <button class="m3-btn sm" id="jd-cancel">Отменить задачу…</button>
               </div>
+            </div>
+          </div>
+
+          <div class="confirm-box" id="jd-close-box" role="group" aria-labelledby="jd-close-text">
+            <span id="jd-close-text">Убрать задачу из списка? Файлы на компьютере и в iCloud сохранятся. После этого отчёт и повтор передачи будут недоступны.</span>
+            <div class="row">
+              <button class="m3-btn sm" id="jd-close-no">Оставить задачу</button>
+              <button class="m3-btn tonal sm" id="jd-close-yes">Убрать из списка</button>
             </div>
           </div>
 
@@ -1384,6 +1421,10 @@
             <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="Скопировано файлов">
               <div class="m3-progress-bar" id="jd-prog-fill" style="width:0%"></div>
             </div>
+            <div id="jd-eta" class="muted" hidden title="По оставшемуся объёму и средней скорости с запуска или возобновления задачи">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              <span id="jd-eta-text"></span>
+            </div>
             <div class="jd-activity muted" id="jd-activity-text" hidden></div>
             <div id="jd-transfers" aria-label="Активные передачи" hidden></div>
           </div>
@@ -1392,6 +1433,11 @@
           <div class="m3-banner err" id="jd-auth-banner" hidden>
             <span>Чтобы продолжить, войдите в iCloud.</span>
             <button class="m3-btn filled sm" data-jump="account">Войти</button>
+          </div>
+          <div class="m3-banner calm" id="jd-audit" hidden>
+            <span id="jd-audit-text" role="status"></span>
+            <button class="m3-btn sm" id="jd-recheck">Сверить ещё раз</button>
+            <button class="m3-btn tonal sm" id="jd-duplicates">Посмотреть дубли</button>
           </div>
           <div class="m3-banner err" id="jd-errors" hidden>
             <span id="jd-failed-count" role="status"></span>
@@ -1707,6 +1753,7 @@
                   <span class="m3-chip neutral" id="storage-state" role="status">Загрузка…</span>
                 </div>
                 <button class="m3-btn tonal sm" id="storage-refresh" disabled>Обновить сейчас</button>
+                <button class="m3-btn sm" id="storage-duplicates">Найти дубли в iCloud</button>
               </div>
               <div class="m3-progress" id="storage-progress" role="progressbar" aria-label="Обновление индекса iCloud" hidden>
                 <div class="m3-progress-bar"></div>
@@ -1780,9 +1827,18 @@
       <section class="page" data-panel="journal">
         <div class="between">
           <button class="m3-btn sm" data-jump="settings"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg> Настройки</button>
-          <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Личные данные скрыты</span>
+          <div class="row">
+            <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Личные данные скрыты</span>
+            <button class="m3-btn tonal sm" id="log-export" type="button" title="Сохранить все события без фильтров и статистику iCloud за сеанс в JSON">
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Экспорт журнала
+            </button>
+          </div>
         </div>
         <div class="m3-card simple-card">
+          <div class="between" id="log-saved" hidden>
+            <span role="status">Журнал и статистика за сеанс сохранены</span>
+            <button class="m3-btn sm" id="log-reveal" type="button">Показать в папке</button>
+          </div>
           <div class="row copy-filter">
             <input type="search" id="log-search" aria-label="Поиск по журналу" placeholder="Поиск по журналу">
             <select id="log-filter" aria-label="Уровень событий">
@@ -2262,6 +2318,7 @@ function selectJob(id) {
   jd("job-detail-panel").hidden = true;
   jd("jd-files").open = false;
   jd("jd-cancel-box").classList.remove("open");
+  jdConfirmClose(false);
   jdMenu(false);
   jdSetTab("queue");
 }
@@ -2363,10 +2420,41 @@ function renderTransfers(j, files) {
   }
 }
 
+function formatTimeLeft(seconds) {
+  if (seconds < 60) return "менее одной минуты";
+  const totalMinutes = Math.round(seconds / 60);
+  const hours = Math.floor(totalMinutes / 60), minutes = totalMinutes % 60;
+  const parts = [];
+  if (hours) {
+    const unit = {one:"час", few:"часа", many:"часов"}[jdPlurals.select(hours)];
+    parts.push(`${hours} ${unit}`);
+  }
+  if (minutes) {
+    const unit = {one:"минута", few:"минуты", many:"минут"}[jdPlurals.select(minutes)];
+    parts.push(`${minutes} ${unit}`);
+  }
+  return "примерно " + parts.join(" ");
+}
+
+function jobTimeLeft(j, rt, files) {
+  if (j.status !== "running" || (rt.network_state && rt.network_state !== "online")) return "";
+  const queued = j.queued_bytes ?? (j.transfer_bytes - j.transferred_bytes);
+  if (!queued || (!files.length && rt.awaiting_confirmation >= j.queued_items)) return "";
+  // File progress includes resume offsets. The average rate excludes these bytes.
+  const inFlight = files.reduce((sum, f) => sum + f.bytes_done, 0);
+  const remaining = queued - inFlight;
+  if (remaining <= 0) return "";
+  if (!(rt.average_bps > 0)) return "Оцениваем время до завершения…";
+  return "До завершения — " + formatTimeLeft(remaining / rt.average_bps);
+}
+
 function renderRuntime(j) {
   const running = j.status === "running", rt = j.runtime || {};
   const files = running ? rt.transfers || [] : [];
   const awaiting = running && j.direction === "upload" && rt.awaiting_confirmation > 0;
+  const eta = jobTimeLeft(j, rt, files);
+  jd("jd-eta").hidden = !eta;
+  if (jd("jd-eta-text").textContent !== eta) jd("jd-eta-text").textContent = eta;
   renderTransfers(j, files);
   jdActivity(running && !awaiting && !files.length && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
   if (j.total_items - j.skipped_items === 1 && !j.completed_items) {
@@ -2405,6 +2493,12 @@ function renderRuntime(j) {
     const code = rt.http_status ? " (HTTP " + rt.http_status + ")" : "";
     message = "Временная ошибка передачи" + code + ". Повторим автоматически.";
   }
+  if (running && rt.audit_phase) {
+    message = rt.audit_phase === "final" ? "Проверяем результат загрузки в iCloud…" : "Сверяем очередь с iCloud…";
+    jd("jd-eta").hidden = true;
+  } else if (!running && rt.audit_failed && j.status === "paused") {
+    message = "Сверка не завершена. Нажмите «Продолжить», чтобы повторить проверку.";
+  }
   banner.hidden = !message;
   if (banner.textContent !== message) banner.textContent = message;
 }
@@ -2426,7 +2520,22 @@ function renderSelectedJob() {
   const remaining = Math.max(0, total - j.completed_items - j.failed_items);
   const pct = total ? Math.min(100, Math.floor(100 * j.completed_items / total)) : null;
   jd("job-detail-panel").hidden = false;
-  const success = done && total > 0 && !j.failed_items && j.completed_items === total;
+  const report = done && upload && j.audit;
+  const review = report && (report.missing || report.different || report.unresolved);
+  const success = done && !review && total > 0 && !j.failed_items && j.completed_items === total;
+  jd("jd-audit").hidden = !report;
+  if (report) {
+    jd("jd-audit").className = "m3-banner " + (review ? "warn" : "calm");
+    const parts = ["Сверено по содержимому " + (report.verified || 0)];
+    if (report.unknown) parts.push("Без полной сверки " + report.unknown);
+    if (report.missing) parts.push("Пока нет в индексе " + report.missing);
+    if (report.different) parts.push("Отличаются " + report.different);
+    if (report.unresolved) parts.push("Не подтверждено " + report.unresolved);
+    parts.push(report.baseline ? "Новых копий " + report.copies : "Нет начального снимка");
+    if (report.incomplete) parts.push("В медиатеке без полного хеша " + report.incomplete);
+    jd("jd-audit-text").textContent = parts.join(" · ");
+    jd("jd-duplicates").textContent = report.baseline ? "Посмотреть дубли" : "Вся медиатека";
+  }
   jd("job-detail-panel").setAttribute("data-result", success ? "success" : "");
   jd("jd-arrow").setAttribute("d", upload ? "M12 15V4m-5 5 5-5 5 5" : "M12 4v11m-5-5 5 5 5-5");
   jd("jd-title").textContent = jdTitle(j);
@@ -2437,10 +2546,12 @@ function renderSelectedJob() {
   jdProgress(pct, j.transferred_bytes, j.transfer_bytes);
   renderRuntime(j);
 
-  jd("jd-toggle-btn").hidden = !["running", "ready", "paused"].includes(j.status) || (!running && !remaining);
+  jd("jd-toggle-btn").hidden = !["running", "ready", "paused"].includes(j.status) || (j.status === "ready" && !remaining);
   jd("jd-toggle-label").textContent = running ? "Пауза" : j.status === "paused" ? "Продолжить" : "Начать";
   jd("jd-toggle-icon").setAttribute("d", running ? "M6 5h3v14H6zm9 0h3v14h-3z" : "M7 4v16l12-8z");
   jd("jd-cancel").hidden = done || cancelled;
+  jd("jd-close").hidden = !done && !cancelled;
+  if (jd("jd-close").hidden) jdConfirmClose(false);
   if (done || cancelled) jd("jd-cancel-box").classList.remove("open");
   jd("jd-auth-banner").hidden = j.status !== "paused_auth";
   jd("jd-errors").hidden = !j.failed_items;
@@ -2539,18 +2650,15 @@ async function renderJobItems() {
         jdAction("retry-failed", {item_ids: [item.id], confirm_resend: true});
       }
     }));
-    tbody.querySelectorAll("[data-reveal]").forEach(b => b.addEventListener("click", async () => {
-      try {
-        const result = await api("/api/fs/reveal", { method: "POST", body: { path: b.dataset.reveal } });
-        if (!result.ok) toast("Не удалось показать файл.");
-      } catch { toast("Не удалось показать файл."); }
-    }));
+    tbody.querySelectorAll("[data-reveal]").forEach(b =>
+      b.addEventListener("click", () => revealFile(b.dataset.reveal)));
   } else {
     thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Статус</th><th>Дата съёмки</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
       <td>${escapeHtml(it.filename)} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Live Photo</span>' : it.item_kind === "live_photo_video" ? '<span class="m3-chip neutral">Видео Live Photo</span>' : ""}</td>
       <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
-      <td class="nowrap">${statusChip(it.status)}</td>
+      <td class="nowrap">${statusChip(it.status)}${it.audit_status && jdSelected()?.audit ? "<br><small>" +
+        ({verified:"SHA-256 совпадает", missing:"Нет в индексе", different:"Отличается", unknown:"Нет полной сверки"}[it.audit_status] || "") + "</small>" : ""}</td>
       <td class="muted">${escapeHtml(it.captured_at?.slice(0, 10) || "—")}</td>
     </tr>`).join("") || empty("Очередь пуста");
   }
@@ -2568,7 +2676,30 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !jd("jd-more").hidden) {
     jdMenu(false);
     jd("jd-more-btn").focus();
+  } else if (event.key === "Escape" && jd("jd-close-box").classList.contains("open")) {
+    jdConfirmClose(false);
+    jd("jd-close").focus();
   }
+});
+function jdConfirmClose(open) {
+  const box = jd("jd-close-box");
+  jd("jd-close").setAttribute("aria-expanded", String(open));
+  if (open) {
+    box.classList.add("open");
+    jd("jd-close-no").focus();
+  } else {
+    box.classList.remove("open");
+  }
+}
+jd("jd-close").addEventListener("click", () => {
+  if (!jd("jd-close").hidden) jdConfirmClose(!jd("jd-close-box").classList.contains("open"));
+});
+jd("jd-close-no").addEventListener("click", () => {
+  jdConfirmClose(false);
+  jd("jd-close").focus();
+});
+jd("jd-close-yes").addEventListener("click", () => {
+  if (jd("jd-close-box").classList.contains("open")) return jdAction("close");
 });
 jd("jd-cancel").addEventListener("click", () => {
   jd("jd-cancel-box").classList.add("open");
@@ -2582,11 +2713,16 @@ jd("jd-cancel-no").addEventListener("click", () => {
 async function jdAction(action, body) {
   const j = jdSelected();
   if (!j || jd("jd-toggle-btn").disabled) return;
-  const controls = ["jd-toggle-btn", "jd-cancel", "jd-cancel-yes", "btn-retry-all-q"].map(jd);
+  const controls = ["jd-toggle-btn", "jd-cancel", "jd-cancel-yes", "btn-retry-all-q",
+    "jd-close", "jd-close-yes"].map(jd);
   controls.forEach(b => { b.disabled = true; });
   if (action === "pause") toast("Пауза после завершения текущих файлов");
   try {
     const res = await api(`/api/jobs/${encodeURIComponent(j.id)}/${action}`, {method: "POST", body});
+    if (action === "close") {
+      if (j.id === state.selectedJobId) selectJob(null);
+      toast("Задача убрана из списка");
+    }
     if (action === "retry-failed") toast(`В очереди повторно: ${res.requeued}`);
     if (j.id === state.selectedJobId) jd("jd-cancel-box").classList.remove("open");
   } catch (e) {
@@ -2596,6 +2732,7 @@ async function jdAction(action, body) {
     controls.forEach(b => { b.disabled = false; });
   }
 }
+jd("jd-recheck").addEventListener("click", () => jdAction("start"));
 jd("jd-toggle-btn").addEventListener("click", () => jdAction(jdSelected()?.status === "running" ? "pause" : "start"));
 jd("btn-retry-all-q").addEventListener("click", () => jdAction("retry-failed"));
 jd("jd-cancel-yes").addEventListener("click", () => {
@@ -3224,6 +3361,46 @@ ui("drawer-index").addEventListener("click", () => {
   heading.focus({preventScroll:true});
   heading.scrollIntoView({block:"start"});
 });
+let duplicateRequest = 0;
+async function showDuplicates(jobId = "", deep = false, offset = 0) {
+  const dialog = ui("duplicate-dialog"), summary = ui("duplicate-summary"), list = ui("duplicate-list");
+  const next = ui("duplicate-next"), check = ui("duplicate-deep");
+  const request = ++duplicateRequest;
+  ui("duplicate-heading").textContent = jobId ? "Новые копии с начала задачи" : "Дубли во всей медиатеке";
+  next.hidden = check.hidden = true;
+  if (!offset) list.replaceChildren();
+  summary.textContent = deep ? "Читаем оригиналы для сравнения…" : "Проверяем каталог…";
+  if (!dialog.open) dialog.showModal();
+  try {
+    const query = new URLSearchParams({deep, offset});
+    if (jobId) query.set("job_id", jobId);
+    const result = await api("/api/remote/duplicates?" + query, {method: "POST"});
+    if (request !== duplicateRequest || !dialog.open) return;
+    summary.textContent = "Групп " + result.total + " · Лишних копий " + result.copies + " · " + fmtBytes(result.bytes)
+      + (result.unknown ? " · Без полного хеша " + result.unknown : "");
+    for (const group of result.groups) {
+      const article = document.createElement("article");
+      article.innerHTML = "<strong>" + (group.live ? "Live Photo · " : "") + fmtBytes(group.bytes) + " × " + group.members.length + "</strong>"
+        + group.members.map(m => "<p>" + escapeHtml(m.name) + (m.before === null ? "" : m.before ? " · Была до начала" : " · Появилась позже")
+          + (m.job ? " · ID найден в задаче" : "") + "</p>").join("");
+      list.appendChild(article);
+    }
+    const cursor = offset + result.groups.length;
+    next.hidden = cursor >= result.total;
+    next.onclick = () => showDuplicates(jobId, deep, cursor);
+    check.hidden = deep || !result.unknown;
+    check.onclick = () => {
+      if (confirm("Для проверки совпадающих размеров приложение прочитает оригиналы из iCloud. Это расходует трафик. Продолжить?")) showDuplicates(jobId, true);
+    };
+  } catch (err) {
+    if (request === duplicateRequest) summary.textContent = err.message;
+  }
+}
+ui("storage-duplicates").addEventListener("click", () => showDuplicates());
+ui("jd-duplicates").addEventListener("click", () => {
+  const job = jdSelected();
+  showDuplicates(job?.audit?.baseline ? job.id : "");
+});
 ui("storage-refresh").addEventListener("click", async () => {
   if (manualRefresh || storageData?.refreshing) return;
   if (copyAccount === null || storageData?.needs_login) return openPage("account");
@@ -3393,6 +3570,34 @@ async function refreshJournal() {
 ui("log-filter").addEventListener("change", renderJournal);
 ui("log-search").addEventListener("input", renderJournal);
 ui("log-refresh").addEventListener("click", refreshJournal);
+
+async function revealFile(path) {
+  try {
+    const result = await api("/api/fs/reveal", {method: "POST", body: {path}});
+    if (!result.ok) toast("Не удалось показать файл.");
+  } catch { toast("Не удалось показать файл."); }
+}
+
+let exportedJournalPath = null;
+ui("log-export").addEventListener("click", async () => {
+  const button = ui("log-export");
+  if (button.disabled) return;
+  setBusy(button, true);
+  ui("log-saved").hidden = true;
+  exportedJournalPath = null;
+  try {
+    const {path} = await api("/api/journal/export", {method: "POST"});
+    if (path) {
+      exportedJournalPath = path;
+      ui("log-saved").hidden = false;
+    }
+  } catch (error) {
+    toast(error.status ? error.message : "Не удалось экспортировать журнал.");
+  } finally {
+    setBusy(button, false);
+  }
+});
+ui("log-reveal").addEventListener("click", () => revealFile(exportedJournalPath));
 
 // Updates UI
 const TOKEN_SOURCE_LABELS = {
@@ -3599,7 +3804,7 @@ function connectSSE() {
     ui("dr-step-fill").style.width = `${percent}%`;
     ui("dr-step-detail").textContent = `${percent}%`;
   });
-  ["job_status", "item_completed", "item_failed", "network_offline", "network_online", "auth_expired"].forEach(name => {
+  ["job_status", "job_closed", "item_completed", "item_failed", "network_offline", "network_online", "auth_expired"].forEach(name => {
     es.addEventListener(name, () => {
       if (refreshTimer !== null) return;
       refreshTimer = setTimeout(() => { refreshTimer = null; refreshJobs(); }, 300);

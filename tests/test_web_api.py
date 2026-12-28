@@ -419,6 +419,94 @@ def test_multi_folder_preview_and_start(tmp_path: Path):
         assert sorted(backend.remote_payloads.values()) == [b"distinct", b"original"]
 
 
+def test_close_finished_job_preserves_files_and_dedup_after_restart(tmp_path: Path):
+    app, client, backend = _make_client(tmp_path, MockFaultInjectionBackend(authenticated=True))
+    source = tmp_path / "sample.jpg"
+    source.write_bytes(b"original")
+    hdr = {"X-LLLarge-Token": "test-secret-token"}
+    plan = {"paths": [str(source)], "check_remote": False}
+    with client:
+        assert client.post("/api/jobs/missing/close").status_code == 401
+        client.headers.update(hdr)
+        assert client.post("/api/jobs/missing/close").status_code == 404
+        job = client.post("/api/jobs/dry-run/upload", json=plan).json()["job_id"]
+        url = f"/api/jobs/{job}"
+        assert client.post(f"{url}/close").status_code == 409
+        client.post(f"{url}/start").raise_for_status()
+        client.portal.call(app.state.ctx.engine.wait_job, job, 5)
+        assert client.get(url).json()["completed_items"] == 1
+        assert client.post(f"{url}/close").json() == {"closed": True}
+        assert client.get("/api/jobs").json()["jobs"] == []
+        for suffix in ("", "/items", "/report"):
+            assert client.get(url + suffix).status_code == 404
+        for action in ("start", "retry-failed", "close"):
+            assert client.post(f"{url}/{action}").status_code == 404
+        assert source.read_bytes() == b"original"
+        assert list(backend.remote_payloads.values()) == [b"original"]
+    _, restarted, _ = _make_client(tmp_path, MockFaultInjectionBackend(authenticated=True))
+    with restarted:
+        restarted.headers.update(hdr)
+        assert restarted.get("/api/jobs").json()["jobs"] == []
+        again = restarted.post("/api/jobs/dry-run/upload", json=plan).json()
+        assert again["local_db_duplicate_count"] == 1
+        assert again["to_transfer_count"] == 0
+
+
+def test_close_only_finished_jobs_and_keep_other_transfers(tmp_path: Path):
+    app, client, _ = _make_client(tmp_path)
+    with client:
+        client.headers.update({"X-LLLarge-Token": "test-secret-token"})
+        store = app.state.ctx.store
+        jobs = {}
+        for status in ("scanning", "paused", "paused_auth", "running", "cancelled", "completed"):
+            job = store.create_job(
+                direction="download", service="mock", source_root="mock",
+                target_root=str(tmp_path), status=status,
+            )
+            jobs[status] = job.id
+            if status == "completed":
+                store.add_items_bulk([{
+                    "job_id": job.id, "primary_path": "demo.jpg", "filename": "demo.jpg",
+                    "total_size_bytes": 1, "status": "failed",
+                }])
+            reply = client.post(f"/api/jobs/{job.id}/close")
+            if status in ("cancelled", "completed"):
+                assert reply.is_success
+            else:
+                assert reply.status_code == 409
+                assert store.get_job(job.id).status == status
+        assert [j.id for j in store.list_jobs(limit=1)] == [jobs["running"]]
+        assert len(client.get("/api/jobs").json()["jobs"]) == 4
+
+
+def test_cannot_close_while_start_checks_the_account(tmp_path: Path, monkeypatch):
+    app, client, _ = _make_client(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+
+    async def validate(job_id):
+        entered.set()
+        await asyncio.to_thread(release.wait, 5)
+
+    with client, ThreadPoolExecutor(max_workers=1) as pool:
+        client.headers.update({"X-LLLarge-Token": "test-secret-token"})
+        ctx = app.state.ctx
+        monkeypatch.setattr(ctx.engine, "_validate_account", validate)
+        job = ctx.store.create_job(
+            direction="upload", service="mock", source_root="demo", target_root="mock",
+            status="completed",
+        )
+        url = f"/api/jobs/{job.id}"
+        starting = pool.submit(client.post, f"{url}/start")
+        try:
+            assert entered.wait(5)
+            assert client.post(f"{url}/close").status_code == 409
+        finally:
+            release.set()
+        assert starting.result(timeout=5).is_success
+        client.portal.call(ctx.engine.wait_job, job.id, 5)
+        assert client.post(f"{url}/close").is_success
+
+
 def test_ui_previews_do_not_start_transfers_or_hide_existing_jobs(tmp_path: Path):
     backend = MockFaultInjectionBackend(authenticated=True)
     app, client, _ = _make_client(tmp_path, backend)
@@ -544,7 +632,10 @@ def test_explicit_content_verification_uses_only_candidates_and_invalidates_cach
         assert backend.upload_calls == ["unique.jpg"]
         a.checksum = "version2"
         backend.remote_payloads["a"] = b"edit"
-        assert plan(True)["remote_duplicate_count"] == 0
+        # Only unique.jpg is still in the fresh snapshot. Local history cannot hide dup.jpg.
+        updated = plan(True)
+        assert updated["remote_duplicate_count"] == updated["to_transfer_count"] == 1
+        assert updated["local_db_duplicate_count"] == 0
         assert backend.hash_calls[-2:] == [("a", False), ("b", False)]
 
 
@@ -715,7 +806,7 @@ def test_account_change_does_not_resume_or_deduplicate_another_users_jobs(tmp_pa
     hdr = {"X-LLLarge-Token": "test-secret-token"}
     source = tmp_path / "image.jpg"
     source.write_bytes(b"example")
-    plan = {"paths": [str(source)]}
+    plan = {"paths": [str(source)], "check_remote": False}
     with client:
         url = "/api/jobs/dry-run/upload"
         first = client.post(url, headers=hdr, json=plan).json()["job_id"]

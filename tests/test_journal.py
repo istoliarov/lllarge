@@ -1,7 +1,9 @@
 """Journal data, copy outcomes and privacy using isolated, synthetic jobs."""
 
 import json
+import os
 import re
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +12,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 
+from lllarge import __version__
 from lllarge.backends.mock import FaultRule, MockFaultInjectionBackend
 from lllarge.config import AppPaths, UserSettings, save_settings
 from lllarge.engine.events import EventBus
@@ -52,6 +55,65 @@ def _client(paths: AppPaths, backend: MockFaultInjectionBackend) -> TestClient:
 def _run(client: TestClient, job: str) -> None:
     assert client.post(f"/api/jobs/{job}/start", headers=_HEADERS).is_success
     client.portal.call(client.app.state.ctx.engine.wait_job, job, 5)
+
+
+def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeypatch):
+    paths = AppPaths(tmp_path / "private-data").ensure()
+    (paths.logs_dir / "lllarge.log").write_text("private-raw-log", encoding="utf-8")
+    # Even if persistence fails, the export should include the live diagnostics.
+    (paths.logs_dir / "journal-demo.jsonl").mkdir()
+    target = tmp_path / "мой журнал.json"
+    picker = Mock(return_value=str(target))
+    root = Mock()
+    tk = SimpleNamespace(Tk=lambda: root, filedialog=SimpleNamespace(asksaveasfilename=picker))
+    monkeypatch.setitem(sys.modules, "tkinter", tk)
+    with _client(paths, MockFaultInjectionBackend()) as client:
+        url = "/api/journal/export"
+        assert client.post(url).status_code == 401
+        picker.assert_not_called()
+        client.put("/api/settings", headers=_HEADERS, json={
+            "concurrency": 2, "speed_limit_mbps": 5, "update_repo": "private-repo",
+        }).raise_for_status()
+        client.app.state.ctx.events.publish("upload_stage", {
+            "stage": "register", "seconds": 0.25, "service": "photosupload",
+            "http_status": 503, "status": 503, "starts": 2, "header_after": 5,
+            "gap_ms": 1000, "filename": "private.jpg", "url": "private-url",
+        })
+        unwanted = tmp_path / "private-path.json"
+        response = client.post(url, headers=_HEADERS, json={"path": str(unwanted)})
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {"path": str(target)}
+        assert not unwanted.exists()
+        assert picker.call_args.kwargs["initialfile"].endswith(".json")
+        root.destroy.assert_called_once()
+        text = target.read_text("utf-8")
+        for secret in ("private", _TOKEN, str(tmp_path), target.name):
+            assert secret not in text
+        report = json.loads(text)
+        assert report["version"] == __version__
+        assert report["concurrency"] == 2 and report["speed_limit_mbps"] == 5
+        assert report["session_started_at"] <= report["exported_at"]
+        assert not report["persisted"]
+        assert report["service_peaks"]["photosupload"] == 2
+        assert report["upload_stages"][0]["http_503"] == 1
+        assert "Retry-After 5 с" in report["items"][0]["detail"]
+        assert report["items"] == client.get("/api/journal", headers=_HEADERS).json()["items"]
+        assert client.post(url, headers=_HEADERS).status_code == 409
+        assert target.read_text("utf-8") == text
+
+
+def test_export_cancel_and_errors(tmp_path: Path, monkeypatch):
+    target = tmp_path / "private.jpg"
+    missing = tmp_path / "private-missing" / "journal.json"
+    picker = Mock(side_effect=[[], [str(target)], [str(missing)]])
+    monkeypatch.setattr("lllarge.web.app._native_pick_dialog", picker)
+    with _client(AppPaths(tmp_path / "data"), MockFaultInjectionBackend()) as client:
+        url = "/api/journal/export"
+        assert client.post(url, headers=_HEADERS).json() == {"path": None}
+        assert client.post(url, headers=_HEADERS).status_code == 400
+        failure = client.post(url, headers=_HEADERS)
+        assert failure.status_code == 500 and "private" not in failure.text
+        assert not target.exists() and not missing.exists()
 
 
 def test_token_auth_privacy_and_restart(tmp_path: Path) -> None:
@@ -199,6 +261,37 @@ def test_copy_works_without_writable_journal(tmp_path: Path) -> None:
         ).json()
         assert repeated["live_pairs_to_transfer"] == 0
     assert not any(path.is_file() for path in paths.logs_dir.iterdir())
+
+
+def test_cleanup_after_interrupted_journal_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    paths = AppPaths(tmp_path).ensure()
+    journal = Journal(paths, Mock(), demo=False, recovered=0)
+    journal.record("index", 42)
+    original = paths.logs_dir / "journal.jsonl"
+    with monkeypatch.context() as patch:
+        # Stop between closing the temporary file and replacing the journal.
+        patch.setattr(Path, "replace", Mock(side_effect=InterruptedError()))
+        patch.setattr(Path, "unlink", Mock(side_effect=PermissionError()))
+        journal.record("index", 43)
+    assert not journal.snapshot()["persisted"]
+    leftover, = set(paths.logs_dir.iterdir()) - {original}
+    Journal(paths, Mock(), demo=False, recovered=0)
+    assert leftover.is_file()  # A recent snapshot might still be in use.
+    os.utime(leftover, (1, 1))
+    other = [
+        paths.logs_dir / "tmp12345678",
+        paths.logs_dir / ".lllarge-journal-demo.jsonl-12345678.tmp",
+        paths.logs_dir / "lllarge.log",
+        paths.logs_dir / "other.tmp",
+    ]
+    for path in other:
+        path.write_bytes(b"keep")
+        os.utime(path, (1, 1))
+    os.utime(original, (1, 1))
+    restarted = Journal(paths, Mock(), demo=False, recovered=0)
+    assert not leftover.exists()
+    assert all(path.read_bytes() == b"keep" for path in other)
+    assert any(item["detail"].endswith("42") for item in restarted.snapshot()["items"])
 
 
 def test_bounded_and_throttled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

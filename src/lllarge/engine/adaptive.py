@@ -48,6 +48,12 @@ class AdaptiveLimit:
         self.cautious_until = cautious_until
         self._next_growth = now + RECOVERY_STEP if now < cautious_until else now
 
+        self._successes = 0
+        self._repeated = False
+
+    def confirmed(self) -> None:
+        self._successes += 1
+
     def record(self, delta: int) -> None:
         # Backend callbacks may run in several HTTP threads.
         with self._lock:
@@ -74,6 +80,8 @@ class AdaptiveLimit:
         if throttled:
             self._lower(1, "unavailable" if http == 503 else "throttle", http)
             if http == 503:
+                self._repeated = now < self.cautious_until
+                self._successes = 0
                 self.cautious_until = now + RECOVERY_WINDOW
         else:
             self._lower(max(1, self.limit // 2), "network", http)
@@ -126,8 +134,11 @@ class AdaptiveLimit:
         self.rate = rate
         if speed_mib and rate >= speed_mib * 1024**2 * 0.92:
             return
-        if now < self.cautious_until and now < self._next_growth:
-            return
+        if now < self.cautious_until:
+            if now < self._next_growth:
+                return
+            if self._repeated and (self._successes < 5 or self.limit >= 3):
+                return
         if now >= self._probe_after and self.limit < MAX_PARALLEL:
             self._baseline = rate
             self.limit += 1

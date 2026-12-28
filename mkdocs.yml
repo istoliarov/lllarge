@@ -100,3 +100,4 @@ nav:
           - ADR-0016 Приоритет копирования и пауза запросов: adr/0016-catalog-backoff.md
           - ADR-0017 Этапы отправки и Live Photos: adr/0017-upload-scheduling.md
           - ADR-0018 Частота запросов photosupload: adr/0018-photosupload-pacing.md
+          - ADR-0019 Сверка на границах очереди: adr/0019-upload-audit.md

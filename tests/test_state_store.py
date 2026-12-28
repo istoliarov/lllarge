@@ -171,6 +171,50 @@ def test_hash_cache_and_report_export(store: StateStore, tmp_path: Path) -> None
     assert q.total == 0
 
 
+def test_eta_counts_only_pending_transfers(store: StateStore):
+    job = store.create_job(
+        direction="upload", service="mock", source_root="demo", target_root="mock",
+        status="running",
+    )
+    store.add_items_bulk([
+        {"job_id": job.id, "primary_path": name, "filename": name, "status": status,
+         "total_size_bytes": size}
+        for name, status, size in [
+            ("done.jpg", "completed", 1000), ("bad.jpg", "failed", 500),
+            ("duplicate.jpg", "skipped", 70), ("retry.jpg", "retry_wait", 30),
+            ("later.jpg", "queued", 50), ("active.jpg", "in_progress", 80),
+        ]
+    ])
+    assert store.get_job(job.id).queued_bytes == 160
+    active = store.list_items(job.id, status="in_progress").items[0]
+    store.remember_upload_receipt(active.id, "master", "asset")
+    assert store.list_jobs()[0].queued_bytes == 80
+    store.requeue_failed_items(job.id)
+    assert store.get_job(job.id).queued_bytes == 580
+
+
+def test_closed_upload_still_requires_verification_after_a_lost_response(store: StateStore):
+    def plan():
+        job = store.create_job(
+            direction="upload", service="mock", source_root="demo", target_root="mock",
+            status="ready",
+        )
+        store.add_items_bulk([{
+            "job_id": job.id, "primary_path": "sample.jpg", "filename": "sample.jpg",
+            "total_size_bytes": 1, "sha256": "a" * 64,
+        }])
+        return job.id
+
+    first = plan()
+    store.mark_upload_uncertain(store.get_next_runnable_item(first).id)
+    store.update_job_status(first, "cancelled")
+    store.close_job(first)
+    assert store.get_job(first) is None
+    second = plan()
+    store.inherit_upload_checks(second)
+    assert store.get_next_runnable_item(second).upload_uncertain
+
+
 def test_upgrade_existing_queue_is_idempotent(tmp_path: Path):
     import sqlite3
 
@@ -195,6 +239,8 @@ def test_upgrade_existing_queue_is_idempotent(tmp_path: Path):
         db = StateStore(path)
         try:
             assert db.get_job("test").status == "paused"
+            assert [j.id for j in db.list_jobs()] == ["test"]
+            assert "closed_at" in {r[1] for r in db._conn.execute("PRAGMA table_info(jobs)")}
             assert db.throttle_until("mock") == 0
             assert {"remote_fingerprint", "companion_remote_asset_id", "upload_uncertain"} <= {
                 row[1] for row in db._conn.execute("PRAGMA table_info(items)")

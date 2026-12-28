@@ -33,6 +33,7 @@ class CloudCatalog:
         self.idle = idle
         self.service_wait = service_wait
         self.on_throttle = on_throttle
+        self.busy: Callable[[], bool] = lambda: False
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
         self.closing = False
@@ -126,15 +127,16 @@ class CloudCatalog:
 
     async def _sync(
         self, account: str, plan: UploadCatalog | None, verify: bool, background: bool,
+        reason: str, stop: Callable[[], bool],
     ) -> int:
         service = self.backend.service_name
 
         def interrupted() -> bool:
-            return self._stop() if background else self.service_wait() > 0
+            return stop() or (self._stop() if background else self.service_wait() > 0)
 
         stamp = self.store.catalog_stamp(service, account)
         if (self._snapshot and self._snapshot[:2] == (account, stamp)
-                and not verify and (background or plan is not None)
+                and not verify and reason != "final" and (background or plan is not None)
                 and await self.backend.catalog_unchanged(self._snapshot[2])):
             if plan is not None:
                 total = await refresh_catalog(
@@ -150,6 +152,7 @@ class CloudCatalog:
         if interrupted():
             raise CatalogInterrupted
         self._snapshot = None
+        self.events.publish("catalog_scan", {"reason": reason})
         cursor = await self.backend.catalog_cursor()
         if interrupted():
             raise CatalogInterrupted
@@ -166,17 +169,23 @@ class CloudCatalog:
 
     async def refresh(
         self, account: str, plan: UploadCatalog | None = None, verify: bool = False,
-        *, background: bool = False,
+        *, background: bool = False, phase: str = "", stop: Callable[[], bool] = lambda: False,
     ) -> int:
         async with self.lock:
-            if self.service_wait() > 0 or (background and self._stop()):
+            if not phase and self.busy():
+                raise CatalogInterrupted
+            if stop() or self.service_wait() > 0 or (background and self._stop()):
                 raise CatalogInterrupted
             self.running = True
             self.failed = False
             self.needs_login = self.confirmed = self.deferred = False
             self._progress(0, 0)
             try:
-                total = await self._sync(account, plan, verify, background)
+                reason = phase or ("background" if background else "plan" if plan else "manual")
+                total = await self._sync(account, plan, verify, background, reason, stop)
+                if plan is not None:
+                    plan.stamp = self.store.catalog_stamp(self.backend.service_name, account)
+                    self.events.publish("catalog_hashed", {"bytes": plan.hashed_bytes})
                 self.confirmed = True
                 self.schedule(REFRESH_INTERVAL)
                 self.events.publish("remote_index_synced", {"indexed": total})

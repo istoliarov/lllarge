@@ -92,10 +92,13 @@ class JobRecord(BaseModel):
     total_bytes: int = 0
     transfer_bytes: int = 0
     transferred_bytes: int = 0
+    queued_bytes: int = 0
+    audit: dict[str, int] | None = None
 
 
 class ItemRecord(BaseModel):
     upload_uncertain: bool = False
+    audit_status: Literal["verified", "missing", "different", "unknown"] | None = None
     pending_master_id: str | None = Field(default=None, exclude=True)
     pending_asset_id: str | None = Field(default=None, exclude=True)
     id: int

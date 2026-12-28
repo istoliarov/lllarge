@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import secrets
 import sqlite3
 import sys
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from typing import Any, Literal
@@ -32,6 +35,7 @@ from lllarge.platform.paths import reveal_in_file_manager
 from lllarge.scanner.catalog import CatalogInterrupted, UploadCatalog
 from lllarge.scanner.discovery import prepare_catalog, run_download_dry_run, run_upload_dry_run
 from lllarge.updater import GitHubUpdater, UpdateInfo
+from lllarge.web.audit import UploadAudit
 from lllarge.web.catalog import CloudCatalog
 
 
@@ -138,7 +142,7 @@ class AppContext:
 
 
 def _native_pick_dialog(mode: str) -> list[str]:
-    """Open OS-native folder/file picker via tkinter (runs in worker thread)."""
+    """Open the system picker on a worker thread. Only journal export can save."""
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -147,6 +151,14 @@ def _native_pick_dialog(mode: str) -> list[str]:
         root.withdraw()
         root.attributes("-topmost", True)
         try:
+            if mode == "journal":
+                chosen = filedialog.asksaveasfilename(
+                    parent=root, title="Экспорт журнала",
+                    initialfile=f"lllarge-journal-{datetime.now():%Y-%m-%d_%H-%M-%S}.json",
+                    defaultextension=".json", filetypes=[("Журнал JSON", "*.json")],
+                    confirmoverwrite=False,
+                )
+                return [chosen] if chosen else []
             if mode == "files":
                 chosen = filedialog.askopenfilenames(title="Выберите фото и видео")
                 return list(chosen) if chosen else []
@@ -155,6 +167,8 @@ def _native_pick_dialog(mode: str) -> list[str]:
         finally:
             root.destroy()
     except Exception:
+        if mode == "journal":
+            raise HTTPException(500, "Не удалось открыть окно сохранения журнала.") from None
         return []
 
 
@@ -175,6 +189,7 @@ def create_app(
     db = store or StateStore(paths.db_path)
     recovered = db.recover_interrupted_jobs()
     settings = load_settings(paths)
+    journal_started_at = datetime.now(UTC)
     journal = Journal(paths, db, demo=backend.service_name == "mock", recovered=recovered)
     events = EventBus(observer=journal.observe)
     engine = TransferEngine(
@@ -208,6 +223,7 @@ def create_app(
     active_changes = 0
     account_change = False
     copy_requests = 0
+    job_actions: Counter[str] = Counter()
     cloud = CloudCatalog(
         db, backend, events,
         enabled=lambda: (
@@ -218,6 +234,12 @@ def create_app(
         service_wait=engine.service_wait,
         on_throttle=engine.defer_requests,
     )
+
+    audit = UploadAudit(cloud)
+    engine.audit = audit.run
+    cloud.busy = engine.has_running_jobs
+    catalog_request = False
+    engine.catalog_busy = lambda: cloud.running or catalog_request
 
     def _request_restart() -> None:
         # Wake idle SSE subscribers before Uvicorn starts draining connections.
@@ -405,10 +427,21 @@ def create_app(
             raise HTTPException(status_code=409, detail="Дождитесь завершения текущей операции.")
         if copying and account_change:
             raise HTTPException(status_code=409, detail="Дождитесь завершения входа или выхода.")
+        nonlocal catalog_request
+        indexing = request.url.path in (
+            "/api/remote/duplicates", "/api/remote/sync-index", "/api/jobs/dry-run/upload"
+        )
+        if indexing and (catalog_request or engine.has_running_jobs()):
+            raise HTTPException(409, "Для сверки приостановите текущую передачу.")
+        if indexing:
+            catalog_request = True
         if changing:
             account_change = True
         if copying:
             copy_requests += 1
+        job_id = request.path_params.get("job_id")
+        if job_id:
+            job_actions[job_id] += 1
         active_changes += 1
         try:
             if changing:
@@ -417,7 +450,13 @@ def create_app(
                     cloud.reset()
             yield
         finally:
+            if indexing:
+                catalog_request = False
             active_changes -= 1
+            if job_id:
+                job_actions[job_id] -= 1
+                if not job_actions[job_id]:
+                    del job_actions[job_id]
             if changing:
                 account_change = False
                 cloud.restart_timer()
@@ -478,6 +517,36 @@ def create_app(
     async def get_journal(response: Response) -> dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
         return journal.snapshot()
+
+    @app.post("/api/journal/export", dependencies=[Depends(verify_token)])
+    def export_journal(response: Response) -> dict[str, str | None]:
+        # The native dialog is the only source of the destination. Never accept
+        # paths, event text or settings supplied by a page for this export.
+        response.headers["Cache-Control"] = "no-store"
+        chosen = _native_pick_dialog("journal")
+        if not chosen:
+            return {"path": None}
+        target = Path(chosen[0])
+        if target.suffix.lower() != ".json":
+            raise HTTPException(400, "Выберите имя файла с расширением .json.")
+        settings = ctx.settings
+        report = {
+            "version": __version__,
+            "session_started_at": journal_started_at.isoformat(timespec="milliseconds"),
+            "exported_at": datetime.now(UTC).isoformat(timespec="milliseconds"),
+            "concurrency": settings.concurrency,
+            "speed_limit_mbps": settings.speed_limit_mbps,
+            **journal.snapshot(),
+        }
+        payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+        try:
+            with target.open("x", encoding="utf-8") as stream:
+                stream.write(payload)
+        except FileExistsError:
+            raise HTTPException(409, "Файл уже существует. Выберите другое имя.") from None
+        except OSError:
+            raise HTTPException(500, "Не удалось сохранить журнал. Смените папку.") from None
+        return {"path": str(target)}
 
     # ------------------------------------------------------------------
     # Auth & iCloud Session
@@ -585,6 +654,26 @@ def create_app(
         total = await _refresh(auth.account_key)
         facets = ctx.store.get_remote_facets(ctx.backend.service_name)
         return {"indexed": total, "facets": facets}
+
+    @app.post("/api/remote/duplicates", dependencies=[Depends(verify_token)])
+    async def duplicates(
+        job_id: str | None = None, deep: bool = False, offset: int = Query(default=0, ge=0),
+    ) -> dict:
+        _check_catalog_wait()
+        auth = await ctx.backend.get_auth_state(include_quota=False)
+        if not auth.authenticated or not auth.account_key:
+            raise HTTPException(401, "Войдите в аккаунт.")
+        job = ctx.store.get_job(job_id) if job_id else None
+        if job_id and (not job or job.service != ctx.backend.service_name
+                       or job.direction != "upload"
+                       or json.loads(job.config_json).get("account_key") != auth.account_key):
+            raise HTTPException(404, "Задача не найдена в текущем аккаунте.")
+        try:
+            return await audit.report(auth.account_key, job, deep, offset)
+        except AuthExpiredError as exc:
+            raise HTTPException(401, "Повторите вход в iCloud.") from exc
+        except (CatalogInterrupted, LLLargeError, OSError, sqlite3.Error) as exc:
+            raise HTTPException(503, "Сверка не завершена. Повторите позже.") from exc
 
     @app.get("/api/remote/browse", dependencies=[Depends(verify_token)])
     async def browse_remote(
@@ -796,6 +885,20 @@ def create_app(
         job = ctx.store.get_job(job_id)
         assert job is not None
         return job
+
+    @app.post("/api/jobs/{job_id}/close", dependencies=[Depends(verify_token)])
+    async def close_job(job_id: str) -> dict[str, bool]:
+        # A start or retry can still be awaiting account validation before the
+        # engine has a running task. The current request itself counts as one.
+        if job_actions[job_id] > 1:
+            raise HTTPException(409, "Дождитесь завершения действия с задачей.")
+        try:
+            ctx.engine.close_job(job_id)
+        except KeyError:
+            raise HTTPException(404, "Задача не найдена") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"closed": True}
 
     @app.post("/api/jobs/{job_id}/retry-failed", dependencies=[Depends(verify_token)])
     async def retry_failed(job_id: str, req: RetryFailedRequest | None = None) -> dict[str, int]:

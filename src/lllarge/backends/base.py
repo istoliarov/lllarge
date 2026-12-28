@@ -48,6 +48,7 @@ class RequestOutcome:
     body_after: float | None = None
     service: str = ""
     starts: int = 0
+    windows: tuple[int, int, int] = (0, 0, 0)
     gap_ms: int = 0
     deferred: bool = False
 

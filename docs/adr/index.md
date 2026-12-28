@@ -25,3 +25,4 @@
 | [ADR-0016](0016-catalog-backoff.md) | Приоритет копирования и пауза запросов к iCloud | Принят |
 | [ADR-0017](0017-upload-scheduling.md) | Этапы отправки, Live Photos и восстановление | Принят |
 | [ADR-0018](0018-photosupload-pacing.md) | Частота запросов photosupload и диагностика отказов | Принят |
+| [ADR-0019](0019-upload-audit.md) | Снимок до загрузки и итоговая сверка | Принят |

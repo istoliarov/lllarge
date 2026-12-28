@@ -48,7 +48,12 @@ const context = vm.createContext({
   },
   toast() {}, renderPages() {},
   async api(path, options) {
-    if (options?.method === "POST") { posts.push(path); bodies.push(options.body); return {}; }
+    if (options?.method === "POST") {
+      posts.push(path);
+      bodies.push(options.body);
+      if (path.endsWith("/close")) jobs = jobs.filter(j => path !== `/api/jobs/${j.id}/close`);
+      return {};
+    }
     if (path === "/api/jobs") return {jobs};
     assert.match(path, /^\/api\/jobs\/job\d\/items\?/);
     reads++;
@@ -62,6 +67,30 @@ vm.runInContext(html.slice(html.indexOf("function fmtBytes("), html.indexOf("fun
 vm.runInContext(html.slice(start, end), context);
 
 async function test() {
+  assert.equal(context.formatTimeLeft(0.2), "менее одной минуты");
+  assert.equal(context.formatTimeLeft(59.99), "менее одной минуты");
+  assert.equal(context.formatTimeLeft(60), "примерно 1 минута");
+  assert.equal(context.formatTimeLeft(120), "примерно 2 минуты");
+  assert.equal(context.formatTimeLeft(11 * 60), "примерно 11 минут");
+  assert.equal(context.formatTimeLeft(3600), "примерно 1 час");
+  assert.equal(context.formatTimeLeft(2 * 3600 + 21 * 60), "примерно 2 часа 21 минута");
+  assert.equal(context.formatTimeLeft(12 * 3600), "примерно 12 часов");
+  assert.equal(context.formatTimeLeft(25 * 3600 + 59 * 60), "примерно 25 часов 59 минут");
+  assert.equal(context.formatTimeLeft(3599), "примерно 1 час");
+  const pending = {...upload, queued_bytes: 600, queued_items: 2, failed_items: 1};
+  const rates = {speed_bps: 0, average_bps: 1};
+  const partial = [{bytes_done: 60}, {bytes_done: 120}];
+  assert.equal(context.jobTimeLeft(pending, rates, partial), "До завершения — примерно 7 минут");
+  assert.equal(context.jobTimeLeft({...download, queued_bytes: 600}, rates, [{bytes_done: 555}]),
+               "До завершения — менее одной минуты");
+  for (const status of ["paused", "paused_auth", "completed", "cancelled", "ready"]) {
+    assert.equal(context.jobTimeLeft({...pending, status}, rates, []), "");
+  }
+  for (const network_state of ["offline", "server_wait", "recovering"]) {
+    assert.equal(context.jobTimeLeft(pending, {...rates, network_state}, partial), "");
+  }
+  assert.equal(context.jobTimeLeft(pending, {...rates, awaiting_confirmation: 2}, []), "");
+  assert.equal(context.jobTimeLeft(pending, rates, [{bytes_done: 600}]), "");
   await context.refreshJobs();
   assert.equal(element("jobs-empty").hidden, false);
   jobs = [upload];
@@ -75,6 +104,7 @@ async function test() {
   assert.equal(element("jd-title").textContent, "Лето → iCloud");
   assert.equal(element("jd-percent").textContent, "60%");
   assert.equal(element("jd-remaining").textContent, "Осталось 96");
+  assert.equal(element("jd-eta-text").textContent, "Оцениваем время до завершения…");
   assert.equal(reads, 0);
 
   const first = {item_id:1, filename:"<demo>.mov", total_bytes:100, bytes_done:25, speed_bps:1024};
@@ -82,6 +112,8 @@ async function test() {
   const host = element("jd-transfers");
   const update = runtime => context.updateRuntime({job_id:upload.id, runtime});
   update({transfers:[first, second], speed_bps:1572864, average_bps:3072});
+  assert.equal(element("jd-eta").hidden, false);
+  assert.equal(element("jd-eta-text").textContent, "До завершения — менее одной минуты");
   assert.equal(host.children.length, 2);
   const [a,b] = host.children;
   assert.equal(a.children[0].textContent, "<demo>.mov");
@@ -114,6 +146,8 @@ async function test() {
   assert.equal(element("jd-percent").textContent, "60%");
   assert.equal(element("jd-meta").textContent, "Ждём подтверждения iCloud · 3");
   update({transfers:[], network_state:"server_wait", http_status:503, retry_in_sec:14.6});
+  assert.equal(element("jd-eta").hidden, true);
+  assert.equal(element("jd-eta-text").textContent, "");
   assert.equal(element("jd-meta").textContent, "Загрузка");
   assert.ok(host.hidden && !host.children.length);
   const warning = element("jd-offline-banner");
@@ -139,6 +173,7 @@ async function test() {
   jobs.push(download);
   await context.refreshJobs();
   assert.equal(element("jd-errors").hidden, false);
+  assert.equal(element("jd-close").hidden, false);
   assert.equal(element("job-detail-panel")["data-result"], "");
   assert.equal(element("jobs-list").hidden, false);
   assert.match(element("jobs-list").innerHTML, /&lt;demo&gt;/);
@@ -167,8 +202,13 @@ async function test() {
   let release;
   delayed = new Promise(resolve => { release = resolve; });
   const stale = context.renderJobItems();
+  element("jd-close").click();
+  assert.equal(element("jd-close")["aria-expanded"], "true");
   context.selectJob("job2");
   await context.refreshJobs();
+  assert.equal(element("jd-close").hidden, true);
+  await element("jd-close-yes").click();
+  assert.equal(posts.length, 1);
   release({items, total: 1});
   await stale;
   delayed = null;
@@ -185,6 +225,11 @@ async function test() {
   Object.assign(download, {status:"completed", completed_items:1, transferred_bytes:100});
   context.renderSelectedJob();
   assert.equal(element("job-detail-panel")["data-result"], "success");
+  assert.equal(element("jd-close").hidden, false);
+  element("jd-close").click();
+  element("jd-close-no").click();
+  await element("jd-close-yes").click();
+  assert.equal(posts.length, 1);
   Object.assign(download, {status:"running", completed_items:0, transferred_bytes:0});
   context.renderSelectedJob();
   assert.equal(element("job-detail-panel")["data-result"], "");
@@ -199,5 +244,21 @@ async function test() {
   element("jd-cancel").click();
   element("jd-cancel-yes").click();
   assert.deepEqual(posts, ["/api/jobs/job1/pause", "/api/jobs/job2/cancel"]);
+  await new Promise(resolve => setImmediate(resolve));
+  download.status = "cancelled";
+  await context.refreshJobs();
+  assert.equal(element("jd-close").hidden, false);
+  element("jd-close").click();
+  await element("jd-close-yes").click();
+  assert.equal(posts.at(-1), "/api/jobs/job2/close");
+  assert.equal(state.selectedJobId, "job1");
+  assert.equal(element("nav-jobs-count").textContent, "1");
+  element("jd-close").click();
+  await element("jd-close-yes").click();
+  assert.equal(posts.at(-1), "/api/jobs/job1/close");
+  assert.equal(state.selectedJobId, null);
+  assert.equal(element("nav-jobs-count").textContent, "0");
+  assert.equal(element("jobs-empty").hidden, false);
+  assert.equal(element("job-detail-panel").hidden, true);
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

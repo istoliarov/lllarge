@@ -12,7 +12,8 @@ import sqlite3
 import stat
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -40,7 +41,7 @@ from lllarge.errors import (
     TransientNetworkError,
     format_error,
 )
-from lllarge.models import ItemRecord
+from lllarge.models import ItemRecord, JobRecord
 from lllarge.platform.paths import download_filename, normalize_path_key, to_os_path
 from lllarge.platform.power import SleepInhibitor
 from lllarge.scanner.metadata import compute_sha256_streaming
@@ -141,6 +142,9 @@ class TransferEngine:
         max_backoff_sec: float = 300.0,
         health_poll_sec: float = 5.0,
     ) -> None:
+        self.audit: Callable[[JobRecord, bool, asyncio.Event], Awaitable[bool]] | None = None
+        self.catalog_busy: Callable[[], bool] = lambda: False
+        self._item: ContextVar[int] = ContextVar("transfer_item", default=0)
         self.store = store
         self.backend = backend
         self.backend.bandwidth.configure(settings.speed_limit_mbps)
@@ -195,12 +199,14 @@ class TransferEngine:
             "server_code": outcome.server_code, "header_after": outcome.header_after,
             "body_after": outcome.body_after, "service": outcome.service,
             "starts": outcome.starts, "gap_ms": outcome.gap_ms,
+            "item_id": self._item.get(), "windows": outcome.windows,
         })
 
     def update_settings(self, settings: UserSettings) -> None:
         changed = settings.concurrency != self.settings.concurrency
         self.settings = settings
         if changed:
+            self.events.publish("transfer_mode", {"mode": settings.concurrency})
             self._adaptive = self._new_adaptive(time.monotonic(), self._adaptive.cautious_until)
             self._capacity_changed.set()
         self.backend.bandwidth.configure(settings.speed_limit_mbps)
@@ -248,6 +254,16 @@ class TransferEngine:
 
     def has_running_jobs(self) -> bool:
         return any(not task.done() for task in self._tasks.values())
+
+    def close_job(self, job_id: str) -> None:
+        if self.is_running(job_id):
+            raise ValueError("Дождитесь завершения передачи.")
+        self.store.close_job(job_id)
+        self._tasks.pop(job_id, None)
+        self._stop_flags.pop(job_id, None)
+        self._cancel_flags.pop(job_id, None)
+        self._runtime_stats.pop(job_id, None)
+        self.events.publish("job_closed", {"job_id": job_id})
 
     def service_wait(self) -> float:
         """Remaining server cooldown, including one restored from a previous session."""
@@ -304,6 +320,8 @@ class TransferEngine:
             return
         job = self.store.get_job(job_id)
         assert job is not None
+        if self.catalog_busy() or (self.audit and self.has_running_jobs()):
+            raise ValueError("Дождитесь завершения сверки или приостановите текущую задачу.")
         if job.status not in ("ready", "paused", "paused_auth", "completed"):
             raise ValueError("Эту задачу сейчас нельзя запустить.")
 
@@ -326,7 +344,7 @@ class TransferEngine:
         self._progress[job_id] = TransferProgress(time.monotonic())
         self.events.publish("job_status", {"job_id": job_id, "status": "running"})
 
-        task = asyncio.create_task(self._run_job(job_id, stop_ev), name=f"job-{job_id}")
+        task = asyncio.create_task(self._run_job(job, stop_ev), name=f"job-{job_id}")
         self._tasks[job_id] = task
 
     async def wait_job(self, job_id: str, timeout: float | None = None) -> None:
@@ -368,6 +386,8 @@ class TransferEngine:
         job = self.store.get_job(job_id)
         if job is None or job.status == "cancelled" or self._cancel_flags.get(job_id):
             raise ValueError("Задача отменена. Создайте новую задачу копирования.")
+        if self.audit and (self.has_running_jobs() or self.catalog_busy()):
+            raise ValueError("Приостановите передачу и дождитесь завершения сверки.")
         count = self.store.requeue_failed_items(job_id, item_ids, confirm_resend=confirm_resend)
         if count > 0 and not self.is_running(job_id):
             await self.start_job(job_id)
@@ -384,6 +404,8 @@ class TransferEngine:
             ):
                 await self.start_job(job.id)
                 resumed.append(job.id)
+                if self.audit:
+                    break
         return resumed
 
     async def pause_all(self) -> None:
@@ -406,13 +428,33 @@ class TransferEngine:
         jitter = random.uniform(0.0, min(0.25 * exp, 1.0)) if self.base_backoff_sec > 0 else 0.0
         return min(exp + jitter, self.max_backoff_sec)
 
-    async def _run_job(self, job_id: str, stop_ev: asyncio.Event) -> None:
+    async def _run_job(self, job: JobRecord, stop_ev: asyncio.Event) -> None:
+        job_id = job.id
         if self.settings.prevent_sleep:
             self._sleep_guard.acquire()
+        review = self.audit if job.direction == "upload" else None
+        prepared = False
 
-        job = self.store.get_job(job_id)
-        if job is None:
-            return
+        async def inspect_queue(final: bool) -> bool:
+            nonlocal auth_paused
+            if not review:
+                return False
+            stats = self._runtime_stats[job_id]
+            stats["audit_phase"] = "final" if final else "prepare"
+            try:
+                return await review(job, final, stop_ev)
+            except AuthExpiredError:
+                auth_paused = True
+                self.events.publish("auth_expired", {"job_id": job_id})
+            except Exception:
+                # A failed listing cannot prove absence. Keep receipts and the old index.
+                if not stop_ev.is_set():
+                    stats["audit_failed"] = True
+                    logger.warning("Catalog verification incomplete, pausing the queue")
+            finally:
+                stats["audit_phase"] = None
+            stop_ev.set()
+            return False
 
         direction = job.direction
         auth_paused = False
@@ -422,6 +464,7 @@ class TransferEngine:
 
         async def _worker_process(item: ItemRecord) -> None:
             nonlocal auth_paused
+            self._item.set(item.id)
             try:
                 await self._transfer_single_item(
                     job_id, direction, item, job.target_root
@@ -473,11 +516,18 @@ class TransferEngine:
                     except TimeoutError:
                         pass
                     continue
+                if not prepared:
+                    await inspect_queue(False)
+                    prepared = True
+                    continue
                 # No await between checking capacity, claiming a row and reserving a slot.
                 mode = self.settings.concurrency
                 if mode == "auto":
                     if not self._unavailable_streak:
+                        previous = self._adaptive.limit
                         self._adaptive.sample(time.monotonic(), self.settings.speed_limit_mbps)
+                        if previous < self._adaptive.limit:
+                            self.events.publish("auto_growth", {"limit": self._adaptive.limit})
                     senders = self._inflight - len(self._confirming)
                     full = senders >= self._adaptive.limit or self._inflight >= MAX_AUTO_INFLIGHT
                 else:
@@ -493,6 +543,12 @@ class TransferEngine:
 
                 item = self.store.get_next_runnable_item(job_id)
                 if item is not None:
+                    if review and item.upload_uncertain and not (
+                        item.pending_master_id and item.pending_asset_id
+                        and isinstance(self.backend, RegisteredUploadBackend)
+                    ):
+                        self.store.update_item_status(item.id, "verifying")
+                        continue
                     self.store.update_item_status(item.id, "in_progress")
                     self._inflight += 1
                     task = asyncio.create_task(_worker_process(item))
@@ -533,7 +589,9 @@ class TransferEngine:
                             self.events.publish("network_online", {"job_id": job_id})
                     continue
 
-                # No queued, active, or retry_wait items left -> job complete!
+                # Only a newly reconciled Live Photo still can release another component.
+                if await inspect_queue(True):
+                    continue
                 break
 
             if active_tasks:
@@ -643,11 +701,13 @@ class TransferEngine:
                 self._unavailable_streak = 0
                 self.events.publish("network_online", {"job_id": job_id})
             stats.update(network_state="online", retry_in_sec=0, http_status=None)
+            self._adaptive.confirmed()
             if still_confirmed:
                 return
             self.events.publish(
                 "item_completed",
-                {"job_id": job_id, "item_id": item.id, "filename": item.filename},
+                {"job_id": job_id, "item_id": item.id, "filename": item.filename,
+                 "confirmed_bytes": item.total_size_bytes},
             )
 
         except RequestDeferred as exc:
@@ -698,7 +758,14 @@ class TransferEngine:
                 bytes_transferred=bytes_done_ref[0],
                 detail=fmt.technical_detail,
             )
-            if attempt_no >= self.max_retries:
+            if self.audit and exc.upload_uncertain and item.id not in self._confirming:
+                self.store.update_item_status(item.id, "verifying", error_code=fmt.code)
+                self.events.publish("network_offline", {
+                    "job_id": job_id, "item_id": item.id, "http_status": fmt.http_status,
+                    "retry_in_sec": round(delay, 1), "message": fmt.user_message,
+                    "attempt": attempt_no,
+                })
+            elif attempt_no >= self.max_retries:
                 self.store.update_item_status(
                     item.id,
                     "failed",
@@ -759,6 +826,12 @@ class TransferEngine:
                 bytes_transferred=bytes_done_ref[0],
                 detail=fmt.technical_detail,
             )
+            if self.audit and getattr(exc, "upload_uncertain", False):
+                self.store.update_item_status(item.id, "verifying", error_code=fmt.code)
+                self.events.publish("audit_pending", {
+                    "item_id": item.id, "http_status": fmt.http_status,
+                })
+                return
             self.store.update_item_status(
                 item.id,
                 "failed",
@@ -777,6 +850,9 @@ class TransferEngine:
                     "http_status": fmt.http_status,
                 },
             )
+        finally:
+            if item.retry_count and bytes_done_ref[0]:
+                self.events.publish("retry_bytes", {"bytes": bytes_done_ref[0]})
 
     async def _execute_upload(self, item: ItemRecord, on_progress: Any) -> UploadResult | None:
         """Issue one registered component. None means the confirmed still yielded to the MOV."""

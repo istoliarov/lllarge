@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import unicodedata
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from unittest.mock import patch
 
 from lllarge.config import AppPaths, UserSettings, configure_logging, load_settings, save_settings
 from lllarge.errors import RateLimitError, format_error
@@ -70,8 +73,27 @@ def test_settings_and_logging_persistence(tmp_path: Path) -> None:
     assert reloaded.speed_limit_mbps == 12.5
     assert reloaded.prevent_sleep is False
 
-    log_file = configure_logging(paths)
+    logger = logging.Logger("lllarge")
+    with patch("lllarge.config.logging.getLogger", return_value=logger):
+        log_file = configure_logging(paths)
     assert log_file.parent == paths.logs_dir
+    handler, = logger.handlers
+    assert isinstance(handler, RotatingFileHandler)
+    try:
+        assert handler.maxBytes == 5 * 1024 * 1024
+        assert handler.backupCount == 2
+        handler.maxBytes = 100  # Exercise the real rotation with small synthetic records.
+        for i in range(4):
+            logger.info("event-%d %s", i, "x" * 30)
+    finally:
+        handler.close()
+    assert set(paths.logs_dir.iterdir()) == {
+        log_file, paths.logs_dir / "lllarge.log.1", paths.logs_dir / "lllarge.log.2",
+    }
+    for i, suffix in enumerate(("", ".1", ".2")):
+        contents = (paths.logs_dir / f"lllarge.log{suffix}").read_text(encoding="utf-8")
+        assert f"event-{3 - i}" in contents
+        assert "event-0" not in contents
 
 
 def test_streaming_sha256_and_metadata_extraction(tmp_path: Path) -> None:

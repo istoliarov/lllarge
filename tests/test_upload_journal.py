@@ -88,6 +88,58 @@ def test_stage_snapshot_is_validated_and_requires_local_token(app_paths):
         assert "private" not in json.dumps(reply.json())
 
 
+def test_export_button_saves_once_and_reveals_only_a_completed_export():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is needed for the synthetic UI test")
+    html = (Path(__file__).parents[1] / "src/lllarge/web/static/index.html").read_text("utf-8")
+    for name in ("log-export", "log-saved", "log-reveal"):
+        assert f'id="{name}"' in html
+    script = """
+        const assert = require("node:assert/strict");
+        const controls = {}, calls = [], messages = [];
+        const toast = msg => messages.push(msg);
+        const ui = id => controls[id] ??= {
+          addEventListener(name, fn) { this[name] = fn; },
+          setAttribute() {}, removeAttribute() {}
+        };
+        let complete;
+        function api(url, options) {
+          calls.push([url, options]);
+          return new Promise(resolve => { complete = resolve; });
+        }
+    """
+    script += html[html.index("function setBusy("):html.index("function copyError(")]
+    script += html[html.index("async function revealFile("):html.index("// Updates UI")]
+    script += """
+        (async () => {
+          const button = ui("log-export"), notice = ui("log-saved");
+          const saving = button.click();
+          assert.equal(button.disabled, true);
+          await button.click();
+          assert.deepEqual(calls, [["/api/journal/export", {method:"POST"}]]);
+          complete({path:"demo.json"});
+          await saving;
+          assert.equal(button.disabled, false);
+          assert.equal(notice.hidden, false);
+          const showing = ui("log-reveal").click();
+          assert.deepEqual(calls[1], ["/api/fs/reveal", {method:"POST",body:{path:"demo.json"}}]);
+          complete({ok:true});
+          await showing;
+          const cancel = button.click();
+          complete({path:null});
+          await cancel;
+          assert.equal(notice.hidden, true);
+          assert.deepEqual(messages, []);
+          api = async () => { throw Error("private"); };
+          await button.click();
+          assert.deepEqual(messages, ["Не удалось экспортировать журнал."]);
+          assert.equal(button.disabled, false);
+        })().catch(error => {console.error(error); process.exitCode = 1;});
+    """
+    subprocess.run([node, "-"], input=script.encode("utf-8"), timeout=10, check=True)
+
+
 def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
     node = shutil.which("node")
     if not node:

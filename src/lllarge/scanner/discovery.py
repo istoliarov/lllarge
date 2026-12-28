@@ -269,7 +269,8 @@ def run_upload_dry_run(
         source_root=source_label,
         target_root=service,
         status="scanning",
-        config={**settings.model_dump(), "account_key": account_key, "preview": preview},
+        config={**settings.model_dump(), "account_key": account_key, "preview": preview,
+                "check_remote": check_remote, "plan_stamp": catalog.stamp if catalog else None},
     )
 
     discovered_files = len(raw_files)
@@ -362,7 +363,7 @@ def run_upload_dry_run(
             in_batch_dup_bytes += u.total_size
         else:
             # Level 2: Previously completed in local SQLite
-            prev_path = store.has_completed_sha256(
+            prev_path = None if catalog is not None else store.has_completed_sha256(
                 u.sha256, service=service, companion_sha256=u.companion_sha256,
                 account_key=account_key,
             )

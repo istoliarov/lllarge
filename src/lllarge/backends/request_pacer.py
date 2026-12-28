@@ -81,10 +81,14 @@ class RequestPacer:
                             self._busy.add(stage)
                             self._control_next = now + self._control_gap
                         starts = self._starts.setdefault(outcome.service, deque())
-                        while starts and starts[0] <= now - 1:
+                        while starts and starts[0] <= now - 300:
                             starts.popleft()
                         starts.append(now)
-                        outcome.starts = len(starts)
+                        outcome.starts = sum(t > now - 1 for t in starts)
+                        outcome.windows = (
+                            sum(t > now - 10 for t in starts),
+                            sum(t > now - 60 for t in starts), len(starts),
+                        )
                         return now
                 self._sleep(min(due - now, 0.05))
         finally:
