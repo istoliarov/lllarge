@@ -71,6 +71,7 @@ nav:
       - Проверка прямых зависимостей: research/dependencies.md
       - Транзитивные пакеты: research/transitive-dependencies.md
       - Конкуренты lllarge: research/competitors.md
+      - Ускорение загрузки и HTTP 503: research/upload-efficiency.md
       - Ограничения и протоколы: research/icloud-constraints.md
       - Анализ реального архива: research/sample-archive-analysis.md
       - План PoC (Фаза 1): research/phase1-poc-plan.md
@@ -97,3 +98,5 @@ nav:
           - ADR-0013 Фоновое обновление индекса iCloud Photos: adr/0013-cloud-warmup.md
           - ADR-0014 Групповая проверка после загрузки: adr/0014-upload-confirmation.md
           - ADR-0015 Клиент iCloud и выбор зависимостей: adr/0015-icloudpd.md
+          - ADR-0016 Приоритет копирования и пауза запросов: adr/0016-catalog-backoff.md
+          - ADR-0017 Этапы отправки и Live Photos: adr/0017-upload-scheduling.md

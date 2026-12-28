@@ -12,6 +12,7 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
+from contextvars import ContextVar
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,13 +41,17 @@ from lllarge.backends.base import (
 )
 from lllarge.backends.confirmations import UploadConfirmations, unconfirmed
 from lllarge.backends.ipd_auth import ChallengeExpiredError, IpdService
+from lllarge.backends.photos_api import PhotosAPI
 from lllarge.backends.photos_http import check_status, get_original, parse_retry_after
+from lllarge.backends.reconciliation import UploadReconciliation
+from lllarge.backends.request_pacer import RequestPacer
 from lllarge.backends.upload_stream import monitor_upload
 from lllarge.errors import (
     AuthExpiredError,
     LLLargeError,
     PermanentAssetError,
     RateLimitError,
+    RequestDeferred,
     ServiceUnavailableError,
     TransientNetworkError,
 )
@@ -58,6 +63,8 @@ logger = logging.getLogger("lllarge.icloud")
 DOWNLOAD_CHUNK_BYTES = 64 * 1024
 ASSET_CACHE_LIMIT = 128
 RESEND_INTERVAL = 30
+_can_send: ContextVar[Callable[[], bool]] = ContextVar("can_send", default=lambda: True)
+_reconciling = ContextVar("reconciling", default=False)
 
 
 def _check_download_status(resp: requests.Response) -> None:
@@ -183,7 +190,11 @@ class ICloudPhotosBackend:
         self._meta_path = self.sessions_dir / "ipd_account_meta.json"
         self._service_factory = service_factory
         self._api: Any | None = None
+        self._pacer = RequestPacer(is_paused=lambda: not _can_send.get()())
         self._confirmations = UploadConfirmations()
+        self._reconciliation = UploadReconciliation(
+            lambda: self._api, self._photos, self._hash_stream
+        )
         self._auth_lock = asyncio.Lock()
         self._remember = True
         self._temporary_session: TemporaryDirectory[str] | None = None
@@ -192,6 +203,24 @@ class ICloudPhotosBackend:
         self._account_hint: str | None = self._load_account_hint()
         self._asset_cache: OrderedDict[str, Any] = OrderedDict()
         self._cache_lock = Lock()
+
+    def configure_requests(
+        self, remaining: Callable[[], float],
+        observe: Callable[[str, float, int | None, float], None],
+    ) -> None:
+        self._pacer.remaining = remaining
+        def on_stage(stage: str, elapsed: float, status: int | None, waited: float) -> None:
+            if stage == "catalog" and _reconciling.get():
+                stage = "reconcile"
+            observe(stage, elapsed, status, waited)
+
+        self._pacer.observe = on_stage
+
+    def _photos(self, api: Any) -> Any:
+        photos = api.photos
+        if isinstance(photos, PhotosAPI):
+            photos.pacer = self._pacer
+        return photos
 
     def _load_account_hint(self) -> str | None:
         if not self._meta_path.exists():
@@ -265,7 +294,7 @@ class ICloudPhotosBackend:
             logger.debug("Could not fetch iCloud storage quota: %s", type(exc).__name__)
             return None
 
-    def _build_auth_state_sync(self) -> AuthState:
+    def _build_auth_state_sync(self, *, include_quota: bool = True) -> AuthState:
         self._try_restore_session_sync()
         if self._api is None:
             return AuthState(
@@ -279,7 +308,7 @@ class ICloudPhotosBackend:
         authenticated = not requires_2fa and self._api.is_trusted_session
         webservices = getattr(self._api, "webservices", {}) or {}
         web_ok = bool(webservices.get("ckdatabasews") or webservices.get("photos"))
-        quota = self._extract_quota_sync(self._api) if authenticated else None
+        quota = self._extract_quota_sync(self._api) if authenticated and include_quota else None
         return AuthState(
             authenticated=authenticated,
             remember=self._remember,
@@ -292,9 +321,9 @@ class ICloudPhotosBackend:
             backend_name=self.service_name,
         )
 
-    async def get_auth_state(self) -> AuthState:
+    async def get_auth_state(self, *, include_quota: bool = True) -> AuthState:
         async with self._auth_lock:
-            return await asyncio.to_thread(self._build_auth_state_sync)
+            return await asyncio.to_thread(self._build_auth_state_sync, include_quota=include_quota)
 
     def _retry_after(self) -> int:
         return max(0, math.ceil(self._next_request - time.monotonic()))
@@ -424,6 +453,8 @@ class ICloudPhotosBackend:
             self._api.session.close()
         self._api = None
         self._account_hint = None
+        self._reconciliation.clear_hints()
+        self._confirmations.reset_timing()
         self._delivery = None
         self._next_request = 0.0
         with self._cache_lock:
@@ -471,7 +502,7 @@ class ICloudPhotosBackend:
             if asset_id in self._asset_cache:
                 self._asset_cache.move_to_end(asset_id)
                 return self._asset_cache[asset_id]
-        album = api.photos.all
+        album = self._photos(api).all
         if hasattr(album, "get"):
             candidate = album.get(asset_id)
             if candidate and (getattr(candidate, "id", None) or candidate.asset_id) == asset_id:
@@ -528,21 +559,26 @@ class ICloudPhotosBackend:
     async def catalog_cursor(self) -> str | None:
         # Capture before enumeration. A change during pagination must invalidate reuse.
         def capture() -> str | None:
-            photos = self._require_api().photos
+            api = self._require_api()
+            photos = self._photos(api)
             cursor = getattr(photos, "sync_cursor", None)
-            return cursor() if cursor else None
+            token = cursor() if cursor else None
+            self._reconciliation.set_cursor(api, token)
+            return token
 
         try:
             return await asyncio.to_thread(capture)
         except Exception as exc:
             error = _classify_icloud_exception(exc)
-            if isinstance(error, (AuthExpiredError, RateLimitError)):
+            if isinstance(error, (AuthExpiredError, TransientNetworkError)):
+                if error is exc:
+                    raise
                 raise error from exc
             return None
 
     async def catalog_unchanged(self, cursor: str) -> bool:
         def check() -> bool:
-            photos = self._require_api().photos
+            photos = self._photos(self._require_api())
             # Stop at the first event, even a removal or an unknown record type.
             events = photos.iter_changes(since=cursor)
             return next(iter(events), None) is None
@@ -551,14 +587,16 @@ class ICloudPhotosBackend:
             return await asyncio.to_thread(check)
         except Exception as exc:
             error = _classify_icloud_exception(exc)
-            if isinstance(error, (AuthExpiredError, RateLimitError)):
+            if isinstance(error, (AuthExpiredError, TransientNetworkError)):
+                if error is exc:
+                    raise
                 raise error from exc
             # The cursor may have expired. Fall back to the full metadata listing.
             return False
 
     async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
         try:
-            album = await asyncio.to_thread(lambda: self._require_api().photos.all)
+            album = await asyncio.to_thread(lambda: self._photos(self._require_api()).all)
             photos = iter(album)
             received = 0
 
@@ -577,7 +615,10 @@ class ICloudPhotosBackend:
             raise _classify_icloud_exception(exc) from exc
 
     def _hash_stream(self, api: Any, url: str, size: int) -> str:
-        response = get_original(api.photos.session, url)
+        response = get_original(
+            self._photos(api).session, url, pacer=self._pacer,
+            stage="reconcile" if _reconciling.get() else "catalog",
+        )
         with closing(response):
             _check_download_status(response)
             if response.status_code != 200:
@@ -621,25 +662,19 @@ class ICloudPhotosBackend:
             raise _classify_icloud_exception(exc) from exc
 
     async def find_uploaded_file(self, filename: str, size: int, sha256: str) -> str | None:
-        # Apple's fileChecksum is opaque. Compare actual bytes without a temporary file.
-        def search() -> str | None:
-            api = self._require_api()
-            for photo in api.photos.all:
-                if photo.filename != filename or photo.size != size:
-                    continue
-                url = photo.download_url("original")
-                if not url:
-                    continue
-                if self._hash_stream(api, url, size) == sha256:
-                    return self._photo_to_remote_asset(photo).remote_asset_id
-            return None
-
+        token = _reconciling.set(True)
         try:
-            return await asyncio.to_thread(search)
+            api = self._api
+            if api is None:
+                async with self._auth_lock:
+                    api = await asyncio.to_thread(self._require_api)
+            return await self._reconciliation.find(api, filename, size, sha256)
         except LLLargeError:
             raise
         except Exception as exc:
             raise _classify_icloud_exception(exc) from exc
+        finally:
+            _reconciling.reset(token)
 
     async def upload_file(
         self,
@@ -655,6 +690,7 @@ class ICloudPhotosBackend:
 
     async def register_upload(
         self, source_path: Path, *, on_progress: ProgressCallback | None = None,
+        can_send: Callable[[], bool] = lambda: True,
     ) -> UploadReceipt | UploadResult:
         def _do_upload() -> UploadReceipt | UploadResult:
             api = self._require_api()
@@ -671,7 +707,7 @@ class ICloudPhotosBackend:
             if on_progress:
                 on_progress(0, total)
             try:
-                photos = api.photos
+                photos = self._photos(api)
                 with monitor_upload(photos.session, os_path, total, self.bandwidth, progress):
                     if callable(getattr(photos, "upload_file", None)):
                         receipt = photos.upload_file(os_path)
@@ -681,9 +717,16 @@ class ICloudPhotosBackend:
                         progress(total, total)
                         return receipt
                     asset = photos.upload(str(os_path))
+            except (ConfirmationDeferred, RequestDeferred):
+                # Admission failed locally, before sending the registration.
+                raise
             except Exception as exc:
                 error = _classify_icloud_exception(exc)
-                if body_read:
+                if body_read or getattr(exc, "registration_started", False):
+                    self._reconciliation.remember_hint(
+                        api, source_path.name, total, getattr(exc, "receipt_hint", None),
+                        getattr(exc, "original_checksum", None),
+                    )
                     if not isinstance(error, LLLargeError):
                         error = unconfirmed()
                     error.upload_uncertain = True
@@ -713,13 +756,17 @@ class ICloudPhotosBackend:
                 remote_size_bytes=int(remote_size),
             )
 
-        return await asyncio.to_thread(_do_upload)
+        token = _can_send.set(can_send)
+        try:
+            return await asyncio.to_thread(_do_upload)
+        finally:
+            _can_send.reset(token)
 
     async def confirm_upload(
         self, receipt: UploadReceipt, expected_size: int, *, can_poll: Callable[[], bool],
     ) -> UploadResult:
         try:
-            client = await asyncio.to_thread(lambda: self._require_api().photos)
+            client = await asyncio.to_thread(lambda: self._photos(self._require_api()))
             return await self._confirmations.confirm(client, receipt, expected_size, can_poll)
         except ConfirmationDeferred:
             raise
@@ -812,7 +859,10 @@ class ICloudPhotosBackend:
             existing = target.exists()
             with open(target, "r+b" if existing else "x+b") as output:
                 while True:
-                    response = get_original(api.photos.session, url, offset=offset)
+                    response = get_original(
+                        self._photos(api).session, url, offset=offset, pacer=self._pacer,
+                        stage="download",
+                    )
                     with closing(response):
                         _check_download_status(response)
                         start, stop, expected = _download_bounds(response, offset, expected)

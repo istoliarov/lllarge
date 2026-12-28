@@ -6,6 +6,7 @@ import json
 import time
 from collections import deque
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -18,6 +19,14 @@ from lllarge.db.store import StateStore
 from lllarge.models import DryRunSummary
 
 _LIMIT = 200
+_STAGES = {
+    "reserve": "Получение адреса",
+    "bytes": "Отправка данных",
+    "register": "Регистрация",
+    "confirm": "Подтверждение",
+    "reconcile": "Сверка после сбоя",
+    "catalog": "Каталог",
+}
 _START = "Версия {}.{}.{} · SQLite с WAL и SHM при запуске {:,} Б · Возвращено в очередь {}"
 _PLAN = "Найдено {} · К копированию {} ({:,} Б) · Пар Live Photos {} · Макс. размер {:,} Б"
 _JOB = "Скопировано {} из {} ({:,} Б) · Пропущено {} · Ошибок {}"
@@ -33,6 +42,7 @@ _EVENTS = {
     "auth_expired": ("warning", "Аккаунт", "Для продолжения нужен повторный вход", ""),
     "index": ("info", "Каталог", "Каталог обновлён", "Объектов в каталоге {}"),
     "index_error": ("error", "Каталог", "Не удалось обновить каталог", ""),
+    "warm_error": ("warning", "Каталог", "Не удалось обновить каталог в фоне", ""),
     "empty_index": ("info", "Каталог", "Каталог пуст", "В каталоге нет объектов для сравнения"),
     "missing_hash": (
         "info", "Каталог", "Доступность хешей iCloud", "Нет SHA-256 у {} из {} объектов",
@@ -72,6 +82,38 @@ _EVENTS = {
 }
 
 
+@dataclass(slots=True)
+class _StageStats:
+    """Session totals only. Never keep request data or a history of samples."""
+
+    count: int = 0
+    seconds: float = 0.0
+    waited: float = 0.0
+    errors: int = 0
+    http_503: int = 0
+
+    def add(self, data: dict[str, Any]) -> None:
+        seconds, waited = data.get("seconds"), data.get("waited", 0)
+        http = data.get("http_status")
+        if any(type(t) not in (int, float) or not 0 <= t < 2**31 for t in (seconds, waited)):
+            return
+        if http is not None and (type(http) is not int or not 100 <= http <= 599):
+            return
+        self.count += 1
+        self.seconds += seconds
+        self.waited += waited
+        self.errors += http is None or not 200 <= http < 300
+        self.http_503 += http == 503
+
+    def snapshot(self, stage: str) -> dict[str, str | int]:
+        return {
+            "stage": stage, "label": _STAGES[stage], "count": self.count,
+            "mean_ms": round(self.seconds * 1000 / self.count),
+            "wait_ms": round(self.waited * 1000),
+            "errors": self.errors, "http_503": self.http_503,
+        }
+
+
 def _render(row: list[Any]) -> dict[str, str]:
     # Validate records on *both* write and reload. A malformed or edited log
     # cannot provide free-form strings, HTML or a path for the viewer to read.
@@ -101,6 +143,7 @@ class Journal:
         self._store = store
         self._path = paths.logs_dir / ("journal-demo.jsonl" if demo else "journal.jsonl")
         self._rows: deque[list[Any]] = deque(maxlen=_LIMIT)
+        self._stages = {stage: _StageStats() for stage in _STAGES}
         self._lock = RLock()
         self._recent: dict[str, float] = {}
         self._account_state = ""
@@ -150,6 +193,9 @@ class Journal:
             return {
                 "items": [_render(row) for row in reversed(self._rows)],
                 "persisted": self._persisted,
+                "upload_stages": [
+                    stats.snapshot(stage) for stage, stats in self._stages.items() if stats.count
+                ],
             }
 
     def plan(self, summary: DryRunSummary) -> None:
@@ -192,7 +238,12 @@ class Journal:
             self._account_state = kind
 
     def observe(self, event: str, data: dict[str, Any]) -> None:
-        if event == "job_status":
+        if event == "upload_stage":
+            stage = data.get("stage")
+            if type(stage) is str and stage in self._stages:
+                with self._lock:
+                    self._stages[stage].add(data)
+        elif event == "job_status":
             status = data["status"]
             if status not in ("running", "paused", "cancelled", "completed"):
                 return
@@ -214,7 +265,8 @@ class Journal:
         elif event == "remote_index_synced":
             self.record("index", data["indexed"])
         elif event == "catalog_failed":
-            self.record("index_error")
+            self.record("warm_error" if data.get("background") else "index_error",
+                        http=data.get("http_status"))
         elif event in ("item_failed", "network_offline", "network_online"):
             if event == "network_offline" and data.get("http_status") == 503:
                 event = "confirmation_wait" if data.get("confirming") is True else "service_wait"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import secrets
 import sqlite3
 import sys
@@ -214,6 +215,8 @@ def create_app(
             and not ctx.engine.has_running_jobs() and not install_lock.locked()
         ),
         idle=lambda: not active_changes and (window_ready is None or window_ready.is_set()),
+        service_wait=engine.service_wait,
+        on_throttle=engine.defer_requests,
     )
 
     def _request_restart() -> None:
@@ -548,6 +551,14 @@ def create_app(
     # ------------------------------------------------------------------
     # Remote iCloud Index & Download Browser
     # ------------------------------------------------------------------
+    def _check_catalog_wait() -> None:
+        seconds = math.ceil(ctx.engine.service_wait())
+        if seconds:
+            raise HTTPException(
+                503, detail=f"Пауза запросов к iCloud. Повторите проверку через {seconds} с.",
+                headers={"Retry-After": str(seconds)},
+            )
+
     async def _refresh(
         account: str, catalog: UploadCatalog | None = None, verify_content: bool = False,
     ) -> int:
@@ -557,6 +568,7 @@ def create_app(
             journal.record("auth_expired", http=exc.http_status)
             raise HTTPException(status_code=401, detail=format_error(exc).user_message) from exc
         except (CatalogInterrupted, LLLargeError, OSError, sqlite3.Error) as exc:
+            _check_catalog_wait()
             raise HTTPException(
                 status_code=503,
                 detail="Не удалось завершить сверку с iCloud. Повторите проверку.",
@@ -564,7 +576,8 @@ def create_app(
 
     @app.post("/api/remote/sync-index", dependencies=[Depends(verify_token)])
     async def sync_remote_index() -> dict[str, Any]:
-        auth = await ctx.backend.get_auth_state()
+        _check_catalog_wait()
+        auth = await ctx.backend.get_auth_state(include_quota=False)
         if not auth.authenticated or not auth.account_key:
             raise HTTPException(status_code=401, detail="Войдите в аккаунт.")
         if cloud.lock.locked():
@@ -652,9 +665,6 @@ def create_app(
                 status_code=400, detail=f"Путь не найден: {', '.join(missing)}"
             )
 
-        auth = await ctx.backend.get_auth_state()
-        if not auth.authenticated or not auth.account_key:
-            raise HTTPException(status_code=401, detail="Перед анализом войдите в аккаунт.")
         options = ctx.settings.model_copy()
         check_remote = (
             req.check_remote
@@ -663,6 +673,11 @@ def create_app(
         )
         if req.verify_content and not check_remote:
             raise HTTPException(status_code=409, detail="Сначала включите сверку с iCloud.")
+        if check_remote:
+            _check_catalog_wait()
+        auth = await ctx.backend.get_auth_state(include_quota=not check_remote)
+        if not auth.authenticated or not auth.account_key:
+            raise HTTPException(status_code=401, detail="Перед анализом войдите в аккаунт.")
 
         def _on_progress(step: int, label: str, pct: float, detail: str) -> None:
             ctx.events.publish(
@@ -709,7 +724,7 @@ def create_app(
         target = Path(req.target_dir)
         if target.exists() and not target.is_dir():
             raise HTTPException(status_code=400, detail="Выберите папку назначения.")
-        auth = await ctx.backend.get_auth_state()
+        auth = await ctx.backend.get_auth_state(include_quota=False)
         if not auth.authenticated or not auth.account_key:
             raise HTTPException(status_code=401, detail="Перед скачиванием войдите в аккаунт.")
 
@@ -764,6 +779,7 @@ def create_app(
         if ctx.store.get_job(job_id) is None:
             raise HTTPException(status_code=404, detail="Задача не найдена")
         await ctx.engine.pause_job(job_id)
+        cloud.after_pause()
         job = ctx.store.get_job(job_id)
         assert job is not None
         return job

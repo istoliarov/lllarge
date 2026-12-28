@@ -48,11 +48,26 @@ class RegisteredUploadBackend(Protocol):
     ) -> UploadResult: ...
 
 
+@runtime_checkable
+class ManagedUploadBackend(RegisteredUploadBackend, Protocol):
+    """An upload transport with per-stage controls shared across jobs."""
+
+    def configure_requests(
+        self, remaining: Callable[[], float],
+        observe: Callable[[str, float, int | None, float], None],
+    ) -> None: ...
+
+    async def register_upload(
+        self, source_path: Path, *, on_progress: ProgressCallback | None = None,
+        can_send: Callable[[], bool] = lambda: True,
+    ) -> UploadReceipt | UploadResult: ...
+
+
 class CloudBackend(Protocol):
     service_name: ServiceName
     bandwidth: BandwidthLimiter
 
-    async def get_auth_state(self) -> AuthState: ...
+    async def get_auth_state(self, *, include_quota: bool = True) -> AuthState: ...
 
     async def login(self, apple_id: str, password: str, *, remember: bool = True) -> AuthState: ...
 

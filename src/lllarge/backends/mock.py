@@ -134,7 +134,7 @@ class MockFaultInjectionBackend:
             raise PermanentAssetError(rule.message, http_status=rule.http_status or 400)
         return rule
 
-    async def get_auth_state(self) -> AuthState:
+    async def get_auth_state(self, *, include_quota: bool = True) -> AuthState:
         quota = (
             StorageQuota(
                 total_bytes=self._quota_total,
@@ -143,7 +143,7 @@ class MockFaultInjectionBackend:
                 over_quota=self._quota_used >= self._quota_total,
                 almost_full=self._quota_used >= int(self._quota_total * 0.9),
             )
-            if self._authenticated
+            if self._authenticated and include_quota
             else None
         )
         return AuthState(

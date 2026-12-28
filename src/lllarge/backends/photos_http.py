@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import math
 import time
+from contextlib import nullcontext
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
+from lllarge.backends.request_pacer import RequestPacer
 from lllarge.errors import (
     AuthExpiredError,
     PermanentAssetError,
@@ -38,6 +40,7 @@ def trusted_url(url: str) -> str:
 
 def get_original(
     session: requests.Session, url: str, *, offset: int = 0,
+    pacer: RequestPacer | None = None, stage: str = "reconcile",
 ) -> requests.Response:
     """Follow at most five validated GET redirects without losing Range."""
     headers = {"Accept-Encoding": "identity"}
@@ -49,9 +52,15 @@ def get_original(
         if url in visited:
             break
         visited.add(url)
-        response = session.get(
-            url, stream=True, allow_redirects=False, headers=headers, timeout=(15, 60)
-        )
+        with pacer.request(stage) if pacer else nullcontext() as outcome:
+            response = session.get(
+                url, stream=True, allow_redirects=False, headers=headers, timeout=(15, 60)
+            )
+            if outcome is not None:
+                outcome.status = response.status_code
+                if response.status_code in (421, 429, 503):
+                    retry_after = response.headers.get("Retry-After")
+                    outcome.retry_after = parse_retry_after(retry_after) or 0
         if response.status_code not in (301, 302, 303, 307, 308):
             return response
         location = response.headers.get("Location")

@@ -85,6 +85,19 @@ class UploadConfirmations:
     def __init__(self) -> None:
         self._pending: list[_Pending] = []
         self._task: asyncio.Task[None] | None = None
+        self.reset_timing()
+
+    def reset_timing(self) -> None:
+        self._initial_delay = 0.0
+
+    def _learn_delay(self, checked: int, missing: int) -> None:
+        # Only first observations count. A late video must not dominate later batches.
+        if checked and missing * 2 >= checked:
+            self._initial_delay = min(
+                UPLOAD_HYDRATION_INTERVAL, self._initial_delay + LOOKUP_WINDOW
+            )
+        elif checked and not missing:
+            self._initial_delay = max(0.0, self._initial_delay - LOOKUP_WINDOW / 4)
 
     async def confirm(
         self, client: Any, receipt: UploadReceipt, size: int, can_poll: Callable[[], bool],
@@ -94,6 +107,7 @@ class UploadConfirmations:
         self._pending.append(_Pending(
             client, receipt, size, can_poll, future, loop.time() + UPLOAD_HYDRATION_TIMEOUT,
             interval=UPLOAD_HYDRATION_INTERVAL,
+            due=loop.time() + min(self._initial_delay, UPLOAD_HYDRATION_TIMEOUT),
         ))
         if self._task is None:
             self._task = asyncio.create_task(self._drain())
@@ -137,6 +151,7 @@ class UploadConfirmations:
                     entry.future.set_exception(exc)
             return
         now = asyncio.get_running_loop().time()
+        checked = missing = 0
         for entry in batch:
             if entry.future.done():
                 continue
@@ -145,6 +160,9 @@ class UploadConfirmations:
             except Exception as exc:
                 entry.future.set_exception(exc)
                 continue
+            if entry.interval == UPLOAD_HYDRATION_INTERVAL:
+                checked += 1
+                missing += int(result is None)
             if result is not None:
                 entry.future.set_result(result)
             elif now >= entry.deadline:
@@ -152,3 +170,4 @@ class UploadConfirmations:
             else:
                 entry.due = min(now + entry.interval, entry.deadline)
                 entry.interval = min(entry.interval * 2, UPLOAD_HYDRATION_MAX_INTERVAL)
+        self._learn_delay(checked, missing)

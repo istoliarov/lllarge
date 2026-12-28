@@ -12,6 +12,7 @@ import sqlite3
 import stat
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from typing import Any
 from lllarge.backends.base import (
     CloudBackend,
     ConfirmationDeferred,
+    ManagedUploadBackend,
     RegisteredUploadBackend,
     UploadReceipt,
     UploadResult,
@@ -33,6 +35,7 @@ from lllarge.errors import (
     LLLargeError,
     PermanentAssetError,
     RateLimitError,
+    RequestDeferred,
     TransientNetworkError,
     format_error,
 )
@@ -164,6 +167,16 @@ class TransferEngine:
         self._inflight = 0
         self._confirming: dict[int, str] = {}
         self._capacity_changed = asyncio.Event()
+        if isinstance(self.backend, ManagedUploadBackend):
+            self.backend.configure_requests(self.service_wait, self._observe_request)
+
+    def _observe_request(
+        self, stage: str, seconds: float, status: int | None, waited: float,
+    ) -> None:
+        self.events.publish("upload_stage", {
+            "stage": "bytes" if stage == "upload" else stage,
+            "seconds": seconds, "http_status": status, "waited": waited,
+        })
 
     def update_settings(self, settings: UserSettings) -> None:
         if settings.concurrency != self.settings.concurrency:
@@ -216,6 +229,35 @@ class TransferEngine:
     def has_running_jobs(self) -> bool:
         return any(not task.done() for task in self._tasks.values())
 
+    def service_wait(self) -> float:
+        """Remaining server cooldown, including one restored from a previous session."""
+        return max(0.0, self._rate_limited_until - time.monotonic())
+
+    def defer_requests(self, exc: TransientNetworkError, attempt: int = 1) -> float:
+        """Share one service deadline between transfer workers and catalog requests."""
+        if isinstance(exc, RequestDeferred):
+            return max(exc.retry_after or 0, self.service_wait())
+        now = time.monotonic()
+        if exc.http_status == 503:
+            # Count outage rounds, not simultaneous failures or attempts of one file.
+            if not self._unavailable_streak or now >= self._rate_limited_until:
+                self._unavailable_streak = min(10, self._unavailable_streak + 1)
+            delay = max(exc.retry_after or 0, self._compute_backoff(
+                max(attempt, self._unavailable_streak)
+            ))
+        else:
+            delay = self._compute_backoff(attempt, retry_after=exc.retry_after)
+        if now + delay > self._rate_limited_until:
+            self._rate_limited_until = now + delay
+            self._throttle_status = exc.http_status
+            self.store.remember_throttle(
+                self.backend.service_name, time.time() + delay, exc.http_status
+            )
+        delay = self._rate_limited_until - now
+        if self.settings.concurrency == "auto":
+            self._adaptive.reduce(now, cooldown=delay + 10, throttled=True)
+        return delay
+
     async def _validate_account(self, job_id: str) -> None:
         job = self.store.get_job(job_id)
         if job is None:
@@ -225,7 +267,9 @@ class TransferEngine:
         account_key = json.loads(job.config_json).get("account_key")
         if not account_key:
             return
-        auth = await self.backend.get_auth_state()
+        auth = await self.backend.get_auth_state(
+            include_quota=job.direction == "upload" and job.status == "ready"
+        )
         if not auth.authenticated or auth.account_key != account_key:
             raise ValueError("Войдите в аккаунт, для которого была создана задача.")
         if (
@@ -523,7 +567,7 @@ class TransferEngine:
             delta = progress.update(item.id, done, total, offset, now)
             if self.settings.concurrency == "auto":
                 self._adaptive.record(delta)
-            bytes_done_ref[0] = done
+            bytes_done_ref[0] += delta
             # Keep byte accounting exact but avoid one cross-thread SSE call per chunk.
             if done == last_done or (done != total and now - last_report < 0.2):
                 return
@@ -542,6 +586,7 @@ class TransferEngine:
                 },
             )
 
+        still_confirmed = False
         try:
             if direction == "upload":
                 try:
@@ -550,31 +595,16 @@ class TransferEngine:
                     if exc.upload_uncertain:
                         self.store.mark_upload_uncertain(item.id)
                     raise
-                if (
-                    not result.verified
-                    or not result.remote_asset_id.strip()
-                    or (
-                        item.item_kind == "live_photo_pair" and not result.companion_remote_asset_id
+                if result is None:
+                    still_confirmed = True
+                else:
+                    self.store.update_item_status(
+                        item.id,
+                        "completed",
+                        remote_asset_id=result.remote_asset_id,
+                        companion_remote_asset_id=result.companion_remote_asset_id,
+                        clear_error=True,
                     )
-                    or result.remote_size_bytes != item.total_size_bytes
-                    or (
-                        result.remote_checksum and item.sha256
-                        and re.fullmatch(r"[0-9a-fA-F]{64}", result.remote_checksum)
-                        and result.remote_checksum.lower() != item.sha256
-                    )
-                ):
-                    self.store.mark_upload_uncertain(item.id)
-                    raise PermanentAssetError(
-                        "Unconfirmed upload or metadata mismatch",
-                        user_message="Загрузка не подтверждена. Проверьте оригинал в облаке.",
-                    )
-                self.store.update_item_status(
-                    item.id,
-                    "completed",
-                    remote_asset_id=result.remote_asset_id,
-                    companion_remote_asset_id=result.companion_remote_asset_id,
-                    clear_error=True,
-                )
             else:
                 written = await self._execute_download(item, _on_progress, Path(target_root))
                 bytes_done_ref[0] = written
@@ -588,19 +618,29 @@ class TransferEngine:
                 http_status=200,
                 error_class="none",
                 bytes_transferred=bytes_done_ref[0],
-                detail="ok",
+                detail="still confirmed" if still_confirmed else "ok",
             )
             if t0 >= self._rate_limited_until and self._unavailable_streak:
                 self._unavailable_streak = 0
                 self.events.publish("network_online", {"job_id": job_id})
             stats.update(network_state="online", retry_in_sec=0, http_status=None)
+            if still_confirmed:
+                return
             self.events.publish(
                 "item_completed",
                 {"job_id": job_id, "item_id": item.id, "filename": item.filename},
             )
 
+        except RequestDeferred as exc:
+            # Another worker already recorded this outage. Preserve any uncertain
+            # write and wait without consuming one of this file's network retries.
+            delay = max(0.05, self.service_wait(), exc.retry_after or 0)
+            next_at = datetime.now(UTC) + timedelta(seconds=delay)
+            self.store.update_item_status(
+                item.id, "retry_wait", next_retry_at=next_at.isoformat(timespec="milliseconds"),
+            )
         except ConfirmationDeferred:
-            # The receipt was checkpointed before yielding to the read-only poller.
+            # No bytes sent, or the receipt was checkpointed before the next poll.
             self.store.update_item_status(item.id, "queued")
         except sqlite3.Error:
             # Keep in_progress intact. Recovery must treat a lost receipt as uncertain.
@@ -620,28 +660,13 @@ class TransferEngine:
 
         except (RateLimitError, TransientNetworkError) as exc:
             fmt = format_error(exc)
-            now = time.monotonic()
-            unavailable = exc.http_status == 503
-            if unavailable:
-                # Count outage rounds, not simultaneous failures or attempts of one file.
-                if not self._unavailable_streak or now >= self._rate_limited_until:
-                    self._unavailable_streak = min(10, self._unavailable_streak + 1)
-                delay = max(exc.retry_after or 0, self._compute_backoff(
-                    max(attempt_no, self._unavailable_streak)
-                ))
+            shared = exc.http_status == 503 or isinstance(exc, RateLimitError)
+            if shared:
+                delay = self.defer_requests(exc, attempt_no)
             else:
                 delay = self._compute_backoff(attempt_no, retry_after=exc.retry_after)
-            shared = unavailable or isinstance(exc, RateLimitError)
-            if shared:
-                if now + delay > self._rate_limited_until:
-                    self._rate_limited_until = now + delay
-                    self._throttle_status = exc.http_status
-                    self.store.remember_throttle(
-                        self.backend.service_name, time.time() + delay, exc.http_status
-                    )
-                delay = self._rate_limited_until - now
-            if self.settings.concurrency == "auto":
-                self._adaptive.reduce(now, cooldown=delay + 10, throttled=shared)
+                if self.settings.concurrency == "auto":
+                    self._adaptive.reduce(time.monotonic(), cooldown=delay + 10, throttled=False)
             self.store.record_attempt(
                 item_id=item.id,
                 attempt_no=attempt_no,
@@ -732,7 +757,16 @@ class TransferEngine:
                 },
             )
 
-    async def _execute_upload(self, item: ItemRecord, on_progress: Any) -> UploadResult:
+    async def _execute_upload(self, item: ItemRecord, on_progress: Any) -> UploadResult | None:
+        """Issue one registered component. None means the confirmed still yielded to the MOV."""
+        stop = self._stop_flags[item.job_id]
+        admitted_after = self._rate_limited_until
+
+        def can_send() -> bool:
+            # An old worker must not become a second probe after a new cooldown expires.
+            return (not stop.is_set() and self._rate_limited_until <= admitted_after
+                    and time.monotonic() >= self._rate_limited_until)
+
         primary = Path(item.primary_path)
         sources = [(primary, item.sha256)]
         if item.item_kind == "live_photo_pair":
@@ -754,7 +788,29 @@ class TransferEngine:
                     "Source changed after scan",
                     user_message="Файл изменился после анализа. Повторите анализ папки.",
                 )
-        result = await self._send_or_reconcile(item, sources, on_progress)
+        if not can_send():
+            raise ConfirmationDeferred
+        pair = item.item_kind == "live_photo_pair"
+        staged = pair and isinstance(self.backend, RegisteredUploadBackend)
+        video = staged and bool(item.remote_asset_id)
+        size = item.total_size_bytes
+        if staged:
+            # Only the current component's receipt, original size and hash belong to this
+            # registration. A confirmed frame is an offset, never newly transferred bytes.
+            if sum(info.st_size for _, info in snapshots) != item.total_size_bytes:
+                raise PermanentAssetError("Live Photo size changed after scan")
+            size = snapshots[int(video)][1].st_size
+            offset = snapshots[0][1].st_size if video else 0
+            sources = [sources[int(video)]]
+
+            def progress(done: int, _total: int) -> None:
+                on_progress(offset + done, item.total_size_bytes, offset=offset)
+
+            if offset:
+                progress(0, size)
+        else:
+            progress = on_progress
+        result = await self._send_or_reconcile(item, sources, progress, can_send)
         if isinstance(result, UploadReceipt):
             self._check_upload_sources(snapshots)
             if not item.pending_asset_id:
@@ -762,13 +818,40 @@ class TransferEngine:
             self._confirming[item.id] = item.job_id
             self._progress[item.job_id].finish(item.id)
             self._capacity_changed.set()
-            stop = self._stop_flags[item.job_id]
+            if not can_send():
+                raise ConfirmationDeferred
             assert isinstance(self.backend, RegisteredUploadBackend)
-            result = await self.backend.confirm_upload(
-                result, item.total_size_bytes,
-                can_poll=lambda: not stop.is_set() and time.monotonic() >= self._rate_limited_until,
-            )
+            result = await self.backend.confirm_upload(result, size, can_poll=can_send)
         self._check_upload_sources(snapshots)
+        expected = sources[0][1]
+        if (
+            not result.verified
+            or not result.remote_asset_id.strip()
+            or (pair and not staged and not result.companion_remote_asset_id)
+            or (video and item.remote_asset_id == result.remote_asset_id)
+            or result.remote_size_bytes != size
+            or (
+                result.remote_checksum and expected
+                and re.fullmatch(r"[0-9a-fA-F]{64}", result.remote_checksum)
+                and result.remote_checksum.lower() != expected
+            )
+        ):
+            error = PermanentAssetError(
+                "Unconfirmed upload or metadata mismatch",
+                user_message="Загрузка не подтверждена. Проверьте оригинал в облаке.",
+            )
+            error.upload_uncertain = True
+            raise error
+        if staged:
+            if not video:
+                self.store.queue_live_video(item.id, result.remote_asset_id)
+                return None
+            assert item.remote_asset_id
+            return UploadResult(
+                remote_asset_id=item.remote_asset_id,
+                companion_remote_asset_id=result.remote_asset_id,
+                remote_size_bytes=item.total_size_bytes,
+            )
         return result
 
     @staticmethod
@@ -792,7 +875,8 @@ class TransferEngine:
                 raise error
 
     async def _send_or_reconcile(
-        self, item: ItemRecord, sources: list[tuple[Path, str | None]], on_progress: Any
+        self, item: ItemRecord, sources: list[tuple[Path, str | None]], on_progress: Any,
+        can_send: Callable[[], bool],
     ) -> UploadResult | UploadReceipt:
         primary = sources[0][0]
         if (item.pending_master_id and item.pending_asset_id
@@ -801,7 +885,7 @@ class TransferEngine:
         if item.upload_uncertain:
             # The server may have committed before the process lost its response.
             # With a durable still ID only the video could have been in flight.
-            video_pending = item.item_kind == "live_photo_pair" and bool(item.remote_asset_id)
+            video_pending = len(sources) == 2 and bool(item.remote_asset_id)
             path, digest = sources[1 if video_pending else 0]
             size = to_os_path(path).stat().st_size
             found = None
@@ -816,16 +900,18 @@ class TransferEngine:
                         "Проверьте iCloud. «Повторить все» повторит только проверку этого файла."
                     ),
                 )
-            if item.item_kind != "live_photo_pair" or video_pending:
+            if len(sources) == 1 or video_pending:
                 return UploadResult(
                     remote_asset_id=(item.remote_asset_id or found) if video_pending else found,
                     companion_remote_asset_id=found if video_pending else None,
-                    remote_size_bytes=item.total_size_bytes,
+                    remote_size_bytes=item.total_size_bytes if video_pending else size,
                 )
             # The backend must persist the still ID before sending the video.
             self.store.update_item_status(item.id, "in_progress", remote_asset_id=found)
             item.remote_asset_id = found
-        if item.item_kind == "live_photo_pair":
+        if len(sources) == 2:  # Legacy backend handles both parts in a single call.
+            if not can_send():
+                raise ConfirmationDeferred
             # A confirmed still contributes to pair progress but is not sent again.
             offset = to_os_path(primary).stat().st_size if item.remote_asset_id else 0
             if offset:
@@ -839,6 +925,10 @@ class TransferEngine:
                     item.id, "in_progress", remote_asset_id=remote_id
                 ),
                 on_progress=lambda done, total: on_progress(done, total, offset=offset),
+            )
+        if isinstance(self.backend, ManagedUploadBackend):
+            return await self.backend.register_upload(
+                primary, on_progress=on_progress, can_send=can_send,
             )
         if isinstance(self.backend, RegisteredUploadBackend):
             return await self.backend.register_upload(primary, on_progress=on_progress)

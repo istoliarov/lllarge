@@ -441,6 +441,24 @@ class StateStore:
         with self.transaction() as conn:
             conn.execute("UPDATE items SET upload_uncertain = 1 WHERE id = ?", (item_id,))
 
+    def queue_live_video(self, item_id: int, still_id: str) -> None:
+        """Checkpoint the verified still and release the pair for its next component."""
+        with self.transaction() as conn:
+            updated = conn.execute(
+                """UPDATE items SET status = 'queued', remote_asset_id = ?,
+                   pending_master_id = NULL, pending_asset_id = NULL, upload_uncertain = 0,
+                   retry_count = 0, next_retry_at = NULL, last_error_code = NULL,
+                   last_error_user_message = NULL,
+                   last_error_message = NULL, updated_at = ?
+                   WHERE id = ? AND item_kind = 'live_photo_pair' AND status = 'in_progress'
+                   AND remote_asset_id IS NULL
+                   AND (pending_asset_id IS NULL OR pending_asset_id = ?)
+                """,
+                (still_id, utc_now_iso(), item_id, still_id),
+            )
+            if updated.rowcount != 1:
+                raise sqlite3.IntegrityError("Live Photo still checkpoint changed")
+
     def inherit_upload_checks(self, job_id: str) -> None:
         """A fresh scan of the same content must not bypass an unresolved crash."""
         with self.transaction() as conn:
@@ -870,6 +888,24 @@ class StateStore:
                 (service, account),
             ).fetchone()
             return row[0] if row else None
+
+    def last_catalog_check(self, service: str, account: str) -> str | None:
+        """Read the last complete verification without scanning any catalog rows."""
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT COALESCE(c.verified_at, s.checked_at)
+                   FROM catalog_state s LEFT JOIN catalog_checks c ON c.service=s.service
+                   WHERE s.service=? AND s.account_key=?""", (service, account)
+            ).fetchone()
+            return row[0] if row else None
+
+    def has_paused_jobs(self, service: str) -> bool:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT 1 FROM jobs WHERE service=? "
+                "AND status IN ('paused', 'paused_auth') LIMIT 1",
+                (service,),
+            ).fetchone() is not None
 
     def catalog_revision(self, service: str) -> str:
         with self._lock:

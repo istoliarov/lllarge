@@ -1076,6 +1076,11 @@
   #upd-status-chip { margin-left: auto; white-space: normal; }
   #settings-feedback { margin: 0; color: var(--md-sys-color-on-surface-variant); font-size: .9rem; }
   #settings-feedback:empty { display: none; }
+  #log-stages .table-wrap { margin-bottom: 1rem; }
+  #log-stages table { min-width: 40rem; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+  #log-stages :is(th, td):not(:first-child) { text-align: right; padding-inline: .55rem; }
+  #log-stages td:not(:first-child) { white-space: nowrap; }
+  #log-503 { margin-left: auto; }
   .log-event > summary { display: grid; grid-template-columns: 8rem 9rem 1fr auto; font-size: .88rem; font-weight: 400; }
   .log-event time { font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--md-sys-color-on-surface-variant); }
   .log-category { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
@@ -1784,6 +1789,19 @@
             <button class="m3-btn sm" id="log-refresh"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> Обновить</button>
           </div>
           <div id="log-notice" class="muted" role="status" hidden></div>
+          <details class="disclosure" id="log-stages" hidden>
+            <summary>Статистика iCloud за сеанс <span class="m3-chip warn" id="log-503" hidden></span></summary>
+            <div class="table-wrap">
+              <table aria-label="Статистика iCloud за сеанс">
+                <thead><tr>
+                  <th>Этап</th><th>Операций</th><th>Среднее время</th>
+                  <th title="Сумма задержек перед запросами во всех потоках">Ожидание лимита, всего</th>
+                  <th>Ошибок</th><th>Из них 503</th>
+                </tr></thead>
+                <tbody id="log-stage-rows"></tbody>
+              </table>
+            </div>
+          </details>
           <div id="log-entries"></div>
         </div>
       </section>
@@ -3314,6 +3332,25 @@ function renderJournal() {
     host.append(empty);
   }
 }
+function renderStageStats(stages = []) {
+  const table = ui("log-stage-rows");
+  table.replaceChildren();
+  ui("log-stages").hidden = !stages.length;
+  const number = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 2});
+  const duration = ms => ms < 1000 ? number.format(ms) + " мс" : number.format(ms / 1000) + " с";
+  let unavailable = 0;
+  for (const stage of stages) {
+    unavailable += stage.http_503;
+    const row = table.insertRow();
+    for (const value of [stage.label, number.format(stage.count), duration(stage.mean_ms),
+                         duration(stage.wait_ms), number.format(stage.errors), number.format(stage.http_503)]) {
+      row.insertCell().textContent = value;
+    }
+  }
+  const chip = ui("log-503");
+  chip.hidden = !unavailable;
+  chip.textContent = unavailable ? "HTTP 503 · " + number.format(unavailable) : "";
+}
 async function refreshJournal() {
   const button = ui("log-refresh");
   if (button.disabled) return;
@@ -3323,6 +3360,7 @@ async function refreshJournal() {
   try {
     const data = await api("/api/journal");
     journalItems = data.items;
+    renderStageStats(data.upload_stages);
     renderJournal();
     notice.hidden = data.persisted;
     notice.textContent = "Журнал доступен только до закрытия приложения.";

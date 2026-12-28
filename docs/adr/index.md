@@ -22,3 +22,5 @@
 | [ADR-0013](0013-cloud-warmup.md) | Фоновое обновление индекса iCloud Photos | Принят |
 | [ADR-0014](0014-upload-confirmation.md) | Групповая проверка после загрузки в iCloud Photos | Принят |
 | [ADR-0015](0015-icloudpd.md) | Клиент iCloud и выбор зависимостей | Принят |
+| [ADR-0016](0016-catalog-backoff.md) | Приоритет копирования и пауза запросов к iCloud | Принят |
+| [ADR-0017](0017-upload-scheduling.md) | Этапы отправки, Live Photos и восстановление | Принят |

@@ -30,6 +30,10 @@ class EventBus:
         if self._observer is not None:
             with suppress(Exception):
                 self._observer(event_type, data)
+        # High-volume transport diagnostics are aggregated locally by the journal.
+        # Individual requests would crowd out progress events in bounded SSE queues.
+        if event_type == "upload_stage":
+            return
         payload = {
             "type": event_type,
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),

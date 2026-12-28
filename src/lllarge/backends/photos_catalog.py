@@ -10,7 +10,7 @@ from itertools import batched
 from urllib.parse import quote
 
 from lllarge.backends.photos_http import check_cloud_error, trusted_url
-from lllarge.errors import TransientNetworkError
+from lllarge.errors import PermanentAssetError, TransientNetworkError
 
 _ZONE = {"zoneName": "PrimarySync", "zoneType": "REGULAR_CUSTOM_ZONE"}
 _COUNT_INDEX = "CPLAssetByAssetDateWithoutHiddenOrDeleted"
@@ -149,7 +149,7 @@ class PhotosCatalog:
                 return _text(zone.get("syncToken"))
         raise _incomplete()
 
-    def iter_changes(self, *, since: str) -> Iterator[dict]:
+    def iter_changes(self, *, since: str, first_page_only: bool = False) -> Iterator[dict]:
         # Any record, including deletions and unfamiliar types, invalidates the snapshot.
         token = _text(since)
         seen = {token}
@@ -169,11 +169,62 @@ class PhotosCatalog:
             token = _text(zone.get("syncToken"))
             for record in _entries(zone):
                 yield _checked(record)
-            if not zone.get("moreComing"):
+            if first_page_only or not zone.get("moreComing"):
                 return
             if token in seen:
                 raise _incomplete()
             seen.add(token)
+
+    def recovery_candidates(
+        self, ids: dict[str, str], cursor: str | None, checksums: set[str],
+    ) -> Iterator[Photo]:
+        """Bounded hints from a registration error, then at most one change page."""
+        if ids:
+            response = self.cloudkit("/records/lookup", {
+                "zoneID": _ZONE, "desiredKeys": _KEYS,
+                "records": [{"recordName": key} for key in dict.fromkeys([*ids, *ids.values()])],
+            })
+            yield from _candidates(_entries(response), ids, set())
+        if checksums and cursor:
+            try:
+                page = list(self.iter_changes(since=cursor, first_page_only=True))
+            except PermanentAssetError:
+                # An expired cursor does not prevent a full, read-only verification.
+                return
+            yield from _candidates(page, {}, checksums)
+
+
+def _candidates(
+    records: list[dict], ids: dict[str, str], checksums: set[str],
+) -> Iterator[Photo]:
+    by_id: dict[str, dict] = {}
+    for record in records:
+        if record.get("serverErrorCode") in ("NOT_FOUND", "UNKNOWN_ITEM"):
+            continue
+        _checked(record)
+        if record.get("deleted") or not isinstance(record.get("fields"), dict):
+            continue
+        name = _text(record.get("recordName"))
+        if name in by_id:
+            return
+        if not _value(record, "isDeleted"):
+            by_id[name] = record
+    for name, asset in by_id.items():
+        if asset.get("recordType") != "CPLAsset":
+            continue
+        ref = _value(asset, "masterRef")
+        master_id = ref.get("recordName") if isinstance(ref, dict) else None
+        if not isinstance(master_id, str):
+            continue
+        master = by_id.get(master_id)
+        if not master or master.get("recordType") != "CPLMaster":
+            continue
+        resource = _value(master, "resOriginalRes")
+        if not isinstance(resource, dict) or type(resource.get("size")) is not int:
+            continue
+        checksum = resource.get("fileChecksum")
+        if ids.get(name) == master_id or (isinstance(checksum, str) and checksum in checksums):
+            yield _photo(asset, master)
 
 
 class _Album:

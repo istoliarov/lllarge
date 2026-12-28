@@ -66,6 +66,8 @@ async def refresh_catalog(
                 size = max(0, part.size_bytes)
                 candidate = size in catalog.sizes
                 if size and candidate and not digest and verify_content:
+                    if should_stop and should_stop():
+                        raise CatalogInterrupted
                     if progress:
                         progress(total, verified + 1)
                     digest = await backend.hash_original(asset, live_video=movie)
@@ -107,6 +109,8 @@ async def refresh_catalog(
             batch.append(asset)
             if len(batch) == 64:
                 await flush()
+                if should_stop and should_stop():
+                    raise CatalogInterrupted
         if batch:
             await flush()
         if should_stop and should_stop():

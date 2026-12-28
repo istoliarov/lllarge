@@ -1,0 +1,121 @@
+"""Synthetic upload diagnostics, without iCloud, application logs or private data."""
+
+import asyncio
+import json
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from lllarge.backends.mock import MockFaultInjectionBackend
+from lllarge.config import UserSettings, save_settings
+from lllarge.engine.events import EventBus
+from lllarge.journal import Journal
+from lllarge.web.app import create_app
+
+
+def test_stage_totals_stay_in_memory_across_parallel_workers(app_paths, store):
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    bus = EventBus(observer=journal.observe)
+    path = app_paths.logs_dir / "journal-demo.jsonl"
+    original = path.read_bytes()
+
+    def worker(status):
+        for _ in range(3500):
+            bus.publish("upload_stage", {
+                "stage": "confirm", "seconds": 0.125, "http_status": status, "waited": 0.01,
+                "filename": "private.jpg", "message": "sensitive", "url": "secret",
+            })
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(worker, [200, None, 429, 503]))
+    snapshot = journal.snapshot()
+    assert snapshot["upload_stages"] == [{
+        "stage": "confirm", "label": "Подтверждение", "count": 14000,
+        "mean_ms": 125, "wait_ms": 140000, "errors": 10500, "http_503": 3500,
+    }]
+    assert len(snapshot["items"]) == 1
+    assert path.read_bytes() == original
+    assert not Journal(app_paths, store, demo=True, recovered=0).snapshot()["upload_stages"]
+
+
+async def test_stage_samples_never_displace_progress_in_sse(app_paths, store):
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    bus = EventBus(max_queue=1, observer=journal.observe)
+    stream = bus.subscribe()
+    try:
+        bus.publish("job_runtime", {"progress": 0.5})
+        bus.publish("upload_stage", {"stage": "reserve", "seconds": 0.3, "http_status": 200})
+        await asyncio.sleep(0)
+        assert "event: job_runtime" in await asyncio.wait_for(anext(stream), 1)
+        assert journal.snapshot()["upload_stages"][0]["mean_ms"] == 300
+    finally:
+        await stream.aclose()
+
+
+def test_stage_snapshot_is_validated_and_requires_local_token(app_paths):
+    save_settings(app_paths, UserSettings(prevent_sleep=False, warm_cloud_catalog=False))
+    app = create_app(
+        paths=app_paths, backend=MockFaultInjectionBackend(), session_token="synthetic",
+    )
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        bus = app.state.ctx.events
+        stages = ["reserve", "bytes", "register", "confirm", "reconcile", "catalog"]
+        for stage in reversed(stages):
+            for seconds in (0.2, 1.8):
+                bus.publish("upload_stage", {
+                    "stage": stage, "seconds": seconds, "http_status": 201, "extra": "private",
+                })
+        for invalid in (
+            {"stage": "private"}, {"stage": []}, {"seconds": float("nan")},
+            {"waited": float("inf")}, {"waited": -1}, {"seconds": 10**1000},
+            {"http_status": 600}, {"http_status": "503"}, {"seconds": True},
+        ):
+            bus.publish("upload_stage", {
+                "stage": "bytes", "seconds": 1, "http_status": 503, **invalid,
+            })
+        assert client.get("/api/journal").status_code == 401
+        reply = client.get("/api/journal", headers={"X-LLLarge-Token": "synthetic"})
+        assert reply.headers["cache-control"] == "no-store"
+        totals = reply.json()["upload_stages"]
+        assert [s["stage"] for s in totals] == stages
+        assert all(s["count"] == 2 and s["mean_ms"] == 1000 for s in totals)
+        assert not any(s["wait_ms"] or s["errors"] or s["http_503"] for s in totals)
+        assert "private" not in json.dumps(reply.json())
+
+
+def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is needed for the synthetic UI test")
+    html = (Path(__file__).parents[1] / "src/lllarge/web/static/index.html").read_text("utf-8")
+    assert "renderStageStats(data.upload_stages)" in html
+    start = html.index("function renderStageStats(")
+    script = html[start:html.index("async function refreshJournal", start)]
+    script += """
+        const assert = require("node:assert/strict");
+        const rows = [];
+        const controls = {"log-stages": {}, "log-503": {}, "log-stage-rows": {
+          replaceChildren() { rows.length = 0; },
+          insertRow() {
+            const cells = [];
+            rows.push(cells);
+            return {insertCell() { const cell = {}; cells.push(cell); return cell; }};
+          }
+        }};
+        const ui = id => controls[id];
+        renderStageStats();
+        assert.ok(ui("log-stages").hidden);
+        const stage = {label:"Отправка", count:5, mean_ms:55, wait_ms:1500, errors:2, http_503:1};
+        renderStageStats([stage, stage]);
+        assert.equal(ui("log-stages").hidden, false);
+        assert.equal(ui("log-503").textContent, "HTTP 503 · 2");
+        assert.deepEqual(rows[0].map(c => c.textContent), ["Отправка","5","55 мс","1,5 с","2","1"]);
+        renderStageStats([{...stage, http_503:0}]);
+        assert.equal(rows.length, 1);
+        assert.ok(ui("log-503").hidden);
+    """
+    subprocess.run([node, "-"], input=script.encode("utf-8"), timeout=10, check=True)

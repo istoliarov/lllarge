@@ -9,10 +9,11 @@ from datetime import UTC, datetime, timedelta
 from lllarge.backends.base import CloudBackend
 from lllarge.db.store import StateStore
 from lllarge.engine.events import EventBus
-from lllarge.errors import AuthExpiredError, RateLimitError
+from lllarge.errors import AuthExpiredError, RateLimitError, TransientNetworkError
 from lllarge.scanner.catalog import CatalogInterrupted, UploadCatalog, refresh_catalog
 
 START_DELAY = 5
+RESUME_DELAY = 60
 REFRESH_INTERVAL = 3600
 RETRY_DELAY = 900
 BUSY_DELAY = 30
@@ -22,12 +23,16 @@ class CloudCatalog:
     def __init__(
         self, store: StateStore, backend: CloudBackend, events: EventBus,
         *, enabled: Callable[[], bool], idle: Callable[[], bool],
+        service_wait: Callable[[], float] = lambda: 0.0,
+        on_throttle: Callable[[TransientNetworkError], float] | None = None,
     ):
         self.store = store
         self.backend = backend
         self.events = events
         self.enabled = enabled
         self.idle = idle
+        self.service_wait = service_wait
+        self.on_throttle = on_throttle
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
         self.closing = False
@@ -38,7 +43,7 @@ class CloudCatalog:
         self.needs_login = False
         self.confirmed = False
         self.deferred = False
-        self.due = datetime.now(UTC) + timedelta(seconds=START_DELAY)
+        self.restart_timer()
         # The Apple cursor never leaves this process. A database reopened after
         # restart or changed by another instance needs a fresh listing.
         self._snapshot: tuple[str, str, str] | None = None
@@ -53,10 +58,18 @@ class CloudCatalog:
 
     def restart_timer(self) -> None:
         self.deferred = False
-        self.schedule(START_DELAY)
+        paused = self.store.has_paused_jobs(self.backend.service_name)
+        self.schedule(RESUME_DELAY if paused else START_DELAY)
+
+    def after_pause(self) -> None:
+        # Give a short pause, update or re-login priority over starting a new listing.
+        if self.due < datetime.now(UTC) + timedelta(seconds=RESUME_DELAY):
+            self.deferred = False
+            self.schedule(RESUME_DELAY)
+            self.events.publish("catalog_idle", {})
 
     def schedule(self, delay: float) -> None:
-        self.due = datetime.now(UTC) + timedelta(seconds=delay)
+        self.due = datetime.now(UTC) + timedelta(seconds=max(delay, self.service_wait()))
         self.wake.set()
 
     def _defer(self) -> None:
@@ -76,18 +89,35 @@ class CloudCatalog:
             ) else None,
         }
 
-    def _failure(self, exc: Exception) -> None:
+    def _failure(self, exc: Exception, *, background: bool) -> None:
         self.failed = True
         self.confirmed = False
         self.needs_login = isinstance(exc, AuthExpiredError)
         delay = REFRESH_INTERVAL if self.needs_login else RETRY_DELAY
-        if isinstance(exc, RateLimitError):
+        if isinstance(exc, TransientNetworkError):
             delay = max(delay, exc.retry_after or 0)
+            if self.on_throttle and (isinstance(exc, RateLimitError) or exc.http_status == 503):
+                delay = max(delay, self.on_throttle(exc))
         self.schedule(delay)
-        self.events.publish("catalog_failed", {})
+        self.events.publish("catalog_failed", {
+            "background": background, "http_status": getattr(exc, "http_status", None),
+        })
 
     def _stop(self) -> bool:
-        return self.closing or not self.enabled()
+        return self.closing or not self.enabled() or self.service_wait() > 0
+
+    def _recent_check_remaining(self, account: str) -> float:
+        # This timestamp only schedules background work. A new plan must still
+        # revalidate with Apple, even immediately after a restart.
+        verified = self.store.last_catalog_check(self.backend.service_name, account)
+        if verified:
+            try:
+                age = (datetime.now(UTC) - datetime.fromisoformat(verified)).total_seconds()
+            except (TypeError, ValueError):
+                return 0
+            if 0 <= age < REFRESH_INTERVAL:
+                return REFRESH_INTERVAL - age
+        return 0
 
     def _progress(self, count: int, verifying: int) -> None:
         self.processed = count
@@ -98,6 +128,10 @@ class CloudCatalog:
         self, account: str, plan: UploadCatalog | None, verify: bool, background: bool,
     ) -> int:
         service = self.backend.service_name
+
+        def interrupted() -> bool:
+            return self._stop() if background else self.service_wait() > 0
+
         stamp = self.store.catalog_stamp(service, account)
         if (self._snapshot and self._snapshot[:2] == (account, stamp)
                 and not verify and (background or plan is not None)
@@ -113,13 +147,15 @@ class CloudCatalog:
                 raise CatalogInterrupted
             return total
 
+        if interrupted():
+            raise CatalogInterrupted
         self._snapshot = None
         cursor = await self.backend.catalog_cursor()
-        if background and self._stop():
+        if interrupted():
             raise CatalogInterrupted
         total = await refresh_catalog(
             self.store, self.backend, account, plan, verify_content=verify,
-            progress=self._progress, should_stop=self._stop if background else None,
+            progress=self._progress, should_stop=interrupted,
         )
         if background and self.idle() and not self._stop():
             await asyncio.to_thread(self.store.trim_idle_wal)
@@ -133,7 +169,7 @@ class CloudCatalog:
         *, background: bool = False,
     ) -> int:
         async with self.lock:
-            if background and self._stop():
+            if self.service_wait() > 0 or (background and self._stop()):
                 raise CatalogInterrupted
             self.running = True
             self.failed = False
@@ -149,7 +185,7 @@ class CloudCatalog:
                 self.schedule(BUSY_DELAY)
                 raise
             except Exception as exc:
-                self._failure(exc)
+                self._failure(exc, background=background)
                 raise
             finally:
                 self.running = False
@@ -172,12 +208,17 @@ class CloudCatalog:
             if not self.enabled() or not self.idle() or self.lock.locked():
                 self._defer()
                 continue
+            if wait := self.service_wait():
+                self.deferred = False
+                self.schedule(wait)
+                self.events.publish("catalog_idle", {})
+                continue
             try:
-                state = await self.backend.get_auth_state()
+                state = await self.backend.get_auth_state(include_quota=False)
             except Exception as exc:
                 if not self.wake.is_set() and not self.running:
                     self.deferred = False
-                    self._failure(exc)
+                    self._failure(exc, background=True)
                     self.events.publish("catalog_idle", {})
                 continue
             if self.wake.is_set():
@@ -190,6 +231,12 @@ class CloudCatalog:
                 continue
             if self._stop() or not self.idle() or self.lock.locked():
                 self._defer()
+                continue
+            if not self.failed and (wait := self._recent_check_remaining(state.account_key)):
+                self.deferred = False
+                self.needs_login = False
+                self.schedule(wait)
+                self.events.publish("catalog_idle", {})
                 continue
             try:
                 await self.refresh(state.account_key, background=True)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import tracemalloc
 import weakref
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +25,7 @@ from lllarge.backends.icloud_photos import (
     ICloudPhotosBackend,
     _classify_icloud_exception,
 )
-from lllarge.backends.photos_api import _registration
+from lllarge.backends.photos_api import PhotosAPI, _registration
 from lllarge.backends.photos_http import get_original, parse_retry_after, trusted_url
 from lllarge.errors import (
     AuthExpiredError,
@@ -187,6 +188,34 @@ async def test_catalog_cursor_checks_changes_without_downloading(tmp_path):
     assert not service.session_obj.last_headers
 
 
+@pytest.mark.parametrize("route", ["cursor", "changes"])
+@pytest.mark.parametrize("status,delay", [(503, 1800), (429, 3600), (421, 2100)])
+async def test_catalog_probe_preserves_server_pause(tmp_path, route, status, delay):
+    def post(url, **opts):
+        assert url.endswith("/zones/list" if route == "cursor" else "/changes/zone")
+        response = requests.Response()
+        response.status_code = status
+        response.headers["Retry-After"] = str(delay if status == 429 else 100)
+        response._content = b"maintenance" if status == 429 else (
+            f'{{"retryAfter": {delay}}}'
+        ).encode()
+        return nullcontext(response)
+
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = _FakePyiCloudService("synthetic")
+    backend._api.photos = PhotosAPI(
+        session=SimpleNamespace(post=post), params={},
+        webservices={"ckdatabasews": {"url": "https://mock.icloud.com"}},
+    )
+    error = ServiceUnavailableError if status == 503 else RateLimitError
+    with pytest.raises(error) as caught:
+        if route == "cursor":
+            await backend.catalog_cursor()
+        else:
+            await backend.catalog_unchanged("synthetic")
+    assert caught.value.http_status == status and caught.value.retry_after == delay
+
+
 async def test_incomplete_listing_must_not_look_like_empty_library(tmp_path):
     class TruncatedAlbum(list):
         def __len__(self):
@@ -287,6 +316,19 @@ async def test_lost_registration_response_requires_check(tmp_path, monkeypatch):
     with pytest.raises(TransientNetworkError) as error:
         await backend.upload_file(source)
     assert error.value.upload_uncertain
+
+
+async def test_catalog_auth_check_skips_quota_request(tmp_path, monkeypatch):
+    backend = ICloudPhotosBackend(tmp_path / "sessions")
+    backend._api = _FakePyiCloudService("synthetic")
+    backend._account_hint = "synthetic"
+    calls = []
+    monkeypatch.setattr(backend, "_extract_quota_sync", lambda api: calls.append(api))
+    state = await backend.get_auth_state(include_quota=False)
+    assert state.authenticated and state.account_key and state.quota is None
+    assert calls == []
+    await backend.get_auth_state()
+    assert calls == [backend._api]
 
 
 @pytest.mark.asyncio

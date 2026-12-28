@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import time
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from uuid import uuid4
 
@@ -18,7 +21,13 @@ from lllarge.backends.photos_http import (
     parse_retry_after,
     trusted_url,
 )
-from lllarge.errors import AuthExpiredError, PermanentAssetError, TransientNetworkError
+from lllarge.backends.request_pacer import THROTTLED, RequestOutcome, RequestPacer
+from lllarge.errors import (
+    AuthExpiredError,
+    PermanentAssetError,
+    RequestDeferred,
+    TransientNetworkError,
+)
 
 _ZONE = {"zoneName": "PrimarySync", "zoneType": "REGULAR_CUSTOM_ZONE"}
 _DATABASE = "/database/1/com.apple.photos.cloud/production/private"
@@ -31,27 +40,78 @@ def _object(value: Any) -> dict:
     return value
 
 
-def _registration(result: Any) -> UploadReceipt:
-    if not isinstance(result, list) or len(result) != 1:
-        raise unconfirmed()
-    item = _object(result[0])
-    reply = _object(item.get("response") or {})
-    status = reply.get("status", 200)
-    if type(status) is not int:
-        raise unconfirmed()
-    if status != 409:  # Existing copies also require the same independent verification.
-        check_status(status, parse_retry_after(str(reply.get("retryAfter", ""))))
+def _receipt(item: dict) -> UploadReceipt | None:
     master, asset = item.get("cplMaster"), item.get("cplAsset")
-    if not all(isinstance(s, str) and s.strip() and s == s.strip() for s in (master, asset)):
-        raise unconfirmed()
+    for name in (master, asset):
+        if (not isinstance(name, str) or not 0 < len(name) <= 256 or not name.isprintable()
+                or any(c.isspace() for c in name)):
+            return None
     if master == asset:
-        raise unconfirmed()
+        return None
     return UploadReceipt(master, asset)
 
 
+def _registration(result: Any, *, http_status: int = 200, delay: float = 0.0) -> UploadReceipt:
+    if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], dict):
+        check_status(http_status, delay or None)
+        raise unconfirmed()
+    item = result[0]
+    receipt = _receipt(item)
+    reply = item.get("response", {})
+    if isinstance(reply, dict):
+        delay = max(delay, parse_retry_after(str(reply.get("retryAfter", ""))) or 0.0)
+    try:
+        check_status(http_status, delay or None)
+        check_cloud_error(item)
+        if not isinstance(reply, dict):
+            raise unconfirmed()
+        check_cloud_error(reply)
+        status = reply.get("status", 200)
+        if type(status) is not int:
+            raise unconfirmed()
+        if status != 409:  # Existing copies also require the same independent verification.
+            check_status(status, delay or None)
+    except TransientNetworkError as exc:
+        if receipt and exc.http_status in THROTTLED:
+            # This pair only narrows the recovery search. It is not a successful write.
+            exc.receipt_hint = receipt
+        raise
+    if not receipt:
+        raise unconfirmed()
+    return receipt
+
+
+def _record_throttles(body: dict, outcome: RequestOutcome, delay: float) -> None:
+    # A successful HTTP envelope can contain both valid and throttled records.
+    # Preserve per-record decisions in the caller while gating other workers now.
+    for key in ("records", "batch", "zones"):
+        records = body.get(key)
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            if not isinstance(record, dict) or not isinstance(record.get("serverErrorCode"), str):
+                continue
+            try:
+                check_cloud_error(record)
+            except TransientNetworkError as exc:
+                if exc.http_status in THROTTLED:
+                    if delay > (exc.retry_after or 0):
+                        record["retryAfter"] = delay
+                    outcome.status = exc.http_status
+                    outcome.retry_after = max(outcome.retry_after, exc.retry_after or 0, delay)
+            except (AuthExpiredError, PermanentAssetError):
+                pass  # The caller handles these for the affected records only.
+
+
 class PhotosAPI(PhotosCatalog):
-    def __init__(self, *, session: requests.Session, webservices: dict, params: dict) -> None:
+    def __init__(
+        self, *, session: requests.Session, webservices: dict, params: dict,
+        pacer: RequestPacer | None = None,
+    ) -> None:
         self.session = session
+        self.pacer = pacer or RequestPacer()
+        self._deferred: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
+        self._lock = Lock()
         self._services = webservices
         self._params = {**params, "remapEnums": True, "getCurrentSyncToken": True}
 
@@ -64,29 +124,48 @@ class PhotosAPI(PhotosCatalog):
             )
         return trusted_url(info["url"]).rstrip("/")
 
-    def _post(self, url: str, **kwargs: Any) -> Any:
-        with self.session.post(
-            trusted_url(url), timeout=(15, 120), allow_redirects=False, **kwargs,
+    def _post(self, url: str, *, stage: str, **kwargs: Any) -> Any:
+        url = trusted_url(url)
+        with self.pacer.request(stage) as outcome, self.session.post(
+            url, timeout=(15, 120), allow_redirects=False, **kwargs,
         ) as response:
-            delay = parse_retry_after(response.headers.get("Retry-After"))
-            check_status(response.status_code, delay)
+            delay = parse_retry_after(response.headers.get("Retry-After")) or 0.0
             try:
-                return response.json()
+                body = response.json()
             except ValueError:
+                check_status(response.status_code, delay or None)
                 raise TransientNetworkError("Invalid iCloud response") from None
+            if isinstance(body, dict) and response.status_code in THROTTLED:
+                delay = max(delay, parse_retry_after(str(body.get("retryAfter", ""))) or 0.0)
+            try:
+                if stage == "register":
+                    result = _registration(body, http_status=response.status_code, delay=delay)
+                    outcome.status = response.status_code
+                    return result
+                check_status(response.status_code, delay or None)
+                value = _object(body)
+            except TransientNetworkError as exc:
+                if exc.http_status in THROTTLED and delay > (exc.retry_after or 0):
+                    exc.retry_after = delay
+                raise
+            outcome.status = response.status_code
+            if stage in ("catalog", "confirm"):
+                _record_throttles(value, outcome, delay)
+            return value
 
-    def cloudkit(self, path: str, payload: dict) -> dict:
+    def cloudkit(self, path: str, payload: dict, *, stage: str = "catalog") -> dict:
         url = self._service("ckdatabasews") + _DATABASE + path
-        return _object(self._post(
-            url, params=self._params, json=payload, headers={"Content-Type": "text/plain"},
-        ))
+        return self._post(
+            url, stage=stage, params=self._params, json=payload,
+            headers={"Content-Type": "text/plain"},
+        )
 
     def lookup(self, *, record_names: list[str]) -> list[dict]:
         response = self.cloudkit("/records/lookup", {
             "records": [{"recordName": name} for name in record_names],
             "zoneID": _ZONE,
             "desiredKeys": ["masterRef", "resOriginalRes", "isDeleted"],
-        })
+        }, stage="confirm")
         records = response.get("records")
         if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
             raise TransientNetworkError("Invalid iCloud lookup")
@@ -97,13 +176,24 @@ class PhotosAPI(PhotosCatalog):
         base = self._service("photosupload") + "/photosupload/"
         group = str(uuid4())
         stat = path.stat()
+        # Only a locally blocked putAsset can resume this way. Pop before any
+        # network I/O so a lost write response can never result in a replay.
+        key = (
+            str(path), getattr(stat, "st_dev", None), getattr(stat, "st_ino", None),
+            stat.st_mtime_ns, stat.st_size,
+        )
+        with self._lock:
+            saved = self._deferred.pop(key, None)
+        if saved and time.monotonic() - saved[0] < 300:
+            return self._register(base, key, saved[1], saved[0])
         zone = _ZONE["zoneName"]
-        reserved = _object(self._post(base + "createUploadUrl", params=self._params, json={
-            "zoneName": zone, "assets": {group: stat.st_size},
-        }))
+        reserved = self._post(
+            base + "createUploadUrl", stage="reserve", params=self._params,
+            json={"zoneName": zone, "assets": {group: stat.st_size}},
+        )
         url = trusted_url(_object(reserved.get("uploadUrls")).get(group))
         with path.open("rb") as source:
-            response = _object(self._post(url, data=source))
+            response = self._post(url, stage="upload", data=source)
             if source.tell() != stat.st_size:
                 raise TransientNetworkError("Incomplete media stream")
         receipt = _object(response.get("singleFile"))
@@ -116,7 +206,31 @@ class PhotosAPI(PhotosCatalog):
             "timeZoneOffset": -int(offset.total_seconds() / 60) if offset else 0,
             "singleFileUploadRequest": receipt,
         }
-        return _registration(self._post(base + "putAsset", params=self._params, json={
+        return self._register(base, key, {
             "zoneName": zone, "files": [metadata], "importGroup": group,
             "localTimeZoneId": local.tzname() or "UTC",
-        }))
+        })
+
+    def _register(
+        self, base: str, key: tuple, payload: dict, received: float | None = None,
+    ) -> UploadReceipt:
+        if received is None:
+            received = time.monotonic()
+        try:
+            return self._post(
+                base + "putAsset", stage="register", params=self._params, json=payload,
+            )
+        except Exception as exc:
+            if isinstance(exc, RequestDeferred):
+                # Never persist the receipt, signed URLs or keys to disk.
+                with self._lock:
+                    self._deferred[key] = received, payload
+                    if len(self._deferred) > 32:
+                        self._deferred.popitem(last=False)
+            else:
+                exc.registration_started = True
+            receipt = payload["files"][0]["singleFileUploadRequest"]
+            checksum = receipt.get("fileChecksum")
+            if isinstance(checksum, str) and 0 < len(checksum) <= 256:
+                exc.original_checksum = checksum
+            raise

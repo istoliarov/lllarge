@@ -44,6 +44,10 @@ class ServiceUnavailableError(TransientNetworkError):
         self.retry_after = retry_after
 
 
+class RequestDeferred(ServiceUnavailableError):
+    """Locally deferred request. No new server failure or retry was consumed."""
+
+
 class RateLimitError(TransientNetworkError):
     """Apple rate-limiting (HTTP 421 / 429) with optional Retry-After."""
 
