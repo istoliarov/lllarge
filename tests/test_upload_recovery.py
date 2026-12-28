@@ -123,7 +123,7 @@ async def test_uncertain_fast_recovery_uses_bytes_not_receipt(wire, ids):
     assert transport.steps[-2:] == ["lookup" if ids else "zone", "original"]
     assert transport.steps.count("bytes") == 1 and "batch" not in transport.steps
     assert [e[0] for e in events[-2:]] == ["reconcile", "reconcile"]
-    assert events[-3][2] == 503
+    assert events[-3][2].status == 503
     assert set(p.name for p in source.parent.iterdir()) == {"example.mov", "fake"}
 
 

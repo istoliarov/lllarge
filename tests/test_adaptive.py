@@ -83,6 +83,21 @@ def test_recovery_speed_cap_and_pressure(control, monkeypatch):
     assert control.limit == 2
 
 
+def test_503_recovery_limits_growth_for_five_minutes(control):
+    control.reduce(0, http=503, throttled=True, cooldown=15)
+    control.sample(15)
+    assert control.limit == 2
+    for now in range(25, 156, 10):
+        control.record(100 * 2 ** (now // 10))
+        control.sample(now)
+        assert control.limit == (2 if now < 75 else 3 if now < 135 else 4)
+    control.reduce(160, http=503, throttled=True, cooldown=15)
+    control.sample(175)
+    control.record(1000)
+    control.sample(220)
+    assert control.limit == 2 and control.cautious_until == 460
+
+
 def test_reduction_journal_reasons_and_no_duplicates(app_paths, store, monkeypatch):
     journal = Journal(app_paths, store, demo=True, recovered=0)
     bus = EventBus(observer=journal.observe)
@@ -109,7 +124,7 @@ def test_reduction_journal_reasons_and_no_duplicates(app_paths, store, monkeypat
     reloaded = Journal(app_paths, store, demo=True, recovered=0)
     rows = [r for r in reloaded.snapshot()["items"] if r["category"] == "Авто"]
     assert len(rows) == 6
-    assert "HTTP 503" in rows[0]["detail"] and "HTTP 429" in rows[1]["detail"]
+    assert "Код 503" in rows[0]["detail"] and "Код 429" in rows[1]["detail"]
     for row, reason, limits in zip(rows, [
         "недоступен", "частоту", "сети", "памяти", "30%", "8%",
     ], ["2 → 1", "2 → 1", "2 → 1", "3 → 2", "3 → 2", "4 → 3"], strict=True):

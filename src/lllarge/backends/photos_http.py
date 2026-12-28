@@ -52,15 +52,16 @@ def get_original(
         if url in visited:
             break
         visited.add(url)
-        with pacer.request(stage) if pacer else nullcontext() as outcome:
+        with pacer.request(stage, media=True) if pacer else nullcontext() as outcome:
             response = session.get(
                 url, stream=True, allow_redirects=False, headers=headers, timeout=(15, 60)
             )
             if outcome is not None:
-                outcome.status = response.status_code
+                outcome.http_status = outcome.status = response.status_code
                 if response.status_code in (421, 429, 503):
                     retry_after = response.headers.get("Retry-After")
-                    outcome.retry_after = parse_retry_after(retry_after) or 0
+                    outcome.header_after = parse_retry_after(retry_after)
+                    outcome.retry_after = outcome.header_after or 0
         if response.status_code not in (301, 302, 303, 307, 308):
             return response
         location = response.headers.get("Location")
@@ -105,13 +106,16 @@ def check_status(status: int, retry_after: float | None = None) -> None:
     raise PermanentAssetError(detail, http_status=status)
 
 
+CLOUD_STATUS = {
+    "AUTHENTICATION_FAILED": 401, "ACCESS_DENIED": 403,
+    "AUTHENTICATION_REQUIRED": 421, "THROTTLED": 429,
+    "TRY_AGAIN_LATER": 503, "SERVICE_UNAVAILABLE": 503, "INTERNAL_ERROR": 500,
+}
+
+
 def check_cloud_error(record: dict) -> None:
     code = record.get("serverErrorCode")
     if code is None:
         return
-    status = {
-        "AUTHENTICATION_FAILED": 401, "ACCESS_DENIED": 403,
-        "AUTHENTICATION_REQUIRED": 421, "THROTTLED": 429,
-        "TRY_AGAIN_LATER": 503, "SERVICE_UNAVAILABLE": 503, "INTERNAL_ERROR": 500,
-    }.get(code, 400)
+    status = CLOUD_STATUS.get(code, 400) if isinstance(code, str) else 400
     check_status(status, parse_retry_after(str(record.get("retryAfter", ""))))

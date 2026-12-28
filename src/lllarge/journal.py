@@ -26,7 +26,19 @@ _STAGES = {
     "confirm": "Подтверждение",
     "reconcile": "Сверка после сбоя",
     "catalog": "Каталог",
+    "download": "Скачивание",
 }
+# Append only. These indexes are stored in the numeric request_limit records.
+_ENDPOINTS = {
+    "reserve": "createUploadUrl", "bytes": "Отправка данных", "register": "putAsset",
+    "confirm": "records/lookup", "reconcile": "Сверка после сбоя",
+    "catalog": "Каталог", "download": "Скачивание",
+}
+_SERVICES = ("photosupload", "cloudkit", "media")
+_CODES = (
+    "", "THROTTLED", "TRY_AGAIN_LATER", "SERVICE_UNAVAILABLE", "AUTHENTICATION_REQUIRED",
+    "AUTHENTICATION_FAILED", "ACCESS_DENIED", "INTERNAL_ERROR",
+)
 _START = "Версия {}.{}.{} · SQLite с WAL и SHM при запуске {:,} Б · Возвращено в очередь {}"
 _PLAN = "Найдено {} · К копированию {} ({:,} Б) · Пар Live Photos {} · Макс. размер {:,} Б"
 _JOB = "Скопировано {} из {} ({:,} Б) · Пропущено {} · Ошибок {}"
@@ -103,27 +115,64 @@ class _StageStats:
     waited: float = 0.0
     errors: int = 0
     http_503: int = 0
+    body_503: int = 0
+    deferred: int = 0
 
-    def add(self, data: dict[str, Any]) -> None:
+    def add(self, data: dict[str, Any]) -> bool:
         seconds, waited = data.get("seconds"), data.get("waited", 0)
         http = data.get("http_status")
+        status = data.get("status", http)
         if any(type(t) not in (int, float) or not 0 <= t < 2**31 for t in (seconds, waited)):
-            return
-        if http is not None and (type(http) is not int or not 100 <= http <= 599):
-            return
+            return False
+        for code in (http, status, data.get("response_status")):
+            if code is not None and (type(code) is not int or not 100 <= code <= 599):
+                return False
         self.count += 1
         self.seconds += seconds
         self.waited += waited
-        self.errors += http is None or not 200 <= http < 300
+        self.errors += status is None or not 200 <= status < 300
         self.http_503 += http == 503
+        self.body_503 += status == 503 and http is not None and http != 503
+        return True
 
     def snapshot(self, stage: str) -> dict[str, str | int]:
         return {
             "stage": stage, "label": _STAGES[stage], "count": self.count,
-            "mean_ms": round(self.seconds * 1000 / self.count),
+            "mean_ms": round(self.seconds * 1000 / self.count) if self.count else 0,
             "wait_ms": round(self.waited * 1000),
             "errors": self.errors, "http_503": self.http_503,
+            "body_503": self.body_503, "deferred": self.deferred,
         }
+
+
+def _delay_field(value: Any) -> int:
+    # Zero encodes a missing field. Preserve an explicit Retry-After: 0.
+    if type(value) in (float, int) and 0 <= value < 2**31:
+        return round(value * 1000) + 1
+    return 0
+
+
+def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
+    index, service, status, nested, code, header, body, starts, gap = counts
+    if (index >= len(_ENDPOINTS) or service >= len(_SERVICES) or code >= len(_CODES)
+            or status not in (421, 429, 503) or (nested and not 100 <= nested <= 599)):
+        raise ValueError
+    endpoint = tuple(_ENDPOINTS.values())[index]
+    message = f"{endpoint} · код {status}"
+    fields = [_SERVICES[service], f"HTTP {http}" if http else "Нет HTTP-ответа"]
+    if nested:
+        fields.append(f"response.status {nested}")
+    if code:
+        fields.append(_CODES[code])
+    for label, delay in (("Retry-After", header), ("retryAfter в ответе", body)):
+        if delay:
+            fields.append(f"{label} {(delay - 1) / 1000:g} с")
+    if not header and not body:
+        fields.append("Сервер не указал время ожидания")
+    fields.append(f"Запросов к сервису за 1 с при старте · {starts}")
+    if gap:
+        fields.append(f"Новый интервал · {gap} мс")
+    return message, " · ".join(fields)
 
 
 def _render(row: list[Any]) -> dict[str, str]:
@@ -132,13 +181,20 @@ def _render(row: list[Any]) -> dict[str, str]:
     timestamp, kind, http, *counts = row
     if any(type(n) is not int or not 0 <= n < 2**63 for n in (timestamp, http, *counts)):
         raise ValueError
-    level, category, message, template = _EVENTS[kind]
-    if len(counts) != template.count("{") or (http and not 100 <= http <= 599):
+    if http and not 100 <= http <= 599:
         raise ValueError
     when = datetime.fromtimestamp(timestamp / 1000, UTC)
-    detail = template.format(*counts).replace(",", "\u202f")
-    if http:
-        detail = f"HTTP {http}" + (f" · {detail}" if detail else "")
+    if kind == "request_limit":
+        level, category = "warning", "Запрос"
+        message, detail = _limit_text(http, counts)
+    else:
+        level, category, message, template = _EVENTS[kind]
+        if len(counts) != template.count("{"):
+            raise ValueError
+        detail = template.format(*counts).replace(",", "\u202f")
+        if http:
+            prefix = "Код" if http in (421, 429, 503) else "HTTP"
+            detail = f"{prefix} {http}" + (f" · {detail}" if detail else "")
     return {
         "timestamp": when.isoformat(timespec="milliseconds"),
         "level": level,
@@ -156,6 +212,7 @@ class Journal:
         self._path = paths.logs_dir / ("journal-demo.jsonl" if demo else "journal.jsonl")
         self._rows: deque[list[Any]] = deque(maxlen=_LIMIT)
         self._stages = {stage: _StageStats() for stage in _STAGES}
+        self._peaks = dict.fromkeys(_SERVICES, 0)
         self._lock = RLock()
         self._recent: dict[str, float] = {}
         self._account_state = ""
@@ -206,8 +263,10 @@ class Journal:
                 "items": [_render(row) for row in reversed(self._rows)],
                 "persisted": self._persisted,
                 "upload_stages": [
-                    stats.snapshot(stage) for stage, stats in self._stages.items() if stats.count
+                    stats.snapshot(stage) for stage, stats in self._stages.items()
+                    if stats.count or stats.deferred
                 ],
+                "service_peaks": dict(self._peaks),
             }
 
     def plan(self, summary: DryRunSummary) -> None:
@@ -256,11 +315,32 @@ class Journal:
                 self.record(
                     "auto_" + reason, data["previous"], data["limit"], http=data.get("http_status")
                 )
-        elif event == "upload_stage":
+        elif event in ("upload_stage", "upload_deferred"):
             stage = data.get("stage")
             if type(stage) is str and stage in self._stages:
                 with self._lock:
-                    self._stages[stage].add(data)
+                    if event == "upload_deferred":
+                        self._stages[stage].deferred += 1
+                        return
+                    if not self._stages[stage].add(data):
+                        return
+                    service = data.get("service")
+                    starts = data.get("starts", 0)
+                    if (type(service) is not str or service not in _SERVICES
+                            or type(starts) is not int or not 0 <= starts < 2**31):
+                        return
+                    self._peaks[service] = max(self._peaks[service], starts)
+                    status = data.get("status")
+                    if status in (421, 429, 503):
+                        code = data.get("server_code")
+                        self.record(
+                            "request_limit", tuple(_ENDPOINTS).index(stage),
+                            _SERVICES.index(service), status, data.get("response_status") or 0,
+                            _CODES.index(code) if code in _CODES else 0,
+                            _delay_field(data.get("header_after")),
+                            _delay_field(data.get("body_after")), starts, data.get("gap_ms", 0),
+                            http=data.get("http_status"),
+                        )
         elif event == "job_status":
             status = data["status"]
             if status not in ("running", "paused", "cancelled", "completed"):

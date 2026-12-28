@@ -396,7 +396,7 @@ def test_busy_catalog_defers_user_requests_and_transfer_across_restart(tmp_path,
         )
         assert backend.probes == 1 and not backend.listings
         entries = client.get("/api/journal").json()["items"]
-        assert "в фоне" in entries[0]["message"] and "HTTP 503" in entries[0]["detail"]
+        assert "в фоне" in entries[0]["message"] and "Код 503" in entries[0]["detail"]
         assert "private" not in str(entries)
 
     backend = BusyLibrary()

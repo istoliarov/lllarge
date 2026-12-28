@@ -12,16 +12,17 @@ from uuid import uuid4
 
 import requests
 
-from lllarge.backends.base import UploadReceipt
+from lllarge.backends.base import RequestOutcome, UploadReceipt
 from lllarge.backends.confirmations import unconfirmed
 from lllarge.backends.photos_catalog import PhotosCatalog
 from lllarge.backends.photos_http import (
+    CLOUD_STATUS,
     check_cloud_error,
     check_status,
     parse_retry_after,
     trusted_url,
 )
-from lllarge.backends.request_pacer import THROTTLED, RequestOutcome, RequestPacer
+from lllarge.backends.request_pacer import THROTTLED, RequestPacer
 from lllarge.errors import (
     AuthExpiredError,
     PermanentAssetError,
@@ -81,6 +82,19 @@ def _registration(result: Any, *, http_status: int = 200, delay: float = 0.0) ->
     return receipt
 
 
+def _read_error_fields(record: dict, outcome: RequestOutcome) -> None:
+    # Never forward arbitrary strings, messages, receipts or identifiers.
+    code = record.get("serverErrorCode")
+    if isinstance(code, str) and code in CLOUD_STATUS:
+        outcome.server_code = code
+    status = record.get("status")
+    if type(status) is int and 100 <= status <= 599:
+        outcome.response_status = status
+    after = parse_retry_after(str(record.get("retryAfter", "")))
+    if after is not None:
+        outcome.body_after = max(outcome.body_after or 0, after)
+
+
 def _record_throttles(body: dict, outcome: RequestOutcome, delay: float) -> None:
     # A successful HTTP envelope can contain both valid and throttled records.
     # Preserve per-record decisions in the caller while gating other workers now.
@@ -95,6 +109,7 @@ def _record_throttles(body: dict, outcome: RequestOutcome, delay: float) -> None
                 check_cloud_error(record)
             except TransientNetworkError as exc:
                 if exc.http_status in THROTTLED:
+                    _read_error_fields(record, outcome)
                     if delay > (exc.retry_after or 0):
                         record["retryAfter"] = delay
                     outcome.status = exc.http_status
@@ -129,16 +144,25 @@ class PhotosAPI(PhotosCatalog):
         with self.pacer.request(stage) as outcome, self.session.post(
             url, timeout=(15, 120), allow_redirects=False, **kwargs,
         ) as response:
-            delay = parse_retry_after(response.headers.get("Retry-After")) or 0.0
+            outcome.http_status = response.status_code
+            outcome.header_after = parse_retry_after(response.headers.get("Retry-After"))
+            delay = outcome.header_after or 0.0
             try:
                 body = response.json()
             except ValueError:
                 check_status(response.status_code, delay or None)
                 raise TransientNetworkError("Invalid iCloud response") from None
-            if isinstance(body, dict) and response.status_code in THROTTLED:
-                delay = max(delay, parse_retry_after(str(body.get("retryAfter", ""))) or 0.0)
+            record = body[0] if stage == "register" and isinstance(body, list) and body else body
+            if isinstance(record, dict):
+                _read_error_fields(record, outcome)
+                if isinstance(record.get("response"), dict):
+                    _read_error_fields(record["response"], outcome)
+                delay = max(delay, outcome.body_after or 0.0)
             try:
                 if stage == "register":
+                    if isinstance(body, dict):
+                        check_status(response.status_code, delay or None)
+                        check_cloud_error(body)
                     result = _registration(body, http_status=response.status_code, delay=delay)
                     outcome.status = response.status_code
                     return result

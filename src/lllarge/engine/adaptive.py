@@ -8,6 +8,8 @@ from collections.abc import Callable
 MIN_PARALLEL = 2
 MAX_PARALLEL = 6  # Local safety ceiling, not an Apple API quota.
 WINDOW = 10.0
+RECOVERY_WINDOW = 300.0
+RECOVERY_STEP = 60.0
 
 
 def memory_pressure() -> bool:
@@ -32,6 +34,7 @@ class AdaptiveLimit:
 
     def __init__(
         self, now: float, on_decrease: Callable[[str, int, int, int | None], None] | None = None,
+        *, cautious_until: float = 0.0,
     ):
         self.limit = MIN_PARALLEL
         self._on_decrease = on_decrease
@@ -42,6 +45,8 @@ class AdaptiveLimit:
         self._baseline = 0.0
         self._weak_window = False
         self._probe_after = now
+        self.cautious_until = cautious_until
+        self._next_growth = now + RECOVERY_STEP if now < cautious_until else now
 
     def record(self, delta: int) -> None:
         # Backend callbacks may run in several HTTP threads.
@@ -68,6 +73,8 @@ class AdaptiveLimit:
         previous = self.limit
         if throttled:
             self._lower(1, "unavailable" if http == 503 else "throttle", http)
+            if http == 503:
+                self.cautious_until = now + RECOVERY_WINDOW
         else:
             self._lower(max(1, self.limit // 2), "network", http)
         # A pause between throughput probes must not prolong error recovery.
@@ -84,6 +91,7 @@ class AdaptiveLimit:
         if self.limit < MIN_PARALLEL:
             if now >= self._probe_after:
                 self.limit = MIN_PARALLEL
+                self._next_growth = now + RECOVERY_STEP
                 self._take(now)
             return
         elapsed = now - self._start
@@ -118,6 +126,9 @@ class AdaptiveLimit:
         self.rate = rate
         if speed_mib and rate >= speed_mib * 1024**2 * 0.92:
             return
+        if now < self.cautious_until and now < self._next_growth:
+            return
         if now >= self._probe_after and self.limit < MAX_PARALLEL:
             self._baseline = rate
             self.limit += 1
+            self._next_growth = now + RECOVERY_STEP

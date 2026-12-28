@@ -36,6 +36,8 @@ from lllarge.backends.bandwidth import BandwidthLimiter
 from lllarge.backends.base import (
     ConfirmationDeferred,
     ProgressCallback,
+    RequestObserver,
+    RequestOutcome,
     UploadReceipt,
     UploadResult,
 )
@@ -206,13 +208,13 @@ class ICloudPhotosBackend:
 
     def configure_requests(
         self, remaining: Callable[[], float],
-        observe: Callable[[str, float, int | None, float], None],
+        observe: RequestObserver,
     ) -> None:
         self._pacer.remaining = remaining
-        def on_stage(stage: str, elapsed: float, status: int | None, waited: float) -> None:
+        def on_stage(stage: str, elapsed: float, outcome: RequestOutcome, waited: float) -> None:
             if stage == "catalog" and _reconciling.get():
                 stage = "reconcile"
-            observe(stage, elapsed, status, waited)
+            observe(stage, elapsed, outcome, waited)
 
         self._pacer.observe = on_stage
 

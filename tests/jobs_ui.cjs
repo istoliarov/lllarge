@@ -117,7 +117,7 @@ async function test() {
   assert.equal(element("jd-meta").textContent, "Загрузка");
   assert.ok(host.hidden && !host.children.length);
   const warning = element("jd-offline-banner");
-  assert.match(warning.textContent, /HTTP 503.*15 с/);
+  assert.match(warning.textContent, /код 503.*15 с/);
   assert.doesNotMatch(warning.textContent, /Нет связи/);
   update({network_state:"server_wait", http_status:429, retry_in_sec:5});
   assert.match(warning.textContent, /ограничил.*429/);

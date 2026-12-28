@@ -36,6 +36,7 @@ def test_stage_totals_stay_in_memory_across_parallel_workers(app_paths, store):
     assert snapshot["upload_stages"] == [{
         "stage": "confirm", "label": "Подтверждение", "count": 14000,
         "mean_ms": 125, "wait_ms": 140000, "errors": 10500, "http_503": 3500,
+        "body_503": 0, "deferred": 0,
     }]
     assert len(snapshot["items"]) == 1
     assert path.read_bytes() == original
@@ -92,13 +93,13 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
     if not node:
         pytest.skip("Node.js is needed for the synthetic UI test")
     html = (Path(__file__).parents[1] / "src/lllarge/web/static/index.html").read_text("utf-8")
-    assert "renderStageStats(data.upload_stages)" in html
+    assert "renderStageStats(data.upload_stages, data.service_peaks)" in html
     start = html.index("function renderStageStats(")
     script = html[start:html.index("async function refreshJournal", start)]
     script += """
         const assert = require("node:assert/strict");
         const rows = [];
-        const controls = {"log-stages": {}, "log-503": {}, "log-stage-rows": {
+        const controls = {"log-stages": {}, "log-503": {}, "log-peaks": {}, "log-stage-rows": {
           replaceChildren() { rows.length = 0; },
           insertRow() {
             const cells = [];
@@ -110,12 +111,15 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
         renderStageStats();
         assert.ok(ui("log-stages").hidden);
         const stage = {label:"Отправка", count:5, mean_ms:55, wait_ms:1500, errors:2, http_503:1};
-        renderStageStats([stage, stage]);
+        renderStageStats([stage, {...stage, body_503:1, deferred:3}], {photosupload:2, media:1});
         assert.equal(ui("log-stages").hidden, false);
-        assert.equal(ui("log-503").textContent, "HTTP 503 · 2");
-        assert.deepEqual(rows[0].map(c => c.textContent), ["Отправка","5","55 мс","1,5 с","2","1"]);
+        assert.equal(ui("log-503").textContent, "HTTP 503 · 2 / 503 внутри · 1");
+        assert.match(ui("log-peaks").textContent, /photosupload 2 · Файлы 1/);
+        assert.deepEqual(rows[1].map(c => c.textContent),
+                         ["Отправка","5","55 мс","1,5 с","2","1","1","3"]);
         renderStageStats([{...stage, http_503:0}]);
         assert.equal(rows.length, 1);
         assert.ok(ui("log-503").hidden);
+        assert.equal(ui("log-peaks").textContent, "");
     """
     subprocess.run([node, "-"], input=script.encode("utf-8"), timeout=10, check=True)

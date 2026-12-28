@@ -32,7 +32,7 @@ class EventBus:
                 self._observer(event_type, data)
         # High-volume transport diagnostics are aggregated locally by the journal.
         # Individual requests would crowd out progress events in bounded SSE queues.
-        if event_type in ("upload_stage", "auto_reduced"):
+        if event_type in ("upload_stage", "upload_deferred", "auto_reduced"):
             return
         payload = {
             "type": event_type,

@@ -35,6 +35,26 @@ class ConfirmationDeferred(Exception):
     """The queue paused or entered a shared cooldown before the next read."""
 
 
+@dataclass(slots=True)
+class RequestOutcome:
+    """Only bounded diagnostics. The effective status can differ from the HTTP response."""
+
+    status: int | None = None
+    retry_after: float = 0.0
+    http_status: int | None = None
+    response_status: int | None = None
+    server_code: str | None = None
+    header_after: float | None = None
+    body_after: float | None = None
+    service: str = ""
+    starts: int = 0
+    gap_ms: int = 0
+    deferred: bool = False
+
+
+RequestObserver = Callable[[str, float, RequestOutcome, float], None]
+
+
 @runtime_checkable
 class RegisteredUploadBackend(Protocol):
     """Optional two-stage upload for backends that return stable record IDs."""
@@ -54,7 +74,7 @@ class ManagedUploadBackend(RegisteredUploadBackend, Protocol):
 
     def configure_requests(
         self, remaining: Callable[[], float],
-        observe: Callable[[str, float, int | None, float], None],
+        observe: RequestObserver,
     ) -> None: ...
 
     async def register_upload(

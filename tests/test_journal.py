@@ -28,7 +28,7 @@ def test_service_wait_is_identified_without_private_details(tmp_path, store):
     })
     entry = journal.snapshot()["items"][0]
     assert "временно недоступен" in entry["message"]
-    assert "HTTP 503" in entry["detail"] and "12 с" in entry["detail"]
+    assert "Код 503" in entry["detail"] and "12 с" in entry["detail"]
     assert "private" not in str(entry)
     for _ in range(32):
         journal.observe("network_offline", {
@@ -36,7 +36,7 @@ def test_service_wait_is_identified_without_private_details(tmp_path, store):
         })
     entries = journal.snapshot()["items"]
     assert "при проверке копии" in entries[0]["message"]
-    assert "HTTP 503" in entries[0]["detail"] and "16 с" in entries[0]["detail"]
+    assert "Код 503" in entries[0]["detail"] and "16 с" in entries[0]["detail"]
     assert entries[1] == entry and "private" not in str(entries[0])
 
 
@@ -118,7 +118,7 @@ def test_job_results_and_cancelled_retry_preserve_failures(tmp_path: Path) -> No
         assert "Скопировано 1 из 2" in latest["detail"] and "Ошибок 1" in latest["detail"]
         assert any("Каталог пуст" in entry["message"] for entry in result["items"])
         details = [entry["detail"] for entry in result["items"]]
-        assert any("HTTP 429" in text for text in details)
+        assert any("Код 429" in text for text in details)
         assert any("HTTP 400" in text for text in details)
         output = json.dumps(result) + (paths.logs_dir / "journal-demo.jsonl").read_text()
         for secret in ("private-", job, _TOKEN, tmp_path.name):

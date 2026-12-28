@@ -37,7 +37,7 @@ class TransientNetworkError(LLLargeError):
 class ServiceUnavailableError(TransientNetworkError):
     """HTTP 503 applies to upcoming requests, even for different files."""
 
-    default_user_message = "Сервис iCloud временно недоступен (HTTP 503)."
+    default_user_message = "Сервис iCloud временно недоступен (код 503)."
 
     def __init__(self, message: str, *, retry_after: float | None = None) -> None:
         super().__init__(message, http_status=503)

@@ -22,6 +22,7 @@ from lllarge.backends.base import (
     ConfirmationDeferred,
     ManagedUploadBackend,
     RegisteredUploadBackend,
+    RequestOutcome,
     UploadReceipt,
     UploadResult,
 )
@@ -168,8 +169,8 @@ class TransferEngine:
         if isinstance(self.backend, ManagedUploadBackend):
             self.backend.configure_requests(self.service_wait, self._observe_request)
 
-    def _new_adaptive(self, now: float) -> AdaptiveLimit:
-        control = AdaptiveLimit(now, self._report_decrease)
+    def _new_adaptive(self, now: float, cautious_until: float = 0.0) -> AdaptiveLimit:
+        control = AdaptiveLimit(now, self._report_decrease, cautious_until=cautious_until)
         if self.settings.concurrency == "auto" and (
             now < self._rate_limited_until or self._unavailable_streak
         ):
@@ -185,18 +186,22 @@ class TransferEngine:
         })
 
     def _observe_request(
-        self, stage: str, seconds: float, status: int | None, waited: float,
+        self, stage: str, seconds: float, outcome: RequestOutcome, waited: float,
     ) -> None:
-        self.events.publish("upload_stage", {
+        self.events.publish("upload_deferred" if outcome.deferred else "upload_stage", {
             "stage": "bytes" if stage == "upload" else stage,
-            "seconds": seconds, "http_status": status, "waited": waited,
+            "seconds": seconds, "waited": waited, "status": outcome.status,
+            "http_status": outcome.http_status, "response_status": outcome.response_status,
+            "server_code": outcome.server_code, "header_after": outcome.header_after,
+            "body_after": outcome.body_after, "service": outcome.service,
+            "starts": outcome.starts, "gap_ms": outcome.gap_ms,
         })
 
     def update_settings(self, settings: UserSettings) -> None:
         changed = settings.concurrency != self.settings.concurrency
         self.settings = settings
         if changed:
-            self._adaptive = self._new_adaptive(time.monotonic())
+            self._adaptive = self._new_adaptive(time.monotonic(), self._adaptive.cautious_until)
             self._capacity_changed.set()
         self.backend.bandwidth.configure(settings.speed_limit_mbps)
         self._sleep_guard.enabled = settings.prevent_sleep
@@ -303,7 +308,7 @@ class TransferEngine:
             raise ValueError("Эту задачу сейчас нельзя запустить.")
 
         if not self.has_running_jobs() and not self.service_wait() and not self._unavailable_streak:
-            self._adaptive = self._new_adaptive(time.monotonic())
+            self._adaptive = self._new_adaptive(time.monotonic(), self._adaptive.cautious_until)
         stop_ev = asyncio.Event()
         self._stop_flags[job_id] = stop_ev
         self._cancel_flags[job_id] = False

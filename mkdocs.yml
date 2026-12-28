@@ -99,3 +99,4 @@ nav:
           - ADR-0015 Клиент iCloud и выбор зависимостей: adr/0015-icloudpd.md
           - ADR-0016 Приоритет копирования и пауза запросов: adr/0016-catalog-backoff.md
           - ADR-0017 Этапы отправки и Live Photos: adr/0017-upload-scheduling.md
+          - ADR-0018 Частота запросов photosupload: adr/0018-photosupload-pacing.md

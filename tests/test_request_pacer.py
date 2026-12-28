@@ -23,6 +23,7 @@ from lllarge.errors import (
     ServiceUnavailableError,
     TransientNetworkError,
 )
+from lllarge.journal import Journal
 
 
 class Clock:
@@ -35,10 +36,125 @@ class Clock:
         return RequestPacer(clock=lambda: self.now, sleep=self.sleep, **kwargs)
 
 
+def test_control_spacing_leaves_streams_and_lookups_independent():
+    clock = Clock()
+    pacer = clock.pacer()
+    timeline = []
+    for stage in ("reserve", "upload", "confirm", "register", "reserve"):
+        with pacer.request(stage) as outcome:
+            outcome.status = 200
+            timeline.append((clock.now, outcome.starts))
+    assert timeline == [(0, 1), (0.02, 1), (0.04, 1), (0.5, 2), (1, 2)]
+    clock.sleep(20)
+    for _ in range(2):
+        with pacer.request("register") as outcome:
+            outcome.status = 200
+    assert clock.now == 21.5
+
+
+def test_photosupload_remembers_outages_and_recovers_gradually():
+    clock = Clock()
+    pacer = clock.pacer()
+    for expected in (1000, 2000, 4000, 4000):
+        with pytest.raises(ServiceUnavailableError), pacer.request("reserve") as outcome:
+            raise ServiceUnavailableError("synthetic", retry_after=5)
+        assert outcome.gap_ms == expected
+        clock.sleep(5)
+        with pacer.request("register") as ok:
+            ok.status = 200
+        assert ok.gap_ms == expected
+        with pacer.request("reserve") as ok:
+            ok.status = 200
+        assert ok.gap_ms == expected
+    for delay, gap in [(280, 4000), (11, 2000), (59, 2000), (1, 1000), (60, 500)]:
+        clock.sleep(delay)
+        with pacer.request("reserve") as ok:
+            ok.status = 200
+        assert ok.gap_ms == gap
+
+
+def test_registration_serialized_while_other_endpoints_remain_available():
+    clock = Clock()
+    pacer = clock.pacer()
+    calls = []
+
+    def queued_registration():
+        with pacer.request("register") as response:
+            calls.append("second")
+            response.status = 200
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with pacer.request("register") as first:
+            first.status = 200
+            calls.append("first")
+            second = pool.submit(queued_registration)
+            with pacer._lock:
+                assert pacer._lock.wait_for(lambda: len(pacer._queue) == 1, timeout=2)
+            clock.sleep(1)
+            with pacer.request("reserve") as reservation:
+                calls.append("reserve")
+                reservation.status = 200
+            assert not second.done()
+        second.result(timeout=2)
+    assert calls == ["first", "reserve", "second"]
+
+
+def test_control_queue_rechecks_pause_and_drops_cancelled_ticket():
+    clock = Clock()
+    pacer = clock.pacer(is_paused=lambda: clock.now >= 0.1)
+    with pacer.request("reserve") as response:
+        response.status = 200
+    with pytest.raises(ConfirmationDeferred), pacer.request("reserve"):
+        pytest.fail("Paused reservation was sent")
+    assert not pacer._queue and not pacer._busy
+    with pacer.request("register") as response:
+        response.status = 200
+
+
+def test_overlapping_control_failures_share_one_penalty_and_longest_deadline():
+    clock = Clock()
+    pacer = clock.pacer()
+    with pytest.raises(ServiceUnavailableError), pacer.request("register") as first:
+        with pytest.raises(ServiceUnavailableError), pacer.request("reserve") as second:
+            raise ServiceUnavailableError("synthetic", retry_after=45)
+        raise ServiceUnavailableError("synthetic", retry_after=5)
+    assert first.gap_ms == second.gap_ms == 1000
+    for stage in ("reserve", "register", "confirm", "upload"):
+        with pytest.raises(RequestDeferred) as caught, pacer.request(stage):
+            pytest.fail("Request started before Retry-After")
+        assert caught.value.retry_after == 45
+    clock.sleep(45)
+    with pacer.request("register") as response:
+        response.status = 200
+    assert response.gap_ms == 1000
+
+
+def test_reservation_with_http_503_excludes_unknown_server_text():
+    observed = []
+
+    def post(step, options):
+        assert step == "createUploadUrl"
+        return 503, {"serverErrorCode": "private", "retryAfter": 17, "url": "secret"}, None
+
+    api = _api(Clock().pacer(observe=lambda *args: observed.append(args)), post)
+    with pytest.raises(ServiceUnavailableError) as caught:
+        api._post("https://mock.icloud.com/createUploadUrl", stage="reserve")
+    assert caught.value.retry_after == 17
+    assert len(observed) == 1
+    info = observed[0][2]
+    assert info.http_status == 503 and info.body_after == 17 and info.header_after is None
+    assert info.server_code is None and info.service == "photosupload"
+    assert not any(word in str(observed) for word in ("private", "secret"))
+
+
 def test_successes_accelerate_after_a_throttle_without_idle_burst():
     clock = Clock()
     events = []
-    pacer = clock.pacer(observe=lambda *event: events.append(event))
+    def observe(stage, elapsed, outcome, waited):
+        if not outcome.deferred:
+            events.append((stage, elapsed, outcome.status, waited))
+
+    pacer = clock.pacer(observe=observe)
 
     def success():
         with pacer.request("confirm") as outcome:
@@ -48,10 +164,10 @@ def test_successes_accelerate_after_a_throttle_without_idle_burst():
     success()
     assert events[-1] == ("confirm", 0, 200, INITIAL_GAP)
     with pytest.raises(ServiceUnavailableError):
-        with pacer.request("register"):
+        with pacer.request("confirm"):
             clock.sleep(0.01)
             raise ServiceUnavailableError("synthetic", retry_after=30)
-    assert events[-1] == ("register", pytest.approx(0.01), 503, INITIAL_GAP)
+    assert events[-1] == ("confirm", pytest.approx(0.01), 503, INITIAL_GAP)
     for stage in ("reserve", "upload", "register", "confirm", "catalog"):
         with pytest.raises(RequestDeferred) as caught, pacer.request(stage):
             pytest.fail("No request before the deadline")
@@ -121,6 +237,63 @@ def _upload(step, options):
     return [{"cplMaster": "m", "cplAsset": "a", "response": {"status": 200}}]
 
 
+@pytest.mark.parametrize("wire,inner,code", [
+    (503, None, "THROTTLED"), (200, 503, None), (200, None, "TRY_AGAIN_LATER"),
+])
+async def test_request_diagnostic_reaches_journal_without_raw_reply(
+    app_paths, store, tmp_path, wire, inner, code,
+):
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    backend = ICloudPhotosBackend(tmp_path / "mock")
+    backend._pacer = Clock().pacer()
+    engine = TransferEngine(
+        store=store, settings=UserSettings(prevent_sleep=False),
+        events=EventBus(observer=journal.observe), backend=backend,
+    )
+
+    def post(step, options):
+        body = _upload(step, options)
+        if step != "putAsset":
+            return 200, body, None
+        nested = {"retryAfter": 25, "message": "sensitive"}
+        if inner:
+            nested["status"] = inner
+        if code:
+            nested["serverErrorCode"] = code
+        body[0]["response"] = nested
+        return wire, body, 5
+
+    api = _api(backend._pacer, post)
+    source = tmp_path / "private.jpg"
+    source.write_bytes(b"synthetic")
+    try:
+        with pytest.raises(ServiceUnavailableError) as caught:
+            api.upload_file(source)
+        assert caught.value.retry_after == 25
+        with pytest.raises(RequestDeferred):
+            api.lookup(record_names=["private"])
+        snap = journal.snapshot()
+        stages = {row["stage"]: row for row in snap["upload_stages"]}
+        assert stages["register"]["http_503"] == int(wire == 503)
+        assert stages["register"]["body_503"] == int(wire == 200)
+        assert stages["register"]["errors"] == 1
+        assert stages["confirm"]["deferred"] == 1
+        assert stages["confirm"]["count"] == stages["confirm"]["errors"] == 0
+        assert snap["service_peaks"]["photosupload"] == 2
+        event = snap["items"][0]
+        assert "putAsset" in event["message"]
+        for value in (f"HTTP {wire}", code or "response.status 503", "Retry-After 5 с",
+                      "retryAfter в ответе 25 с", "1000 мс"):
+            assert value in event["detail"]
+        reloaded = Journal(app_paths, store, demo=True, recovered=0)
+        assert event in reloaded.snapshot()["items"]
+        for word in ("sensitive", "private", "secret"):
+            assert word not in str(snap) + (app_paths.logs_dir / "journal-demo.jsonl").read_text()
+    finally:
+        await engine.shutdown()
+        await backend.close()
+
+
 @pytest.mark.parametrize("block_after", ["createUploadUrl", "bytes"])
 @pytest.mark.parametrize("manual", [False, True])
 def test_stop_at_each_phase_without_automatic_replay(tmp_path, block_after, manual):
@@ -174,7 +347,14 @@ def test_nested_503_exposes_only_recovery_hints_and_sanitized_stage_metrics(
     assert caught.value.retry_after == max(delay, 45)
     with pytest.raises(RequestDeferred):
         api.lookup(record_names=["secret"])
-    assert [(e[0], e[2]) for e in events] == [("reserve", 200), ("upload", 200), ("register", 503)]
+    assert [(e[0], e[2].status) for e in events] == [
+        ("reserve", 200), ("upload", 200), ("register", 503), ("confirm", None)
+    ]
+    assert events[-1][2].deferred
+    registration = events[2][2]
+    assert registration.http_status == status
+    assert registration.response_status == 503
+    assert (registration.header_after, registration.body_after) == (delay, 45)
     for sensitive in ("private", "secret"):
         assert sensitive not in str(caught.value) + str(events)
 
@@ -201,7 +381,10 @@ def test_record_throttle_leaves_other_records_available_and_blocks_new_catalog_c
     records = api.lookup(record_names=["ok", "absent", "later"])
     assert records[0] == {"recordName": "ok"}
     assert records[2]["retryAfter"] == 120
-    assert events == [("confirm", 0, 429, 0)]
+    assert len(events) == 1
+    info = events[0][2]
+    assert (info.http_status, info.status, info.server_code) == (200, 429, "THROTTLED")
+    assert (info.header_after, info.body_after) == (120, 60)
     with pytest.raises(RequestDeferred) as caught:
         api.sync_cursor()
     assert caught.value.retry_after == 120

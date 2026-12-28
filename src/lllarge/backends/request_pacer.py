@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager, suppress
 
-from lllarge.backends.base import ConfirmationDeferred
+from lllarge.backends.base import ConfirmationDeferred, RequestObserver, RequestOutcome
 from lllarge.errors import LLLargeError, RequestDeferred
 
 # Local smoothing parameters, independent of the number of open transfers. An idle
@@ -18,12 +18,10 @@ INITIAL_GAP = 0.020
 MAX_GAP = 0.250
 RECOVERY_SUCCESSES = 8
 THROTTLED = (421, 429, 503)
-
-
-@dataclass(slots=True)
-class RequestOutcome:
-    status: int | None = None
-    retry_after: float = 0.0
+CONTROL_STAGES = ("reserve", "register")
+CONTROL_GAP = 0.5
+CONTROL_MAX_GAP = 4.0
+CONTROL_MEMORY = 300.0
 
 
 class RequestPacer:
@@ -32,7 +30,7 @@ class RequestPacer:
     def __init__(
         self, *, remaining: Callable[[], float] = lambda: 0.0,
         is_paused: Callable[[], bool] = lambda: False,
-        observe: Callable[[str, float, int | None, float], None] | None = None,
+        observe: RequestObserver | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -41,38 +39,85 @@ class RequestPacer:
         self.observe = observe
         self._clock = clock
         self._sleep = sleep
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
         self._next = 0.0
         self._blocked_until = 0.0
         self._gap = INITIAL_GAP
         self._successes = 0
+        self._control_gap = CONTROL_GAP
+        self._control_next = 0.0
+        self._relax_after = 0.0
+        self._queue: deque[tuple[object, str]] = deque()
+        self._busy: set[str] = set()
+        self._starts: dict[str, deque[float]] = {}
 
-    def _admit(self, stage: str) -> float:
-        while True:
-            if stage in ("reserve", "upload") and self.is_paused():
-                raise ConfirmationDeferred()
+    def _admit(self, stage: str, outcome: RequestOutcome) -> float:
+        # FIFO among eligible calls. A slow putAsset must not block reservations,
+        # streaming data or lookups. Each control endpoint has one in-flight call.
+        ticket = (object(), stage) if stage in CONTROL_STAGES else None
+        if ticket:
             with self._lock:
-                now = self._clock()
-                remaining = max(self.remaining(), self._blocked_until - now)
-                if remaining > 0:
-                    # Park the queue entry in the engine, not a worker thread here.
-                    raise RequestDeferred("Service cooldown", retry_after=remaining)
-                wait = self._next - now
-                if wait <= 0:
-                    self._next = now + self._gap
-                    return now
-            # Check for a newly reported 503 or pause before actually sending.
-            self._sleep(min(wait, 0.05))
+                self._queue.append(ticket)
+                self._lock.notify_all()
+        try:
+            while True:
+                with self._lock:
+                    now = self._clock()
+                    remaining = max(self.remaining(), self._blocked_until - now)
+                    if remaining > 0:
+                        raise RequestDeferred("Service cooldown", retry_after=remaining)
+                    if stage in ("reserve", "upload") and self.is_paused():
+                        raise ConfirmationDeferred()
+                    due = self._next
+                    if ticket:
+                        first = next((t for t in self._queue if t[1] not in self._busy), None)
+                        if first != ticket:
+                            self._lock.wait(0.05)
+                            continue
+                        due = max(due, self._control_next)
+                    if now >= due:
+                        self._next = now + self._gap
+                        if ticket:
+                            self._busy.add(stage)
+                            self._control_next = now + self._control_gap
+                        starts = self._starts.setdefault(outcome.service, deque())
+                        while starts and starts[0] <= now - 1:
+                            starts.popleft()
+                        starts.append(now)
+                        outcome.starts = len(starts)
+                        return now
+                self._sleep(min(due - now, 0.05))
+        finally:
+            if ticket:
+                with self._lock:
+                    self._queue.remove(ticket)
+                    self._lock.notify_all()
 
-    def _feedback(self, start: float, end: float, outcome: RequestOutcome) -> None:
+    def _feedback(self, stage: str, start: float, end: float, outcome: RequestOutcome) -> None:
         with self._lock:
+            if stage in CONTROL_STAGES:
+                self._busy.remove(stage)
+                self._lock.notify_all()
+                if outcome.status in THROTTLED:
+                    # Overlapping failures belong to one outage.
+                    if start >= self._blocked_until:
+                        self._control_gap = min(CONTROL_MAX_GAP, self._control_gap * 2)
+                    self._control_next = max(self._control_next, end + self._control_gap)
+                    self._relax_after = end + CONTROL_MEMORY
+                elif (start >= self._relax_after and self._control_gap > CONTROL_GAP
+                      and outcome.status and 200 <= outcome.status < 300):
+                    self._control_gap = max(CONTROL_GAP, self._control_gap / 2)
+                    self._relax_after = end + 60
+                outcome.gap_ms = round(self._control_gap * 1000)
             if outcome.status in THROTTLED:
                 # The HTTP worker sees a failure before the async scheduler. Close
                 # the gap immediately, then let the engine enforce its own backoff.
-                if start >= self._blocked_until:
+                if stage not in CONTROL_STAGES and start >= self._blocked_until:
                     self._gap = min(MAX_GAP, max(0.10, self._gap * 2))
                 self._blocked_until = max(self._blocked_until, end + (outcome.retry_after or 0.05))
                 self._successes = 0
+            elif stage in CONTROL_STAGES:
+                return
             elif start >= self._blocked_until and outcome.status and 200 <= outcome.status < 300:
                 self._successes += 1
                 if self._successes == RECOVERY_SUCCESSES:
@@ -82,10 +127,20 @@ class RequestPacer:
                 self._successes = 0
 
     @contextmanager
-    def request(self, stage: str) -> Iterator[RequestOutcome]:
+    def request(self, stage: str, *, media: bool = False) -> Iterator[RequestOutcome]:
         queued = self._clock()
-        start = self._admit(stage)
-        outcome = RequestOutcome()
+        service = "photosupload" if stage in CONTROL_STAGES else (
+            "media" if media or stage in ("upload", "download") else "cloudkit"
+        )
+        outcome = RequestOutcome(service=service)
+        try:
+            start = self._admit(stage, outcome)
+        except RequestDeferred:
+            outcome.deferred = True
+            if self.observe:
+                with suppress(Exception):
+                    self.observe(stage, 0.0, outcome, self._clock() - queued)
+            raise
         try:
             yield outcome
         except LLLargeError as exc:
@@ -94,10 +149,10 @@ class RequestPacer:
             raise
         finally:
             end = self._clock()
-            self._feedback(start, end, outcome)
+            self._feedback(stage, start, end, outcome)
             if self.observe is not None:
                 try:
-                    self.observe(stage, end - start, outcome.status, start - queued)
+                    self.observe(stage, end - start, outcome, start - queued)
                 except Exception:
                     # A diagnostic failure must never cause a write to be replayed.
                     pass
