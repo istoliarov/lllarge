@@ -138,6 +138,9 @@ CREATE TABLE items (
     retry_count         INTEGER NOT NULL DEFAULT 0,
     next_retry_at       TEXT,                  -- время следующей автопопытки (UTC)
     remote_asset_id     TEXT,                  -- ID объекта в iCloud после загрузки / для скачивания
+    upload_uncertain    INTEGER NOT NULL DEFAULT 0,
+    pending_master_id   TEXT,                  -- предварительный ID оригинала
+    pending_asset_id    TEXT,                  -- предварительный ID записи медиатеки
     last_error_code     TEXT,
     last_error_message  TEXT,
     updated_at          TEXT NOT NULL
@@ -146,7 +149,15 @@ CREATE TABLE items (
 CREATE INDEX idx_items_job_status ON items(job_id, status);
 CREATE INDEX idx_items_job_sha256 ON items(job_id, sha256);
 CREATE INDEX idx_items_retry ON items(job_id, status, next_retry_at);
+CREATE INDEX idx_pending_confirmations ON items(job_id, status, next_retry_at)
+    WHERE pending_asset_id IS NOT NULL;
 ```
+
+При открытии старой базы приложение добавляет два допускающих NULL столбца без копирования
+медиаданных. Одна транзакция сохраняет оба ID и `upload_uncertain = 1`. При возобновлении
+очередь сначала проверяет уже зарегистрированные файлы, для которых закончилась пауза.
+Завершение записи или явное подтверждение повторной отправки очищает оба поля.
+Эти ID не выдаются в ответе API. Подробнее в [ADR-0014](../adr/0014-upload-confirmation.md).
 
 ### 3. `attempts` — журнал сетевых попыток
 

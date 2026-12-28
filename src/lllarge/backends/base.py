@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from lllarge.backends.bandwidth import BandwidthLimiter
 from lllarge.models import AuthState, RemoteAsset, ServiceName
@@ -21,6 +21,31 @@ class UploadResult:
     remote_size_bytes: int | None = None
     is_duplicate: bool = False
     companion_remote_asset_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UploadReceipt:
+    """Registration is durable, but not proof that the original is available."""
+
+    master_id: str
+    asset_id: str
+
+
+class ConfirmationDeferred(Exception):
+    """The queue paused or entered a shared cooldown before the next read."""
+
+
+@runtime_checkable
+class RegisteredUploadBackend(Protocol):
+    """Optional two-stage upload for backends that return stable record IDs."""
+
+    async def register_upload(
+        self, source_path: Path, *, on_progress: ProgressCallback | None = None,
+    ) -> UploadReceipt | UploadResult: ...
+
+    async def confirm_upload(
+        self, receipt: UploadReceipt, expected_size: int, *, can_poll: Callable[[], bool],
+    ) -> UploadResult: ...
 
 
 class CloudBackend(Protocol):

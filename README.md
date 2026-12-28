@@ -82,21 +82,27 @@ flowchart LR
 
 ## Разработка, тесты и сборка
 
-Требуется [uv](https://docs.astral.sh/uv/) (Python 3.12+).
+Требуется [uv](https://docs.astral.sh/uv/) и Python 3.12–3.15. В `uv.lock` закреплён
+импортируемый Python-пакет `icloudpd`. Установка одноимённого консольного приложения
+отдельно не требуется. После перехода с 0.12.0 один раз войдите в тот же аккаунт Apple.
+Старая сессия хранится отдельно. База задач и каталог сохраняются.
+См. [проверку зависимостей](docs/research/dependencies.md).
 
 ```powershell
 # Установка всех зависимостей (runtime + dev + docs + build)
-uv sync --group dev --group docs --group build
+uv sync --locked --group dev --group docs --group build
 
 # Запуск из исходников
 uv run lllarge
 
 # Тесты с покрытием и линтер
-uv run pytest -v --cov=lllarge
-uv run ruff check src tests
+uv run --no-sync coverage run --source=lllarge -m pytest -v
+uv run --no-sync coverage report -m
+uv run --no-sync ruff check src tests scripts
+uv run --no-sync python scripts/check_dependencies.py --offline
 
-# Локальный просмотр документации MkDocs
-uv run mkdocs serve
+# Локальный просмотр документации
+uv run --no-sync zensical serve
 
 # Сборка standalone Windows .exe
 ./scripts/build_windows.ps1

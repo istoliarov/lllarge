@@ -14,17 +14,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 
 from lllarge import __version__
 from lllarge.errors import PermanentAssetError, TransientNetworkError
+from lllarge.platform.credentials import read_token, write_token
 from lllarge.platform.windows_update import schedule_update
 
 logger = logging.getLogger("lllarge.updater")
 
-KEYRING_SERVICE = "lllarge"
-KEYRING_USERNAME = "github_update_token"
 GITHUB_API_VERSION = "2022-11-28"
 UPDATE_CHUNK_BYTES = 256 * 1024
 
@@ -87,24 +86,14 @@ class TokenStore:
 
     def get_keyring_token(self) -> str | None:
         try:
-            import keyring
-
-            val = keyring.get_password(KEYRING_SERVICE, KEYRING_USERNAME)
+            val = read_token()
             return val.strip() if val and val.strip() else None
         except Exception as exc:
-            logger.debug("Keyring read unavailable: %s", exc)
+            logger.debug("Keyring read unavailable: %s", type(exc).__name__)
             return None
 
     def set_keyring_token(self, token: str | None) -> None:
-        import keyring
-
-        if token and token.strip():
-            keyring.set_password(KEYRING_SERVICE, KEYRING_USERNAME, token.strip())
-        else:
-            try:
-                keyring.delete_password(KEYRING_SERVICE, KEYRING_USERNAME)
-            except Exception:
-                pass
+        write_token((token or "").strip() or None)
 
     def get_git_credential_token(self) -> str | None:
         """Read cached github.com token from Windows/macOS Git Credential Manager if present."""
@@ -143,6 +132,15 @@ class TokenStore:
         return None, "none"
 
 
+async def _guard_github_request(request: httpx2.Request) -> None:
+    """Apply the same checks to each hop of GitHub's signed download redirects."""
+    url = request.url
+    if url.scheme != "https":
+        raise PermanentAssetError("GitHub перенаправил запрос на незащищённое соединение.")
+    if url.host != "api.github.com" or url.port not in (None, 443):
+        request.headers.pop("Authorization", None)
+
+
 class GitHubUpdater:
     """Checks GitHub Releases, downloads with SHA-256 verification, and applies Windows updates."""
 
@@ -153,7 +151,7 @@ class GitHubUpdater:
         updates_dir: Path,
         current_version: str = __version__,
         token_store: TokenStore | None = None,
-        client_factory: Callable[..., httpx.AsyncClient] | None = None,
+        client_factory: Callable[..., httpx2.AsyncClient] | None = None,
         is_frozen: bool | None = None,
     ) -> None:
         self.repo = repo
@@ -162,11 +160,17 @@ class GitHubUpdater:
         self.current_version = current_version
         self._verified_update: tuple[Path, str] | None = None
         self.token_store = token_store or TokenStore()
-        self._client_factory = client_factory or httpx.AsyncClient
+        self._client_factory = client_factory or httpx2.AsyncClient
         self._is_frozen = bool(getattr(sys, "frozen", False)) if is_frozen is None else is_frozen
         self.last_info = UpdateInfo(
             current_version=self.current_version,
             is_frozen=self._is_frozen,
+        )
+
+    def _client(self, timeout: float) -> httpx2.AsyncClient:
+        return self._client_factory(
+            timeout=timeout, follow_redirects=True,
+            event_hooks={"request": [_guard_github_request]},
         )
 
     def _headers(
@@ -206,7 +210,7 @@ class GitHubUpdater:
 
         url = f"https://api.github.com/repos/{self.repo}/releases/latest"
         try:
-            async with self._client_factory(timeout=20.0, follow_redirects=True) as client:
+            async with self._client(20.0) as client:
                 resp = await client.get(url, headers=self._headers(token))
         except Exception:
             self.last_info.state = "error"
@@ -306,7 +310,7 @@ class GitHubUpdater:
             ):
                 raise PermanentAssetError("Некорректная ссылка на файл релиза GitHub.")
             token, _ = await asyncio.to_thread(self.token_store.resolve)
-            async with self._client_factory(timeout=180.0, follow_redirects=True) as client:
+            async with self._client(180.0) as client:
                 r_sum = await client.get(
                     info.checksum_api_url,
                     headers=self._headers(token, accept="application/octet-stream"),

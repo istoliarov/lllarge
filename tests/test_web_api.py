@@ -607,7 +607,7 @@ def test_account_change_waits_for_catalog_refresh(tmp_path: Path):
 def test_updates_api_endpoints(tmp_path: Path) -> None:
     import hashlib
 
-    import httpx
+    import httpx2
 
     from lllarge.updater import GitHubUpdater, TokenStore
 
@@ -624,9 +624,9 @@ def test_updates_api_endpoints(tmp_path: Path) -> None:
     payload = b"NEW-EXE-CONTENT" * 100
     digest = hashlib.sha256(payload).hexdigest()
 
-    def _handler(request: httpx.Request) -> httpx.Response:
+    def _handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/releases/latest"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "tag_name": "v9.9.9",
@@ -647,10 +647,10 @@ def test_updates_api_endpoints(tmp_path: Path) -> None:
                 },
             )
         if request.url.path.endswith("/assets/2"):
-            return httpx.Response(200, text=f"{digest}  lllarge-v9.9.9-windows-x64.exe\n")
+            return httpx2.Response(200, text=f"{digest}  lllarge-v9.9.9-windows-x64.exe\n")
         if request.url.path.endswith("/assets/1"):
-            return httpx.Response(200, content=payload)
-        return httpx.Response(404)
+            return httpx2.Response(200, content=payload)
+        return httpx2.Response(404)
 
     paths = AppPaths(tmp_path / "upd_appdata").ensure()
     updater = GitHubUpdater(
@@ -658,8 +658,8 @@ def test_updates_api_endpoints(tmp_path: Path) -> None:
         updates_dir=paths.updates_dir,
         current_version="0.3.0",
         token_store=_FakeTokens(),
-        client_factory=lambda **kw: httpx.AsyncClient(
-            transport=httpx.MockTransport(_handler), **kw
+        client_factory=lambda **kw: httpx2.AsyncClient(
+            transport=httpx2.MockTransport(_handler), **kw
         ),
         is_frozen=False,
     )

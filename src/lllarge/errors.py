@@ -30,7 +30,18 @@ class TransientNetworkError(LLLargeError):
     """Temporary network/server failure — safe to auto-retry with backoff."""
 
     error_class = "transient_network"
+    retry_after: float | None = None
     default_user_message = "Временный сбой сети или сервер Apple не ответил вовремя."
+
+
+class ServiceUnavailableError(TransientNetworkError):
+    """HTTP 503 applies to upcoming requests, even for different files."""
+
+    default_user_message = "Сервис iCloud временно недоступен (HTTP 503)."
+
+    def __init__(self, message: str, *, retry_after: float | None = None) -> None:
+        super().__init__(message, http_status=503)
+        self.retry_after = retry_after
 
 
 class RateLimitError(TransientNetworkError):

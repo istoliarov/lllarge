@@ -23,9 +23,11 @@
 
 ```powershell
 uv sync --locked --group dev --group docs --group build
-uv run ruff check src tests scripts
-uv run pytest -v --cov=lllarge --cov-report=term-missing
-uv run mkdocs build --strict
+uv run --no-sync ruff check src tests scripts
+uv run --no-sync coverage run --source=lllarge -m pytest -v
+uv run --no-sync coverage report -m
+uv run --no-sync zensical build --strict
+uv run --no-sync python scripts/check_dependencies.py --offline
 $version = uv run --no-sync python scripts/release.py
 $tag = "v$version"
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1 -Version $version -DistPath dist\candidate

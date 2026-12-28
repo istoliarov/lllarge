@@ -61,6 +61,14 @@ _EVENTS = {
         "Попытка {} · Ожидание {} мс",
     ),
     "network_online": ("info", "Сеть", "Связь восстановлена", ""),
+    "service_wait": (
+        "warning", "Сеть", "Сервис iCloud временно недоступен",
+        "Пауза перед новыми передачами · {} с",
+    ),
+    "confirmation_wait": (
+        "warning", "Сеть", "iCloud временно недоступен при проверке копии",
+        "Файл уже отправлен · Повтор проверки через {} с",
+    ),
 }
 
 
@@ -208,6 +216,8 @@ class Journal:
         elif event == "catalog_failed":
             self.record("index_error")
         elif event in ("item_failed", "network_offline", "network_online"):
+            if event == "network_offline" and data.get("http_status") == 503:
+                event = "confirmation_wait" if data.get("confirming") is True else "service_wait"
             # Bound disk writes even if every file in a large
             # batch fails. Job summaries above still include exact totals.
             now = time.monotonic()
@@ -218,7 +228,9 @@ class Journal:
                 self.record(event)
                 return
             http = data.get("http_status")
-            if event == "item_failed":
+            if event in ("service_wait", "confirmation_wait"):
+                self.record(event, round(data["retry_in_sec"]), http=http)
+            elif event == "item_failed":
                 self.record(event, http=http)
             else:
                 self.record(event, data["attempt"], round(data["retry_in_sec"] * 1000), http=http)

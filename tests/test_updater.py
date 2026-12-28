@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from unittest.mock import Mock
 
-import httpx
+import httpx2
 import pytest
 
 from lllarge.errors import PermanentAssetError
@@ -53,17 +53,41 @@ def test_semver_and_sha256sums_parsing() -> None:
     assert parse_sha256sums(f"not-a-hash  {asset}", asset) is None
 
 
+async def test_updater_stops_before_plain_http_redirect(tmp_path) -> None:
+    seen = []
+
+    def redirect(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.url.scheme)
+        return httpx2.Response(302, headers={"Location": "http://assets.invalid/download"})
+
+    updater = GitHubUpdater(
+        repo="example/app", updates_dir=tmp_path, token_store=_MemTokenStore("synthetic"),
+        client_factory=lambda **kw: httpx2.AsyncClient(
+            transport=httpx2.MockTransport(redirect), **kw,
+        ),
+    )
+    assert (await updater.check_for_updates()).state == "error"
+    assert seen == ["https"]
+
+
 @pytest.mark.asyncio
-async def test_check_and_download_verified_release_from_private_repo(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("redirect", [False, True])
+async def test_check_and_download_verified_release_from_private_repo(
+    tmp_path, monkeypatch, redirect,
+) -> None:
     exe_payload = b"MZ-FAKE-WINDOWS-EXE-PAYLOAD-" * 4000
     exe_sha = hashlib.sha256(exe_payload).hexdigest()
     sums_text = f"{exe_sha}  lllarge-v0.4.0-windows-x64.exe\n"
-    seen_auth_headers: list[str | None] = []
+    seen_auth_headers: list[tuple[str, str | None]] = []
 
-    def _handler(request: httpx.Request) -> httpx.Response:
-        seen_auth_headers.append(request.headers.get("authorization"))
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        seen_auth_headers.append((request.url.host, request.headers.get("authorization")))
+        if redirect and request.url.host == "api.github.com" and "/assets/" in request.url.path:
+            return httpx2.Response(
+                302, headers={"Location": f"https://assets.invalid{request.url.path}"},
+            )
         if request.url.path.endswith("/releases/latest"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "tag_name": "v0.4.0",
@@ -87,19 +111,19 @@ async def test_check_and_download_verified_release_from_private_repo(tmp_path, m
             )
         if request.url.path.endswith("/assets/102"):
             assert request.headers.get("accept") == "application/octet-stream"
-            return httpx.Response(200, text=sums_text)
+            return httpx2.Response(200, text=sums_text)
         if request.url.path.endswith("/assets/101"):
             assert request.headers.get("accept") == "application/octet-stream"
-            return httpx.Response(200, content=exe_payload)
-        return httpx.Response(404)
+            return httpx2.Response(200, content=exe_payload)
+        return httpx2.Response(404)
 
-    transport = httpx.MockTransport(_handler)
+    transport = httpx2.MockTransport(_handler)
     updater = GitHubUpdater(
         repo="istoliarov/lllarge",
         updates_dir=tmp_path / "updates",
         current_version="0.3.0",
         token_store=_MemTokenStore("ghp_secret_test"),
-        client_factory=lambda **kw: httpx.AsyncClient(transport=transport, **kw),
+        client_factory=lambda **kw: httpx2.AsyncClient(transport=transport, **kw),
         is_frozen=False,
     )
 
@@ -117,7 +141,12 @@ async def test_check_and_download_verified_release_from_private_repo(tmp_path, m
     assert downloaded.read_bytes() == exe_payload
     assert not (tmp_path / "updates" / "lllarge-v0.4.0-windows-x64.exe.part").exists()
     assert progress_events and progress_events[-1][0] == len(exe_payload)
-    assert all(h == "Bearer ghp_secret_test" for h in seen_auth_headers)
+    assert [h for host, h in seen_auth_headers if host == "api.github.com"] == [
+        "Bearer ghp_secret_test"
+    ] * 3
+    assert [h for host, h in seen_auth_headers if host == "assets.invalid"] == (
+        [None, None] if redirect else []
+    )
     # Dev mode (is_frozen=False) must NOT launch self-replace
     assert updater.launch_self_replace(downloaded) is False
     assert not updater.previous_apply_failed()
@@ -185,9 +214,9 @@ async def test_download_rejects_corrupted_sha256_and_handles_auth_errors(tmp_pat
     bad_payload = b"CORRUPTED-BYTES"
     expected_sha = "0" * 64
 
-    def _handler(request: httpx.Request) -> httpx.Response:
+    def _handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/releases/latest"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "tag_name": "v0.9.0",
@@ -206,18 +235,18 @@ async def test_download_rejects_corrupted_sha256_and_handles_auth_errors(tmp_pat
                 },
             )
         if request.url.path.endswith("/assets/202"):
-            return httpx.Response(200, text=f"{expected_sha}  lllarge-v0.9.0-windows-x64.exe\n")
+            return httpx2.Response(200, text=f"{expected_sha}  lllarge-v0.9.0-windows-x64.exe\n")
         if request.url.path.endswith("/assets/201"):
-            return httpx.Response(200, content=bad_payload)
-        return httpx.Response(404)
+            return httpx2.Response(200, content=bad_payload)
+        return httpx2.Response(404)
 
-    transport = httpx.MockTransport(_handler)
+    transport = httpx2.MockTransport(_handler)
     updater = GitHubUpdater(
         repo="istoliarov/lllarge",
         updates_dir=tmp_path / "updates",
         current_version="0.3.0",
         token_store=_MemTokenStore("tok"),
-        client_factory=lambda **kw: httpx.AsyncClient(transport=transport, **kw),
+        client_factory=lambda **kw: httpx2.AsyncClient(transport=transport, **kw),
         is_frozen=False,
     )
 
@@ -227,26 +256,26 @@ async def test_download_rejects_corrupted_sha256_and_handles_auth_errors(tmp_pat
     assert not (tmp_path / "updates" / "lllarge-v0.9.0-windows-x64.exe").exists()
 
     # 404 without token explains private repo token requirement
-    t_404 = httpx.MockTransport(lambda req: httpx.Response(404))
+    t_404 = httpx2.MockTransport(lambda req: httpx2.Response(404))
     u_no_tok = GitHubUpdater(
         repo="istoliarov/lllarge",
         updates_dir=tmp_path / "updates2",
         current_version="0.3.0",
         token_store=_MemTokenStore(None, "none"),
-        client_factory=lambda **kw: httpx.AsyncClient(transport=t_404, **kw),
+        client_factory=lambda **kw: httpx2.AsyncClient(transport=t_404, **kw),
     )
     info404 = await u_no_tok.check_for_updates()
     assert info404.state == "error"
     assert info404.error and "токен" in info404.error.lower()
 
     # 401 reports rejected token
-    t_401 = httpx.MockTransport(lambda req: httpx.Response(401))
+    t_401 = httpx2.MockTransport(lambda req: httpx2.Response(401))
     u_bad_tok = GitHubUpdater(
         repo="istoliarov/lllarge",
         updates_dir=tmp_path / "updates3",
         current_version="0.3.0",
         token_store=_MemTokenStore("bad"),
-        client_factory=lambda **kw: httpx.AsyncClient(transport=t_401, **kw),
+        client_factory=lambda **kw: httpx2.AsyncClient(transport=t_401, **kw),
     )
     info401 = await u_bad_tok.check_for_updates()
     assert info401.state == "error"
@@ -259,23 +288,25 @@ async def test_no_install_without_matching_checksum(tmp_path: Path, problem: str
     assets_url = "https://api.github.com/repos/example/app/releases/assets/"
     calls = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx2.Request):
         calls.append(request.url.path)
         if request.url.path.endswith("/latest"):
             assets = [{"name": name, "url": assets_url + "1", "size": 8}]
             if problem != "missing":
                 url = "https://example.invalid/sums" if problem == "wrong_url" else assets_url + "2"
                 assets.append({"name": "SHA256SUMS.txt", "url": url})
-            return httpx.Response(200, json={"tag_name": "v9.0.0", "assets": assets})
+            return httpx2.Response(200, json={"tag_name": "v9.0.0", "assets": assets})
         if problem == "unavailable":
-            return httpx.Response(404)
+            return httpx2.Response(404)
         if problem == "malformed":
-            return httpx.Response(200, text="invalid checksum")
-        return httpx.Response(200, text="0" * 64 + "  other.exe")
+            return httpx2.Response(200, text="invalid checksum")
+        return httpx2.Response(200, text="0" * 64 + "  other.exe")
 
     updater = GitHubUpdater(
         repo="example/app", updates_dir=tmp_path, token_store=_MemTokenStore(),
-        client_factory=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kw),
+        client_factory=lambda **kw: httpx2.AsyncClient(
+            transport=httpx2.MockTransport(handle), **kw,
+        ),
     )
     with pytest.raises(PermanentAssetError):
         await updater.download_update()

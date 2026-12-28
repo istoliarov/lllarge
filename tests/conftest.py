@@ -28,7 +28,8 @@ def offline_tests(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", loopback_only)
     monkeypatch.setattr(socket, "getaddrinfo", reject)
-    monkeypatch.setattr("pyicloud.base.get_password_from_keyring", reject)
+    monkeypatch.setattr("keyring.get_password", reject)
+    monkeypatch.setattr("keyring.set_password", reject)
     monkeypatch.setattr(TokenStore, "resolve", reject)
     monkeypatch.setattr(TokenStore, "set_keyring_token", reject)
 

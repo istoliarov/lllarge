@@ -13,9 +13,9 @@ from threading import Event
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from lllarge import __version__
 from lllarge.backends.base import CloudBackend

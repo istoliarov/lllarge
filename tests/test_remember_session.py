@@ -1,11 +1,11 @@
-"""Observe pyicloud's file persistence with a synthetic, network-free service."""
+"""Exercise the adapter's file persistence with a synthetic, network-free service."""
 
 from pathlib import Path
 
 import pytest
-from pyicloud.session import PyiCloudSession
 
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
+from lllarge.backends.ipd_auth import IpdSession
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.errors import AuthExpiredError
 
@@ -17,7 +17,7 @@ class FakeService:
         self, account, password, *, cookie_directory, authenticate=True, pause_2fa=False
     ):
         self.account_name = account
-        self.session = PyiCloudSession(self, "synthetic-client", cookie_directory)
+        self.session = IpdSession(account, cookie_directory)
         self.requires_2fa = False
         self.is_trusted_session = False
         self.two_factor_delivery_method = "trusted_device"
@@ -27,13 +27,13 @@ class FakeService:
         assert password and not pause_2fa
         self.requires_2fa = True
         self.session.data["session_token"] = "synthetic-token"
-        self.session.cookies.set("synthetic-cookie", "example")
-        self.session._save_session_data(raise_errors=True)
+        self.session.cookies.set("synthetic-cookie", "example", domain=".icloud.com", secure=True)
+        self.session.save()
 
     def authenticate(self, *, pause_2fa):
         assert pause_2fa
         assert self.session.cookies.get("synthetic-cookie") == "example"
-        self.is_trusted_session = self.session.data.get("trusted") is True
+        self.is_trusted_session = self.session.data.get("trust_token") == "synthetic-trust"
         self.requires_2fa = not self.is_trusted_session
 
     def request_2fa_code(self):
@@ -42,8 +42,8 @@ class FakeService:
     def validate_2fa_code(self, code):
         self.requires_2fa = False
         self.is_trusted_session = True
-        self.session.data["trusted"] = True
-        self.session._save_session_data(raise_errors=True)
+        self.session.data["trust_token"] = "synthetic-trust"
+        self.session.save()
         return True
 
     def logout(self):
@@ -60,8 +60,9 @@ async def test_remembered_session_restores_without_password_and_logout_forgets(t
     assert pending.remember and pending.requires_2fa
     assert (await first.submit_2fa_code("123456")).remember
     await first.close()
-    for path in tmp_path.iterdir():
-        assert b"synthetic-password" not in path.read_bytes()
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            assert b"synthetic-password" not in path.read_bytes()
 
     second = backend(tmp_path)
     restored = await second.get_auth_state()
@@ -87,7 +88,7 @@ async def test_temporary_login_forgets_old_session_and_cleans_only_its_files(tmp
     pending = await current.login(ACCOUNT, "synthetic-password", remember=False)
     assert pending.requires_2fa and not pending.remember and pending.account_hint == ACCOUNT
     assert not any(path.is_file() for path in tmp_path.iterdir())
-    temp = Path(current._api.session.session_path).parent
+    temp = Path(current._api.session.session_path).parent.parent
     assert temp.parent == tmp_path and temp != unrelated and list(temp.iterdir())
     if cancel:
         await current.logout()
@@ -114,7 +115,7 @@ async def test_failed_or_replaced_temporary_session_is_cleaned(tmp_path):
 
     current = backend(tmp_path)
     await current.login(ACCOUNT, "synthetic-password", remember=False)
-    first = Path(current._api.session.session_path).parent
+    first = Path(current._api.session.session_path).parent.parent
     await current.login(ACCOUNT, "synthetic-password", remember=False)
     assert not first.exists()
     await current.close()

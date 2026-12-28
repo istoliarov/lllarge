@@ -21,6 +21,25 @@ _TOKEN = "synthetic-local-token"
 _HEADERS = {"X-LLLarge-Token": _TOKEN}
 
 
+def test_service_wait_is_identified_without_private_details(tmp_path, store):
+    journal = Journal(AppPaths(tmp_path).ensure(), store, demo=True, recovered=0)
+    journal.observe("network_offline", {
+        "http_status": 503, "attempt": 1, "retry_in_sec": 12, "message": "private",
+    })
+    entry = journal.snapshot()["items"][0]
+    assert "временно недоступен" in entry["message"]
+    assert "HTTP 503" in entry["detail"] and "12 с" in entry["detail"]
+    assert "private" not in str(entry)
+    for _ in range(32):
+        journal.observe("network_offline", {
+            "http_status": 503, "confirming": True, "retry_in_sec": 16, "filename": "private",
+        })
+    entries = journal.snapshot()["items"]
+    assert "при проверке копии" in entries[0]["message"]
+    assert "HTTP 503" in entries[0]["detail"] and "16 с" in entries[0]["detail"]
+    assert entries[1] == entry and "private" not in str(entries[0])
+
+
 def _client(paths: AppPaths, backend: MockFaultInjectionBackend) -> TestClient:
     save_settings(paths.ensure(), UserSettings(prevent_sleep=False))
     app = create_app(

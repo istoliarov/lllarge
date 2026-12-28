@@ -68,6 +68,9 @@ nav:
       - requirements/functional.md
       - requirements/non-functional.md
   - Исследование iCloud:
+      - Проверка прямых зависимостей: research/dependencies.md
+      - Транзитивные пакеты: research/transitive-dependencies.md
+      - Конкуренты lllarge: research/competitors.md
       - Ограничения и протоколы: research/icloud-constraints.md
       - Анализ реального архива: research/sample-archive-analysis.md
       - План PoC (Фаза 1): research/phase1-poc-plan.md
@@ -92,3 +95,5 @@ nav:
           - ADR-0011 Автоматический выбор числа передач: adr/0011-adaptive-transfers.md
           - ADR-0012 Обновление каталога и сверка перед загрузкой: adr/0012-catalog-refresh.md
           - ADR-0013 Фоновое обновление индекса iCloud Photos: adr/0013-cloud-warmup.md
+          - ADR-0014 Групповая проверка после загрузки: adr/0014-upload-confirmation.md
+          - ADR-0015 Клиент iCloud и выбор зависимостей: adr/0015-icloudpd.md

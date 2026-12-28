@@ -16,6 +16,7 @@ dist/
 
 # MkDocs build output
 site/
+.cache/
 
 # Local state & secrets (never commit)
 .env

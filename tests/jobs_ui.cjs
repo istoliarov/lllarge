@@ -11,6 +11,7 @@ function element(id) {
     controls.set(id, {
       classList: {add: x => classes.add(x), remove: x => classes.delete(x), contains: x => classes.has(x)},
       style: {}, value: "", focus() {}, querySelectorAll() { return []; },
+      children: [], append(row) { this.children.push(row); row.parent = this; },
       replaceChildren() { this.innerHTML = ""; },
       addEventListener(name, callback) { this[name] = callback; },
       setAttribute(key, value) { this[key] = String(value); },
@@ -34,6 +35,14 @@ let jobs = [], items = [], reads = 0, delayed = null;
 const context = vm.createContext({
   state, TOKEN: "synthetic",
   document: {
+    createElement() {
+      return {
+        children: [{}, {}, {}, {
+          firstElementChild:{style:{}}, setAttribute(key, value) { this[key] = value; }
+        }],
+        remove() { this.parent.children = this.parent.children.filter(row => row !== this); }
+      };
+    },
     getElementById: element, addEventListener() {}, querySelectorAll: () => [],
     querySelector: () => ({focus() {}}),
   },
@@ -67,6 +76,54 @@ async function test() {
   assert.equal(element("jd-percent").textContent, "60%");
   assert.equal(element("jd-remaining").textContent, "Осталось 96");
   assert.equal(reads, 0);
+
+  const first = {item_id:1, filename:"<demo>.mov", total_bytes:100, bytes_done:25, speed_bps:1024};
+  const second = {...first, item_id:2, bytes_done:80, speed_bps:2048};
+  const host = element("jd-transfers");
+  const update = runtime => context.updateRuntime({job_id:upload.id, runtime});
+  update({transfers:[first, second], average_bps:3072});
+  assert.equal(host.children.length, 2);
+  const [a,b] = host.children;
+  assert.equal(a.children[0].textContent, "<demo>.mov");
+  assert.equal(a.children[2].textContent, "1,0 КБ/с");
+  assert.equal(b.children[2].textContent, "2,0 КБ/с");
+  assert.equal(a.children[3].firstElementChild.style.width, "25%");
+  assert.equal(b.children[3].firstElementChild.style.width, "80%");
+  assert.match(element("jd-meta").textContent, /3,0 КБ\/с/);
+  assert.equal(element("jd-percent").textContent, "60%");
+  context.updateRuntime({job_id:"other", runtime:{transfers:[]}});
+  assert.equal(host.children.length, 2);
+  update({transfers:[{...second,bytes_done:100}]});
+  assert.equal(host.children.length, 1);
+  assert.equal(host.children[0], b);
+  assert.equal(b.children[2].textContent, "Ждём iCloud");
+  update({transfers:[second], awaiting_confirmation:2, average_bps:3072});
+  assert.equal(host.children[0], b);
+  assert.equal(b.children[2].textContent, "2,0 КБ/с");
+  assert.equal(element("jd-meta").textContent, "Загрузка · Ждём подтверждения iCloud · 2 · В среднем 3,0 КБ/с");
+  update({transfers:[], awaiting_confirmation:3, current_file:"previous.mov"});
+  assert.ok(host.hidden && !host.children.length);
+  assert.ok(element("jd-activity-text").hidden);
+  assert.equal(element("jd-meta").textContent, "Ждём подтверждения iCloud · 3");
+  assert.equal(element("jd-percent").textContent, "60%");
+  context.renderRuntime({...upload, total_items:1, skipped_items:0, completed_items:0,
+    runtime:{transfers:[], awaiting_confirmation:1}});
+  assert.equal(element("jd-percent").textContent, "99%");
+  context.renderSelectedJob();
+  assert.equal(element("jd-percent").textContent, "60%");
+  assert.equal(element("jd-meta").textContent, "Ждём подтверждения iCloud · 3");
+  update({transfers:[], network_state:"server_wait", http_status:503, retry_in_sec:14.6});
+  assert.equal(element("jd-meta").textContent, "Загрузка");
+  assert.ok(host.hidden && !host.children.length);
+  const warning = element("jd-offline-banner");
+  assert.match(warning.textContent, /HTTP 503.*15 с/);
+  assert.doesNotMatch(warning.textContent, /Нет связи/);
+  update({network_state:"server_wait", http_status:429, retry_in_sec:5});
+  assert.match(warning.textContent, /ограничил.*429/);
+  update({network_state:"recovering"});
+  assert.match(warning.textContent, /одной передачей/);
+  update({network_state:"online"});
+  assert.ok(warning.hidden);
 
   await element("jd-toggle-btn").click();
   assert.deepEqual(posts, ["/api/jobs/job1/pause"]);
@@ -117,6 +174,9 @@ async function test() {
   assert.equal(element("jd-tbody").innerHTML, "");
   assert.equal(element("jd-files").open, false);
   assert.equal(element("jd-title").textContent, "iCloud → <demo>");
+  assert.equal(element("jd-percent").textContent, "40%");
+  context.updateRuntime({job_id:download.id, runtime:{...download.runtime, awaiting_confirmation:2}});
+  assert.equal(element("jd-meta").textContent, "Скачивание");
   assert.equal(element("jd-percent").textContent, "40%");
   context.jdActivity("demo.mov", 100, 100);
   assert.equal(element("jd-percent").textContent, "99%");

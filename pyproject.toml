@@ -4,20 +4,24 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lllarge"
-version = "0.12.0"
+version = "0.13.0"
 description = "Resilient cross-platform utility for bulk & single-file upload/download with iCloud Photos"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.16"
 dependencies = [
     "fastapi>=0.115,<1.0",
-    "httpx>=0.28,<1.0",
+    "httpx2>=2.18.2,<3",
+    "icloudpd==1.37.0",
     "platformdirs>=4.16,<5.0",
     "pydantic>=2.10,<3.0",
-    "pyicloud>=2026.12.4",
     "pywebview>=6.2.1",
     "requests>=2.32,<3",
     "uvicorn>=0.32,<1.0",
 ]
+
+[tool.uv.sources]
+# Platform wheels contain only the standalone CLI. Pin the importable Python distribution.
+icloudpd = { url = "https://files.pythonhosted.org/packages/50/34/112036e7106fa416784b94c2c7097d630dad73d509649052f9604e276a54/icloudpd-1.37.0-py3-none-any.whl" }
 
 [project.scripts]
 lllarge = "lllarge.cli:main"
@@ -27,15 +31,13 @@ packages = ["src/lllarge"]
 
 [dependency-groups]
 docs = [
-    "mkdocs>=1.6,<2.0",
-    "mkdocs-material>=9.5",
+    "zensical>=0.0.40",
     "pymdown-extensions>=10.0",
 ]
 dev = [
-    "httpx2>=2.18.2",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
-    "pytest-cov>=6.0",
+    "coverage[toml]>=7.13,<8",
     "ruff>=0.9",
 ]
 build = [

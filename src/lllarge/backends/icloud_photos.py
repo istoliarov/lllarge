@@ -1,4 +1,4 @@
-"""Real iCloud Photos backend powered by pyicloud + streaming Range downloads."""
+"""Real iCloud Photos backend with icloudpd authentication + streaming Range downloads."""
 
 from __future__ import annotations
 
@@ -19,31 +19,35 @@ from threading import Lock
 from typing import Any
 
 import requests
-from pyicloud import PyiCloudService
-from pyicloud.common.cloudkit.errors import parse_retry_after, retry_after_of, status_of
-from pyicloud.exceptions import (
-    PyiCloud2FARequiredException,
+from pyicloud_ipd.exceptions import (
+    PyiCloud2SARequiredException,
     PyiCloudAPIResponseException,
-    PyiCloudAuthRequiredException,
+    PyiCloudConnectionErrorException,
     PyiCloudConnectionException,
     PyiCloudException,
     PyiCloudFailedLoginException,
-    PyiCloudNoTrustedNumberAvailable,
+    PyiCloudFailedMFAException,
     PyiCloudServiceNotActivatedException,
-    PyiCloudServiceUnavailable,
-    PyiCloudTrustedDeviceChallengeRequiredException,
-    PyiCloudTrustedDevicePromptException,
+    PyiCloudServiceUnavailableException,
 )
-from pyicloud.services.photos.exceptions import PhotosApiError, PhotosAuthError, PhotosRateLimited
 
 from lllarge.backends.bandwidth import BandwidthLimiter
-from lllarge.backends.base import ProgressCallback, UploadResult
+from lllarge.backends.base import (
+    ConfirmationDeferred,
+    ProgressCallback,
+    UploadReceipt,
+    UploadResult,
+)
+from lllarge.backends.confirmations import UploadConfirmations, unconfirmed
+from lllarge.backends.ipd_auth import ChallengeExpiredError, IpdService
+from lllarge.backends.photos_http import check_status, get_original, parse_retry_after
 from lllarge.backends.upload_stream import monitor_upload
 from lllarge.errors import (
     AuthExpiredError,
     LLLargeError,
     PermanentAssetError,
     RateLimitError,
+    ServiceUnavailableError,
     TransientNetworkError,
 )
 from lllarge.models import AuthState, RemoteAsset, ServiceName, StorageQuota, TwoFactorDelivery
@@ -65,6 +69,10 @@ def _check_download_status(resp: requests.Response) -> None:
             "Ограничение скорости Apple при скачивании.",
             retry_after=parse_retry_after(resp.headers.get("Retry-After")) or 30.0,
             http_status=status,
+        )
+    if status == 503:
+        raise ServiceUnavailableError(
+            "HTTP 503", retry_after=parse_retry_after(resp.headers.get("Retry-After"))
         )
     if status >= 500 or status == 408:
         raise TransientNetworkError("Ошибка сервера Apple.", http_status=status)
@@ -107,89 +115,54 @@ def _auth_error(message: str, status: int = 401) -> AuthExpiredError:
 
 def _login_error(exc: Exception) -> LLLargeError:
     """Never expose account details, verification codes or Apple response bodies."""
-    if isinstance(exc, PyiCloudNoTrustedNumberAvailable):
-        return _auth_error("Apple не предоставила доверенный номер для отправки SMS.")
     error = _classify_icloud_exception(exc)
     if isinstance(error, RateLimitError):
         error.user_message = "Apple временно ограничила запросы. Повторите попытку позже."
         return error
-    if isinstance(exc, PyiCloudTrustedDevicePromptException):
-        return _auth_error("Не удалось запросить уведомление на доверенном устройстве.", 502)
     if isinstance(error, (TransientNetworkError, AuthExpiredError)):
         return error
     return _auth_error("Не удалось завершить проверку Apple. Попробуйте войти заново.", 502)
 
 
 def _classify_icloud_exception(exc: Exception) -> Exception:
-    """Map pyicloud / requests exceptions into lllarge's normalized error taxonomy."""
+    """Map errors without surfacing signed URLs or account-specific response text."""
     if isinstance(exc, LLLargeError):
         return exc
-    # Upstream exceptions can contain signed URLs and entire response bodies.
     detail = type(exc).__name__
-    if isinstance(exc, PhotosRateLimited):
-        return RateLimitError(detail, retry_after=exc.retry_after, http_status=429)
-    if isinstance(exc, PyiCloudServiceNotActivatedException):
-        return AuthExpiredError(
-            "Включите «Доступ к данным iCloud через веб» в настройках Apple ID.",
-            http_status=403,
-        )
-
-    if isinstance(
-        exc,
-        (
-            PyiCloud2FARequiredException,
-            PyiCloudAuthRequiredException,
-            PyiCloudFailedLoginException,
-            PhotosAuthError,
-        ),
-    ):
+    if isinstance(exc, (PyiCloud2SARequiredException, PyiCloudFailedLoginException,
+                        PyiCloudFailedMFAException)):
         return AuthExpiredError(detail, http_status=401)
-
-    if isinstance(
-        exc,
-        (
-            PyiCloudConnectionException,
-            PyiCloudServiceUnavailable,
-            requests.exceptions.Timeout,
-            requests.exceptions.ConnectionError,
-            requests.exceptions.ChunkedEncodingError,
-            requests.exceptions.ContentDecodingError,
-            TimeoutError,
-            ConnectionError,
-        ),
-    ):
+    if isinstance(exc, PyiCloudServiceNotActivatedException):
+        return AuthExpiredError(detail, http_status=403)
+    if isinstance(exc, PyiCloudServiceUnavailableException):
+        return ServiceUnavailableError(detail)
+    cause = exc.__cause__ or exc
+    response = getattr(cause, "response", None)
+    if response is not None and isinstance(response.status_code, int):
+        try:
+            delay = parse_retry_after(response.headers.get("Retry-After"))
+            check_status(response.status_code, delay)
+        except LLLargeError as error:
+            return error
+    if isinstance(exc, PyiCloudAPIResponseException):
+        if str(exc.code).isdigit():
+            try:
+                check_status(int(exc.code))
+            except LLLargeError as error:
+                return error
         return TransientNetworkError(detail)
-
-    if isinstance(exc, (PyiCloudAPIResponseException, PhotosApiError)):
-        if isinstance(exc, PyiCloudAPIResponseException):
-            code = status_of(exc)
-            retry_after = retry_after_of(exc)
-        else:
-            code = exc.status
-            retry_after = None
-        if code in (401, 403):
-            return AuthExpiredError(detail, http_status=code)
-        if code in (421, 429):
-            return RateLimitError(detail, retry_after=retry_after or 30.0, http_status=code)
-        if code is None or code >= 500 or code == 408:
-            return TransientNetworkError(detail, http_status=code)
-        return PermanentAssetError(detail, http_status=code)
-
+    if isinstance(exc, (PyiCloudConnectionException, PyiCloudConnectionErrorException,
+                        requests.RequestException, TimeoutError, ConnectionError)):
+        return TransientNetworkError(detail)
     if isinstance(exc, PyiCloudException):
-        msg = str(exc)
-        if "429" in msg or "421" in msg:
-            return RateLimitError(detail, retry_after=30.0, http_status=429)
-        if "401" in msg or "403" in msg or "auth" in msg.lower():
-            return AuthExpiredError(detail, http_status=401)
         return PermanentAssetError(detail)
-
     return exc
 
 
 class ICloudPhotosBackend:
     """
     Production iCloud Photos adapter:
-      - Apple ID + 2FA via pyicloud (password is NEVER persisted on disk)
+      - Apple ID + 2FA via icloudpd (password is NEVER persisted on disk)
       - Remembered sessions in sessions_dir, single-use sessions in fresh private subdirectories
       - Real iCloud+ storage quota inspection
       - Streaming upload (zero temp disk copies)
@@ -202,14 +175,15 @@ class ICloudPhotosBackend:
         self,
         sessions_dir: Path,
         *,
-        service_factory: Any = PyiCloudService,
+        service_factory: Any = IpdService,
     ) -> None:
         self.sessions_dir = Path(sessions_dir)
         self.bandwidth = BandwidthLimiter()
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
-        self._meta_path = self.sessions_dir / "account_meta.json"
+        self._meta_path = self.sessions_dir / "ipd_account_meta.json"
         self._service_factory = service_factory
         self._api: Any | None = None
+        self._confirmations = UploadConfirmations()
         self._auth_lock = asyncio.Lock()
         self._remember = True
         self._temporary_session: TemporaryDirectory[str] | None = None
@@ -254,7 +228,7 @@ class ICloudPhotosBackend:
             return
         self._meta_path.unlink(missing_ok=True)
         if self._account_hint:
-            # Let pyicloud remove only the cookie jar and token for the previous account.
+            # Let the adapter remove only the cookie jar and token for the previous account.
             api = self._api if self._api is not None else self._cached_service()
             clear = getattr(getattr(api, "session", None), "clear_persistence", None)
             if clear is not None:
@@ -340,7 +314,7 @@ class ICloudPhotosBackend:
         def _do_login() -> AuthState:
             temporary = None
             try:
-                # pyicloud writes tokens during its constructor. Isolate the directory
+                # The adapter writes tokens during its constructor. Isolate the directory
                 # before login, never discover or reuse previous temporary directories.
                 if not remember:
                     temporary = TemporaryDirectory(dir=self.sessions_dir, prefix="once-")
@@ -390,12 +364,16 @@ class ICloudPhotosBackend:
             if wait := self._retry_after():
                 raise _auth_error(f"Новый код можно запросить через {wait} с.", 429)
             self._next_request = time.monotonic() + RESEND_INTERVAL
-            # Retire the pending prompt first. Otherwise pyicloud reports success
+            # Retire the pending prompt first. Otherwise the service reports success
             # for the existing request. Never validate against the interim route.
             self._delivery = None
             try:
                 api.use_existing_trusted_device_code()
                 self._delivery = self._request_code(api)
+            except RateLimitError as exc:
+                if exc.retry_after:
+                    self._next_request = max(self._next_request, time.monotonic() + exc.retry_after)
+                raise
             except LLLargeError:
                 raise
             except Exception as exc:
@@ -428,7 +406,7 @@ class ICloudPhotosBackend:
                     raise _auth_error("Apple не подтвердила вход. Войдите заново.")
                 self._delivery = None
                 return self._build_auth_state_sync()
-            except PyiCloudTrustedDeviceChallengeRequiredException as exc:
+            except ChallengeExpiredError as exc:
                 self._delivery = None
                 raise _auth_error("Этот код больше не действует. Запросите новый.") from exc
             except AuthExpiredError:
@@ -442,6 +420,8 @@ class ICloudPhotosBackend:
 
     def _release_session(self) -> None:
         """Drop in-process state without revoking a remembered login on normal exit."""
+        if isinstance(self._api, IpdService):
+            self._api.session.close()
         self._api = None
         self._account_hint = None
         self._delivery = None
@@ -597,9 +577,7 @@ class ICloudPhotosBackend:
             raise _classify_icloud_exception(exc) from exc
 
     def _hash_stream(self, api: Any, url: str, size: int) -> str:
-        response = api.photos.session.get(
-            url, stream=True, headers={"Accept-Encoding": "identity"}, timeout=(15, 60)
-        )
+        response = get_original(api.photos.session, url)
         with closing(response):
             _check_download_status(response)
             if response.status_code != 200:
@@ -669,7 +647,16 @@ class ICloudPhotosBackend:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult:
-        def _do_upload() -> UploadResult:
+        size = to_os_path(source_path).stat().st_size
+        result = await self.register_upload(source_path, on_progress=on_progress)
+        if isinstance(result, UploadReceipt):
+            return await self.confirm_upload(result, size, can_poll=lambda: True)
+        return result
+
+    async def register_upload(
+        self, source_path: Path, *, on_progress: ProgressCallback | None = None,
+    ) -> UploadReceipt | UploadResult:
+        def _do_upload() -> UploadReceipt | UploadResult:
             api = self._require_api()
             os_path = to_os_path(source_path)
             total = os_path.stat().st_size
@@ -686,11 +673,22 @@ class ICloudPhotosBackend:
             try:
                 photos = api.photos
                 with monitor_upload(photos.session, os_path, total, self.bandwidth, progress):
+                    if callable(getattr(photos, "upload_file", None)):
+                        receipt = photos.upload_file(os_path)
+                        body_read = True
+                        if not isinstance(receipt, UploadReceipt):
+                            raise unconfirmed()
+                        progress(total, total)
+                        return receipt
                     asset = photos.upload(str(os_path))
             except Exception as exc:
                 error = _classify_icloud_exception(exc)
-                if body_read and isinstance(error, LLLargeError):
+                if body_read:
+                    if not isinstance(error, LLLargeError):
+                        error = unconfirmed()
                     error.upload_uncertain = True
+                if error is exc:
+                    raise
                 raise error from exc
 
             remote_id = str(
@@ -698,7 +696,7 @@ class ICloudPhotosBackend:
             ).strip()
             remote_size = getattr(asset, "size", None)
             if not remote_id or remote_size is None or int(remote_size) != total:
-                # pyicloud can return None even after registration (indexing timeout).
+                # A synchronous provider can return None even after registration (indexing timeout).
                 # Blind retries could submit the same file repeatedly.
                 error = PermanentAssetError(
                     "iCloud did not confirm asset ID and original size",
@@ -716,6 +714,23 @@ class ICloudPhotosBackend:
             )
 
         return await asyncio.to_thread(_do_upload)
+
+    async def confirm_upload(
+        self, receipt: UploadReceipt, expected_size: int, *, can_poll: Callable[[], bool],
+    ) -> UploadResult:
+        try:
+            client = await asyncio.to_thread(lambda: self._require_api().photos)
+            return await self._confirmations.confirm(client, receipt, expected_size, can_poll)
+        except ConfirmationDeferred:
+            raise
+        except Exception as exc:
+            error = _classify_icloud_exception(exc)
+            if not isinstance(error, LLLargeError):
+                error = unconfirmed()
+            error.upload_uncertain = True
+            if error is exc:
+                raise
+            raise error from exc
 
     async def upload_live_photo_pair(
         self,
@@ -797,12 +812,7 @@ class ICloudPhotosBackend:
             existing = target.exists()
             with open(target, "r+b" if existing else "x+b") as output:
                 while True:
-                    headers = {"Accept-Encoding": "identity"}
-                    if offset:
-                        headers["Range"] = f"bytes={offset}-"
-                    response = api.photos.session.get(
-                        url, stream=True, headers=headers, timeout=(15, 60)
-                    )
+                    response = get_original(api.photos.session, url, offset=offset)
                     with closing(response):
                         _check_download_status(response)
                         start, stop, expected = _download_bounds(response, offset, expected)

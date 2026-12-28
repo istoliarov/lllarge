@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-uv sync --locked --group build --inexact
+uv sync --locked --no-dev --group build --inexact
 if ($LASTEXITCODE -ne 0) {
     throw "uv sync failed with exit code $LASTEXITCODE"
 }
@@ -33,8 +33,20 @@ uv run --no-sync python scripts/package_windows.py `
     --paths src `
     --add-data "src\lllarge\web\static;lllarge\web\static" `
     --add-data "src\lllarge\platform\apply_update.ps1;lllarge\platform" `
-    --collect-all pyicloud `
-    --collect-all keyring `
+    --exclude-module pyicloud `
+    --exclude-module pyicloud_ipd.cmdline `
+    --exclude-module keyrings.alt `
+    --exclude-module keyrings `
+    --exclude-module starlette.testclient `
+    --exclude-module fastapi.testclient `
+    --exclude-module pytest `
+    --exclude-module _pytest `
+    --exclude-module PyInstaller `
+    --exclude-module _pyinstaller_hooks_contrib `
+    --exclude-module pythonnet._pyinstaller `
+    --exclude-module webview.__pyinstaller `
+    --exclude-module flask `
+    --exclude-module waitress `
     --collect-all tzdata `
     --collect-all webview `
     --collect-all pythonnet `
@@ -62,6 +74,8 @@ $sumLine = "$hash  $exeBaseName.exe"
 Set-Content -Path (Join-Path $DistPath "SHA256SUMS.txt") -Value $sumLine -Encoding ascii
 
 & "$PSScriptRoot\smoke_windows.ps1" -Version $Version -DistPath $DistPath
+uv run --no-sync python scripts/check_bundle.py $exePath
+if ($LASTEXITCODE -ne 0) { throw "Unexpected modules in Windows bundle" }
 
 $sizeMb = [Math]::Round((Get-Item $exePath).Length / 1MB, 2)
 Write-Host "Built: $exePath ($sizeMb MB)" -ForegroundColor Green

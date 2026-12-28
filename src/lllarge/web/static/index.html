@@ -901,6 +901,21 @@
   .jd-stats strong { font-size: 1.7rem; margin-right: 0.75rem; letter-spacing: -0.03em; font-weight: 600; }
   .jd-detail .m3-progress { height: 0.56rem; margin-top: 0.6rem; }
   .jd-activity { font-size: 0.875rem; margin-top: 0.75rem; overflow-wrap: anywhere; }
+  #jd-transfers { display: grid; gap: .85rem; margin-top: 1.1rem; }
+  .jd-transfer {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: .38rem 1rem; align-items: baseline; font-size: .85rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .jd-transfer-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .jd-transfer-rate { text-align: right; min-width: 6rem; }
+  .jd-transfer .muted { overflow-wrap: anywhere; }
+  .jd-transfer .m3-progress { grid-column: 1 / -1; height: .25rem; }
+  .jd-transfer .m3-progress-bar { background: var(--md-sys-color-tertiary); }
+  @media (max-width: 800px) {
+    .jd-transfer { grid-template-columns: minmax(0, 1fr) auto; gap: .35rem; }
+    .jd-transfer-name { grid-column: 1 / -1; }
+  }
   .jd-files { min-width: 0; border-top: 1px solid var(--md-sys-color-outline-variant); }
   .jd-files > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; cursor: pointer; padding: 1.1rem 0; font-size: 0.9375rem; font-weight: 600; list-style: none; }
   .jd-files > summary::-webkit-details-marker { display: none; }
@@ -1363,11 +1378,10 @@
               <div class="m3-progress-bar" id="jd-prog-fill" style="width:0%"></div>
             </div>
             <div class="jd-activity muted" id="jd-activity-text" hidden></div>
+            <div id="jd-transfers" aria-label="Активные передачи" hidden></div>
           </div>
 
-          <div class="m3-banner warn" id="jd-offline-banner" role="status" hidden>
-            Нет связи с iCloud. Повторим попытку автоматически.
-          </div>
+          <div class="m3-banner warn" id="jd-offline-banner" hidden></div>
           <div class="m3-banner err" id="jd-auth-banner" hidden>
             <span>Чтобы продолжить, войдите в iCloud.</span>
             <button class="m3-btn filled sm" data-jump="account">Войти</button>
@@ -2287,13 +2301,97 @@ function jdActivity(name, bytes, total) {
   }
 }
 
+const transferRows = new Map();
+function renderTransfers(j, files) {
+  const host = jd("jd-transfers");
+  host.hidden = !files.length;
+  const active = new Set(files.map(f => j.id + "/" + f.item_id));
+  for (const [key, row] of transferRows) {
+    if (active.has(key)) continue;
+    row.remove();
+    transferRows.delete(key);
+  }
+  for (const f of files) {
+    const key = j.id + "/" + f.item_id;
+    let row = transferRows.get(key);
+    if (!row) {
+      row = document.createElement("div");
+      row.className = "jd-transfer";
+      row.innerHTML = '<span class="jd-transfer-name"></span><span class="muted"></span>' +
+        '<span class="jd-transfer-rate"></span><div class="m3-progress" role="progressbar">' +
+        '<div class="m3-progress-bar"></div></div>';
+      host.append(row);
+      transferRows.set(key, row);
+    }
+    const [name, volume, rate, bar] = row.children;
+    const total = f.total_bytes, done = f.bytes_done;
+    const pct = total ? Math.min(100, Math.floor(100 * done / total)) : null;
+    name.textContent = name.title = f.filename;
+    volume.textContent = total ? fmtBytes(done) + " из " + fmtBytes(total) + " · " + pct + "%" : fmtBytes(done);
+    rate.textContent = pct === 100 ? (j.direction === "upload" ? "Ждём iCloud" : "Проверка")
+      : f.speed_bps ? fmtBytes(f.speed_bps) + "/с" : done ? "0 Б/с" : "Подготовка";
+    bar.hidden = pct === null;
+    bar.setAttribute("aria-label", f.filename);
+    bar.setAttribute("aria-valuenow", pct || 0);
+    bar.firstElementChild.style.width = (pct || 0) + "%";
+  }
+}
+
+function renderRuntime(j) {
+  const running = j.status === "running", rt = j.runtime || {};
+  const files = running ? rt.transfers || [] : [];
+  const awaiting = running && j.direction === "upload" && rt.awaiting_confirmation > 0;
+  renderTransfers(j, files);
+  jdActivity(running && !awaiting && !files.length && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
+  if (j.total_items - j.skipped_items === 1 && !j.completed_items) {
+    if (awaiting) jdProgress(99, j.transfer_bytes, j.transfer_bytes);
+    else if (files.length === 1 && files[0].total_bytes) {
+      const f = files[0];
+      jdProgress(Math.min(99, Math.floor(100 * f.bytes_done / f.total_bytes)), f.bytes_done, f.total_bytes);
+    }
+  }
+  if (running) {
+    const meta = [];
+    if (!awaiting || files.length) meta.push(j.direction === "upload" ? "Загрузка" : "Скачивание");
+    if (awaiting) meta.push("Ждём подтверждения iCloud · " + rt.awaiting_confirmation);
+    if (rt.average_bps) meta.push("В среднем " + fmtBytes(rt.average_bps) + "/с");
+    jd("jd-meta").textContent = meta.join(" · ");
+  }
+  const remaining = Math.max(0, j.total_items - j.skipped_items - j.completed_items - j.failed_items);
+  jd("jd-remaining").textContent = j.status === "cancelled" ? "" : remaining ? `Осталось ${remaining}` : jdFiles(j.total_items);
+  if (running && rt.auto_concurrency && rt.transfer_limit) {
+    jd("jd-remaining").textContent += ` · Авто до ${rt.transfer_limit}`;
+  }
+  const banner = jd("jd-offline-banner");
+  let message = "";
+  if (running && rt.network_state === "server_wait") {
+    const reason = rt.http_status === 503 ? "Сервис iCloud временно недоступен"
+      : "iCloud временно ограничил запросы";
+    const code = rt.http_status ? " (HTTP " + rt.http_status + ")" : "";
+    message = reason + code + ". Продолжим через " + Math.max(1, Math.ceil(rt.retry_in_sec)) + " с.";
+  } else if (running && rt.network_state === "recovering") {
+    message = "Проверяем доступность iCloud одной передачей после HTTP 503.";
+  } else if (running && rt.network_state === "offline") {
+    const code = rt.http_status ? " (HTTP " + rt.http_status + ")" : "";
+    message = "Временная ошибка передачи" + code + ". Повторим автоматически.";
+  }
+  banner.hidden = !message;
+  if (banner.textContent !== message) banner.textContent = message;
+}
+
+function updateRuntime(data) {
+  const j = jdSelected();
+  if (!j || j.id !== data.job_id || j.status !== "running") return;
+  j.runtime = data.runtime;
+  renderRuntime(j);
+}
+
 function renderSelectedJob() {
   const j = jdSelected();
   if (!j) return;
   const upload = j.direction === "upload", running = j.status === "running";
   const copying = upload ? "Загрузка" : "Скачивание";
   const done = j.status === "completed", cancelled = j.status === "cancelled";
-  const rt = j.runtime || {};
   const total = Math.max(0, j.total_items - j.skipped_items);
   const remaining = Math.max(0, total - j.completed_items - j.failed_items);
   const pct = total ? Math.min(100, Math.floor(100 * j.completed_items / total)) : null;
@@ -2307,18 +2405,13 @@ function renderSelectedJob() {
     : done && j.failed_items ? "Завершено с ошибками" : jdStatuses[j.status]?.[1] || copying;
   jd("jd-prog-left").textContent = !total && j.skipped_items ? "Только дубли" : `${j.completed_items} из ${jdFiles(total, true)}`;
   jdProgress(pct, j.transferred_bytes, j.transfer_bytes);
-  jdActivity(running && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
-  jd("jd-remaining").textContent = cancelled ? "" : remaining ? `Осталось ${remaining}` : jdFiles(j.total_items);
-  if (running && rt.auto_concurrency && rt.transfer_limit) {
-    jd("jd-remaining").textContent += ` · Авто до ${rt.transfer_limit}`;
-  }
+  renderRuntime(j);
 
   jd("jd-toggle-btn").hidden = !["running", "ready", "paused"].includes(j.status) || (!running && !remaining);
   jd("jd-toggle-label").textContent = running ? "Пауза" : j.status === "paused" ? "Продолжить" : "Начать";
   jd("jd-toggle-icon").setAttribute("d", running ? "M6 5h3v14H6zm9 0h3v14h-3z" : "M7 4v16l12-8z");
   jd("jd-cancel").hidden = done || cancelled;
   if (done || cancelled) jd("jd-cancel-box").classList.remove("open");
-  jd("jd-offline-banner").hidden = !running || rt.network_state !== "offline";
   jd("jd-auth-banner").hidden = j.status !== "paused_auth";
   jd("jd-errors").hidden = !j.failed_items;
   jd("jd-failed-count").textContent = `Не удалось скопировать ${jdFiles(j.failed_items)}`;
@@ -3422,6 +3515,11 @@ function connectSSE() {
   const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
   es.addEventListener("restarting", () => es.close());
   es.addEventListener("open", refreshStorage);
+  let connected = false;
+  es.addEventListener("open", () => {
+    if (connected) refreshJobs();
+    connected = true;
+  });
   es.addEventListener("catalog_idle", refreshStorage);
   es.addEventListener("remote_index_synced", () => {
     if (!copyBusy && !state.selectedRemoteIds.size && !ui("new-download").hidden &&
@@ -3450,12 +3548,7 @@ function connectSSE() {
       refreshTimer = setTimeout(() => { refreshTimer = null; refreshJobs(); }, 300);
     });
   });
-  es.addEventListener("item_progress", ev => {
-    const d = JSON.parse(ev.data);
-    if (d.job_id === state.selectedJobId && state.jobs.some(j => j.id === d.job_id && j.status === "running")) {
-      jdActivity(d.filename, d.bytes_done, d.total_bytes);
-    }
-  });
+  es.addEventListener("job_runtime", ev => updateRuntime(JSON.parse(ev.data)));
   es.addEventListener("auth_updated", () => refreshAuth());
   es.addEventListener("auth_expired", () => refreshAuth());
   es.addEventListener("update_status", ev => renderUpdateInfo(JSON.parse(ev.data)));

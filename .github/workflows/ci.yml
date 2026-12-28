@@ -14,18 +14,39 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Fetch the event commit with the runner's Git and GitHub CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init --initial-branch=master .
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' fetch --no-tags --depth=1 origin $env:GITHUB_SHA
+          Remove-Item Env:GH_TOKEN
+          git checkout --detach $env:GITHUB_SHA
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected revision' }
+      - uses: actions/setup-python@bb5e5575e12eb054fcabfc659449102a2e4d0c9d
         with:
           python-version: "3.13"
-          version: "0.11.3"
+      - name: Install uv
+        run: 'python -m pip install --only-binary=:all: uv==0.11.3'
       - name: Install dependencies
         run: uv sync --locked --group dev --group docs
       - name: Lint with ruff
         run: uv run --no-sync ruff check src tests scripts
       - name: Run pytest with coverage
-        run: uv run --no-sync pytest -v --cov=lllarge --cov-report=term-missing
-      - name: Verify MkDocs strict build
-        run: uv run --no-sync mkdocs build --strict
+        run: |
+          uv run --no-sync coverage run --source=lllarge -m pytest -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv run --no-sync coverage report -m
+      - name: Verify documentation
+        run: uv run --no-sync zensical build --strict
+      - name: Check direct dependency policy
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/check_dependencies.py
+      - name: Verify the dependency inventory for pull requests
+        if: github.event_name == 'pull_request'
+        run: python scripts/check_dependencies.py --offline

@@ -1,4 +1,4 @@
-"""Exercise pyicloud-style streaming with a memory-only HTTP adapter and virtual time."""
+"""Exercise upload streaming with a memory-only HTTP adapter and virtual time."""
 
 import hashlib
 from pathlib import Path
@@ -114,7 +114,8 @@ async def test_virtual_multi_gib_download(tmp_path: Path, monkeypatch):
         return Response()
 
     asset = SimpleNamespace(
-        id="virtual", size=total, filename="large.mov", download_url=lambda version: "mock://data"
+        id="virtual", size=total, filename="large.mov",
+        download_url=lambda version: "https://mock.icloud-content.com/data",
     )
     backend = ICloudPhotosBackend(tmp_path / "session")
     backend._api = SimpleNamespace(

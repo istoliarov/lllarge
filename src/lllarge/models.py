@@ -96,6 +96,8 @@ class JobRecord(BaseModel):
 
 class ItemRecord(BaseModel):
     upload_uncertain: bool = False
+    pending_master_id: str | None = Field(default=None, exclude=True)
+    pending_asset_id: str | None = Field(default=None, exclude=True)
     id: int
     job_id: str
     item_kind: ItemKind

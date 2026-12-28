@@ -33,7 +33,7 @@ src/lllarge/
 └── web/                   # FastAPI (127.0.0.1 + токен сессии) + статический UI (static/index.html)
 
 tests/                     # Автотесты pytest (unit + integration + fault-injection)
-docs/                      # Документация MkDocs Material (ADR, архитектура, требования, прототип UI)
+docs/                      # Документация Zensical с mkdocs.yml (ADR, архитектура, требования, прототип UI)
 scripts/build_windows.ps1  # Воспроизводимая сборка standalone Windows .exe (PyInstaller)
 .github/workflows/         # CI (тесты/линтер/MkDocs) и Release Windows .exe
 ```
@@ -52,7 +52,7 @@ scripts/build_windows.ps1  # Воспроизводимая сборка standal
    - служебные файлы (`state.sqlite`, ротируемые логи) хранятся отдельно в каталоге данных приложения.
 3. **Атомарность скачивания:** загрузка идёт в `<target>.lllarge.part` прямо в целевой папке с поддержкой докачки (`HTTP Range`), переименование через `os.replace` только после проверки размера, затем восстановление `mtime` по дате съёмки.
 4. **Безопасность:** локальный сервер слушает только `127.0.0.1` и защищён одноразовым токеном (`X-LLLarge-Token`). Пароль Apple ID **никогда** не сохраняется на диск и не попадает в логи.
-5. **Изоляция транспорта:** `TransferEngine`, `StateStore` и UI не должны зависеть от деталей `pyicloud` — всё взаимодействие идёт через контракт `CloudBackend`.
+5. **Изоляция транспорта:** `TransferEngine`, `StateStore` и UI не должны зависеть от деталей `icloudpd` и веб-протоколов iCloud — всё взаимодействие идёт через контракт `CloudBackend`.
 6. **Отказоустойчивость:** сетевые ошибки и `421`/`429` уходят в `retry_wait` с backoff + `Retry-After`, истечение сессии — в `paused_auth` (без потери прогресса), битые файлы — в карантин (`failed`) без остановки остальной очереди.
 
 ---
@@ -63,23 +63,26 @@ scripts/build_windows.ps1  # Воспроизводимая сборка standal
 
 ```powershell
 # Установка всех групп зависимостей
-uv sync --group dev --group docs --group build
+uv sync --locked --group dev --group docs --group build
 
 # Запуск приложения (реальный iCloud / локальный mock-режим)
 uv run lllarge
 uv run lllarge --mock
 ```
 
-**Перед каждым коммитом и пушем в `master` обязательно прогнать все три проверки:**
+**Перед каждым коммитом и пушем в `master` обязательны линтер, тесты с покрытием, строгая сборка документации и сверка зависимостей.**
 
 ```powershell
-uv run ruff check src tests
-uv run pytest -v --cov=lllarge --cov-report=term-missing
-uv run mkdocs build --strict
+uv run --no-sync ruff check src tests scripts
+uv run --no-sync coverage run --source=lllarge -m pytest -v
+uv run --no-sync coverage report -m
+uv run --no-sync zensical build --strict
+uv run --no-sync python scripts/check_dependencies.py --offline
 ```
 
 ### Требования к тестам и документации
-- Любая новая фича или багфикс должны сопровождаться детерминированными автотестами в `tests/`. Используйте только синтетические данные в `tmp_path`, `MockFaultInjectionBackend` и фейковые объекты `pyicloud`. Никогда не используйте для проверок личные фото и видео, рабочую базу, токены или сессию iCloud.
+- Для прямых зависимостей и подключаемых действий CI обязательны не менее 1 000 звёзд на GitHub, открытый для разработки репозиторий и коммит в основной ветке или выпуск за последние 30 дней. При смене пакетов обновите [аудит](docs/research/dependencies.md), включая вложенные зависимости. В CI на `master` выполняется проверка метрик GitHub.
+- Любая новая фича или багфикс должны сопровождаться детерминированными автотестами в `tests/`. Используйте только синтетические данные в `tmp_path`, `MockFaultInjectionBackend` и фейковые объекты клиента iCloud. Никогда не используйте для проверок личные фото и видео, рабочую базу, токены или сессию iCloud.
 - При изменении схемы SQLite, REST/SSE API, поведения UI или архитектурных решений обязательно обновлять соответствующие разделы в `docs/` и фиксировать крупные решения новым ADR в `docs/adr/`.
 
 ---

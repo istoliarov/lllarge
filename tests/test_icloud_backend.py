@@ -1,4 +1,4 @@
-"""Unit tests for ICloudPhotosBackend using fake pyicloud objects and streaming HTTP mocks."""
+"""Unit tests for ICloudPhotosBackend using fake icloudpd objects and streaming HTTP mocks."""
 
 from __future__ import annotations
 
@@ -12,23 +12,25 @@ from typing import Any
 
 import pytest
 import requests
-from pyicloud.exceptions import (
-    PyiCloud2FARequiredException,
+from pyicloud_ipd.exceptions import (
+    PyiCloud2SARequiredException,
     PyiCloudAPIResponseException,
     PyiCloudConnectionException,
     PyiCloudServiceNotActivatedException,
 )
-from pyicloud.services.photos.exceptions import PhotosApiError, PhotosAuthError, PhotosRateLimited
 
 from lllarge.backends.icloud_photos import (
     ASSET_CACHE_LIMIT,
     ICloudPhotosBackend,
     _classify_icloud_exception,
 )
+from lllarge.backends.photos_api import _registration
+from lllarge.backends.photos_http import get_original, parse_retry_after, trusted_url
 from lllarge.errors import (
     AuthExpiredError,
     PermanentAssetError,
     RateLimitError,
+    ServiceUnavailableError,
     TransientNetworkError,
 )
 
@@ -59,6 +61,7 @@ class _FakeSession:
         stream: bool = True,
         headers: dict[str, str] | None = None,
         timeout=None,
+        allow_redirects=False,
     ):
         self.last_headers = dict(headers or {})
         if "Range" in self.last_headers:
@@ -352,7 +355,7 @@ async def test_icloud_backend_auth_quota_upload_and_range_download(tmp_path: Pat
 
 def test_icloud_exception_classification() -> None:
     assert isinstance(
-        _classify_icloud_exception(PyiCloud2FARequiredException("https://auth", None)),  # type: ignore[arg-type]
+        _classify_icloud_exception(PyiCloud2SARequiredException("private")),
         AuthExpiredError,
     )
     assert isinstance(
@@ -399,8 +402,10 @@ async def test_icloud_download_http_error_mapping(
     backend._api = svc
     backend._asset_cache["p-1"] = svc._photo
 
-    with pytest.raises(expected_exc):
+    with pytest.raises(expected_exc) as raised:
         await backend.download_asset("p-1", tmp_path / "x.part")
+    if status == 503:
+        assert raised.value.retry_after == 5 and raised.value.http_status == 503
     assert response.closed
 
 
@@ -476,23 +481,110 @@ async def test_short_ranges_resume_until_full_size(tmp_path):
     assert part.read_bytes() == b"abcdefgh" and all(r.closed for r in responses)
 
 
-def test_typed_photos_errors_and_session_retry_after():
-    assert isinstance(_classify_icloud_exception(PhotosAuthError("PCS")), AuthExpiredError)
-    assert isinstance(_classify_icloud_exception(PhotosApiError("down", status=503)),
-                      TransientNetworkError)
+@pytest.mark.parametrize("status", [421, 429, 503])
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_photos_retry_after_from_http_error(status, wrapped):
+    response = requests.Response()
+    response.status_code = status
+    response.headers["Retry-After"] = "75"
+    error = requests.HTTPError("private URL", response=response)
+    if wrapped:
+        outer = PyiCloudAPIResponseException("private body")
+        outer.__cause__ = error
+        error = outer
+    normalized = _classify_icloud_exception(error)
+    assert isinstance(normalized, ServiceUnavailableError if status == 503 else RateLimitError)
+    assert normalized.http_status == status and normalized.retry_after == 75
+    assert "private" not in str(normalized)
+
+
+def test_photos_network_failure_and_header_date(monkeypatch):
     assert isinstance(_classify_icloud_exception(requests.exceptions.ChunkedEncodingError()),
                       TransientNetworkError)
-    response = requests.Response()
-    response.headers["Retry-After"] = "600"
-    response._content = b""
-    for exc in (
-        PyiCloudAPIResponseException("private", "421", response),
-        PhotosRateLimited("private", retry_after=600),
-    ):
-        normalized = _classify_icloud_exception(exc)
-        assert isinstance(normalized, RateLimitError)
-        assert normalized.retry_after == 600
-        assert "private" not in str(normalized)
+    monkeypatch.setattr("lllarge.backends.photos_http.time.time", lambda: 60)
+    assert parse_retry_after("Thu, 01 Jan 1970 00:11:00 GMT") == 600
+    for invalid in ("nan", "inf", "bad date", "-5", ""):
+        assert parse_retry_after(invalid) is None
+
+
+def test_put_asset_individual_503():
+    reply = {"response": {"status": 503, "errorMessage": "private body", "retryAfter": 17}}
+    with pytest.raises(ServiceUnavailableError) as caught:
+        _registration([reply])
+    assert caught.value.retry_after == 17 and "private" not in str(caught.value)
+
+
+@pytest.mark.parametrize("payload", [None, [], [{"response": None}],
+                                      [{"response": {"status": 409}}], [{}, {}]])
+def test_never_infer_success_from_invalid_registration(payload):
+    with pytest.raises(PermanentAssetError) as caught:
+        _registration(payload)
+    assert caught.value.upload_uncertain
+
+
+@pytest.mark.parametrize("url", [
+    "https://noticloud.com/", "https://apple.com.example.invalid/path",
+    "https://example.invalid@apple.com/", "https://apple.com:123/",
+    "https://example.invalid\\@icloud.com/", "http://icloud.com/",
+])
+def test_untrusted_media_host(url):
+    with pytest.raises(PermanentAssetError):
+        trusted_url(url)
+
+
+@pytest.mark.parametrize("offset", [0, 19])
+def test_redirected_original_preserves_range_and_closes_intermediate_responses(offset):
+    first = "https://mock.icloud.com/original"
+    last = "https://cdn.icloud-content.com/file?token=synthetic"
+    responses = [
+        _FakeResponse(302, b"", {"Location": "/mirror"}),
+        _FakeResponse(307, b"", {"Location": last}),
+        _FakeResponse(206 if offset else 200, b"test"),
+    ]
+    seen = []
+
+    def get(url, **opts):
+        assert opts["allow_redirects"] is False and opts["stream"]
+        assert opts["headers"].get("Range") == (f"bytes={offset}-" if offset else None)
+        assert opts["headers"]["Accept-Encoding"] == "identity"
+        seen.append(url)
+        return responses[len(seen) - 1]
+
+    result = get_original(SimpleNamespace(get=get), first, offset=offset)
+    assert result is responses[2] and not result.closed
+    assert responses[0].closed and responses[1].closed
+    assert seen == [first, "https://mock.icloud.com/mirror", last]
+    result.close()
+
+
+@pytest.mark.parametrize("location", [
+    "https://external.invalid/private", "//external.invalid/file",
+    "http://mock.icloud.com/plain", "/original", "", "https://[invalid",
+])
+def test_bad_redirect_never_starts_second_get(location):
+    response = _FakeResponse(302, b"", {"Location": location})
+
+    def get(url, **opts):
+        assert not response.closed
+        return response
+
+    with pytest.raises(PermanentAssetError):
+        get_original(SimpleNamespace(get=get), "https://mock.icloud.com/original")
+    assert response.closed
+
+
+def test_redirect_count_is_bounded():
+    responses = []
+
+    def get(url, **opts):
+        response = _FakeResponse(308, b"", {"Location": f"/next/{len(responses)}"})
+        responses.append(response)
+        assert len(responses) <= 6
+        return response
+
+    with pytest.raises(PermanentAssetError):
+        get_original(SimpleNamespace(get=get), "https://mock.icloud.com/original")
+    assert len(responses) == 6 and all(r.closed for r in responses)
 
 
 @pytest.mark.parametrize("cached", [False, True])
@@ -526,7 +618,9 @@ async def test_live_video_resource_and_stale_plan(tmp_path: Path, monkeypatch):
         }
     })
     versions = []
-    service._photo.download_url = lambda version: versions.append(version) or "mock://original"
+    service._photo.download_url = lambda version: (
+        versions.append(version) or "https://mock.icloud.com/original"
+    )
     service.photos.session = _FakeSession(payload)
     backend = ICloudPhotosBackend(tmp_path / "session")
     backend._api = service

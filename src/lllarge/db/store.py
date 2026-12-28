@@ -176,10 +176,13 @@ class StateStore:
             self._conn.executescript(SCHEMA_SQL)
             # Additive migrations also run on databases created by earlier binaries.
             additions = {
+                "transfer_throttles": {"http_status": "INTEGER"},
                 "items": {
                     "companion_remote_asset_id": "TEXT",
                     "remote_fingerprint": "TEXT",
                     "upload_uncertain": "INTEGER NOT NULL DEFAULT 0",
+                    "pending_master_id": "TEXT",
+                    "pending_asset_id": "TEXT",
                 },
                 "remote_index": {"live_video_size_bytes": "INTEGER", "live_video_checksum": "TEXT"},
             }
@@ -191,6 +194,10 @@ class StateStore:
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_uncertain_sha "
                 "ON items(sha256) WHERE upload_uncertain = 1"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_pending_confirmations "
+                "ON items(job_id, status, next_retry_at) WHERE pending_asset_id IS NOT NULL"
             )
 
     def close(self) -> None:
@@ -397,21 +404,37 @@ class StateStore:
         return len(items)
 
     def throttle_until(self, service: ServiceName) -> float:
+        return self.transfer_throttle(service)[0]
+
+    def transfer_throttle(self, service: ServiceName) -> tuple[float, int | None]:
         with self._lock:
             row = self._conn.execute(
-                "SELECT until_epoch FROM transfer_throttles WHERE service = ?", (service,)
+                "SELECT until_epoch, http_status FROM transfer_throttles WHERE service = ?",
+                (service,),
             ).fetchone()
-            return float(row[0]) if row else 0.0
+            return (float(row[0]), row[1]) if row else (0.0, None)
 
-    def remember_throttle(self, service: ServiceName, until_epoch: float) -> None:
+    def remember_throttle(
+        self, service: ServiceName, until_epoch: float, http_status: int | None = None
+    ) -> None:
         with self.transaction() as conn:
             conn.execute(
                 """
-                INSERT INTO transfer_throttles(service, until_epoch) VALUES (?, ?)
+                INSERT INTO transfer_throttles(service, until_epoch, http_status) VALUES (?, ?, ?)
                 ON CONFLICT(service) DO UPDATE
-                SET until_epoch = MAX(until_epoch, excluded.until_epoch)
+                SET until_epoch = excluded.until_epoch, http_status = excluded.http_status
+                WHERE excluded.until_epoch > until_epoch
                 """,
-                (service, until_epoch),
+                (service, until_epoch, http_status),
+            )
+
+    def remember_upload_receipt(self, item_id: int, master_id: str, asset_id: str) -> None:
+        """Persist both IDs before releasing a sender, never as a completed asset."""
+        with self.transaction() as conn:
+            conn.execute(
+                """UPDATE items SET upload_uncertain = 1, pending_master_id = ?,
+                   pending_asset_id = ? WHERE id = ?""",
+                (master_id, asset_id, item_id),
             )
 
     def mark_upload_uncertain(self, item_id: int) -> None:
@@ -452,6 +475,18 @@ class StateStore:
     def get_next_runnable_item(self, job_id: str) -> ItemRecord | None:
         """Pick next queued or due retry_wait item deterministically."""
         with self._lock:
+            # After an outage, check existing registrations before adding more writes.
+            now = datetime.now(UTC).isoformat(timespec="milliseconds")
+            row = self._conn.execute(
+                """SELECT * FROM items INDEXED BY idx_pending_confirmations
+                   WHERE job_id = ? AND pending_asset_id IS NOT NULL
+                   AND (status = 'queued' OR (status = 'retry_wait'
+                        AND (next_retry_at IS NULL OR next_retry_at <= ?)))
+                   ORDER BY id LIMIT 1""",
+                (job_id, now),
+            ).fetchone()
+            if row:
+                return self._row_to_item(row)
             # The (job_id, status) index returns queued rows in rowid order.
             # Sorting the entire remaining queue per file is quadratic on large archives.
             row = self._conn.execute(
@@ -467,7 +502,7 @@ class StateStore:
                   AND (next_retry_at IS NULL OR next_retry_at <= ?)
                 ORDER BY next_retry_at, id LIMIT 1
                 """,
-                (job_id, datetime.now(UTC).isoformat(timespec="milliseconds")),
+                (job_id, now),
             ).fetchone()
             return self._row_to_item(row) if row else None
 
@@ -513,7 +548,8 @@ class StateStore:
     ) -> None:
         sets = ["status = ?", "updated_at = ?"]
         if status == "completed":
-            sets.append("upload_uncertain = 0")
+            sets.extend(["upload_uncertain = 0", "pending_master_id = NULL",
+                         "pending_asset_id = NULL"])
         vals: list[Any] = [status, utc_now_iso()]
         if retry_count is not None:
             sets.append("retry_count = ?")
@@ -563,7 +599,8 @@ class StateStore:
                     """
                     UPDATE items SET status = 'queued', retry_count = 0, next_retry_at = NULL,
                         last_error_code = NULL, last_error_user_message = NULL,
-                        last_error_message = NULL, updated_at = ?, upload_uncertain = 0
+                        last_error_message = NULL, updated_at = ?, upload_uncertain = 0,
+                        pending_master_id = NULL, pending_asset_id = NULL
                     WHERE job_id = ? AND status = 'failed' AND id = ? AND upload_uncertain = 1
                         AND last_error_code = 'UploadUnconfirmed'
                     """,

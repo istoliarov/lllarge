@@ -35,14 +35,15 @@ def _show_fatal_error(message: str) -> None:
 
 _ensure_std_streams()
 
-from lllarge.cli import main  # noqa: E402
-
 if __name__ == "__main__":
     try:
+        from lllarge.cli import main
+
         raise SystemExit(main())
     except SystemExit:
         raise
     except Exception as exc:
         logging.getLogger("lllarge.cli").exception("Unhandled fatal startup error")
-        _show_fatal_error(f"Не удалось запустить lllarge:\n\n{exc}\n\n{traceback.format_exc()}")
+        if "--mock" not in sys.argv or "--no-browser" not in sys.argv:
+            _show_fatal_error(f"Не удалось запустить lllarge:\n\n{exc}\n\n{traceback.format_exc()}")
         raise SystemExit(1) from exc

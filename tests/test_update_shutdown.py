@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from unittest.mock import AsyncMock, Mock
 
-import httpx
+import httpx2
 import pytest
 
 from lllarge.backends.mock import MockFaultInjectionBackend
@@ -42,8 +42,8 @@ def make_app(tmp_path, *, window_ready=None):
     ctx = app.state.ctx
     ctx.settings.auto_install_updates = True
     ctx.engine.shutdown = AsyncMock(wraps=ctx.engine.shutdown)
-    client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://127.0.0.1",
         headers={"X-LLLarge-Token": ctx.session_token},
     )
