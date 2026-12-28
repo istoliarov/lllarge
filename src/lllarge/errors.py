@@ -47,6 +47,8 @@ class ServiceUnavailableError(TransientNetworkError):
 class RequestDeferred(ServiceUnavailableError):
     """Locally deferred request. No new server failure or retry was consumed."""
 
+    registration_saved: bool = False
+
 
 class RateLimitError(TransientNetworkError):
     """Apple rate-limiting (HTTP 421 / 429) with optional Retry-After."""

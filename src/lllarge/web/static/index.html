@@ -882,6 +882,9 @@
   .jd-picker .job-card.selected { border-width: 1px; }
   .jd-picker .muted { font-size: 0.8rem; }
   .jd-detail { padding: 1.4rem 1.5rem 0; gap: 1.5rem; }
+  #jd-live-frame { min-height: 0; }
+  #jd-heading-frame { min-width: 0; }
+  #jd-live { position: relative; display: flex; flex-direction: column; gap: 1.5rem; }
   .jd-heading { display: flex; gap: 0.75rem; align-items: center; min-width: 0; flex: 1 1 13rem; }
   .jd-heading h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
   .jd-direction { display: grid; place-items: center; flex: none; width: 2.9rem; height: 2.9rem; border-radius: 0.85rem; color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
@@ -1095,6 +1098,9 @@
   #log-stages :is(th, td):not(:first-child) { text-align: right; padding-inline: .55rem; }
   #log-stages td:not(:first-child) { white-space: nowrap; }
   #log-503 { margin-left: auto; }
+  #log-limits { margin: 1.25rem 0; }
+  #log-limits p { margin: .5rem 0; font-size: .85rem; }
+  #log-limits table { min-width: 48rem; }
   .log-event > summary { display: grid; grid-template-columns: 8rem 9rem 1fr auto; font-size: .88rem; font-weight: 400; }
   .log-event time { font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--md-sys-color-on-surface-variant); }
   .log-category { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
@@ -1372,9 +1378,11 @@
                   <path class="jd-check" pathLength="1" d="m4.5 12.5 5 5 10-11"/>
                 </svg>
               </span>
-              <div>
-                <h2 class="m3-card-title" id="jd-title"></h2>
-                <p class="m3-subtitle" id="jd-meta"></p>
+              <div id="jd-heading-frame">
+                <div id="jd-heading-content">
+                  <h2 class="m3-card-title" id="jd-title"></h2>
+                  <p class="m3-subtitle" id="jd-meta"></p>
+                </div>
               </div>
             </div>
             <div class="row jd-actions">
@@ -1412,36 +1420,40 @@
               <button class="m3-btn danger sm" id="jd-cancel-yes">Отменить задачу</button>
             </div>
           </div>
+          <div id="jd-live-frame">
+            <div id="jd-live">
 
-          <div>
-            <div class="between jd-stats">
-              <div><strong id="jd-percent"></strong><span id="jd-prog-left" class="muted"></span></div>
-              <span id="jd-prog-right" class="muted"></span>
-            </div>
-            <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="Скопировано файлов">
-              <div class="m3-progress-bar" id="jd-prog-fill" style="width:0%"></div>
-            </div>
-            <div id="jd-eta" class="muted" hidden title="По оставшемуся объёму и средней скорости с запуска или возобновления задачи">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-              <span id="jd-eta-text"></span>
-            </div>
-            <div class="jd-activity muted" id="jd-activity-text" hidden></div>
-            <div id="jd-transfers" aria-label="Активные передачи" hidden></div>
-          </div>
+              <div>
+                <div class="between jd-stats">
+                  <div><strong id="jd-percent"></strong><span id="jd-prog-left" class="muted"></span></div>
+                  <span id="jd-prog-right" class="muted"></span>
+                </div>
+                <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="Скопировано файлов">
+                  <div class="m3-progress-bar" id="jd-prog-fill" style="width:0%"></div>
+                </div>
+                <div id="jd-eta" class="muted" hidden title="По оставшемуся объёму и средней скорости с запуска или возобновления задачи">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                  <span id="jd-eta-text"></span>
+                </div>
+                <div class="jd-activity muted" id="jd-activity-text" hidden></div>
+                <div id="jd-transfers" aria-label="Активные передачи" hidden></div>
+              </div>
 
-          <div class="m3-banner warn" id="jd-offline-banner" hidden></div>
-          <div class="m3-banner err" id="jd-auth-banner" hidden>
-            <span>Чтобы продолжить, войдите в iCloud.</span>
-            <button class="m3-btn filled sm" data-jump="account">Войти</button>
-          </div>
-          <div class="m3-banner calm" id="jd-audit" hidden>
-            <span id="jd-audit-text" role="status"></span>
-            <button class="m3-btn sm" id="jd-recheck">Сверить ещё раз</button>
-            <button class="m3-btn tonal sm" id="jd-duplicates">Посмотреть дубли</button>
-          </div>
-          <div class="m3-banner err" id="jd-errors" hidden>
-            <span id="jd-failed-count" role="status"></span>
-            <button class="m3-btn sm" id="jd-show-errors">Показать ошибки</button>
+              <div class="m3-banner warn" id="jd-offline-banner" hidden></div>
+              <div class="m3-banner err" id="jd-auth-banner" hidden>
+                <span>Чтобы продолжить, войдите в iCloud.</span>
+                <button class="m3-btn filled sm" data-jump="account">Войти</button>
+              </div>
+              <div class="m3-banner calm" id="jd-audit" hidden>
+                <span id="jd-audit-text" role="status"></span>
+                <button class="m3-btn sm" id="jd-recheck">Сверить ещё раз</button>
+                <button class="m3-btn tonal sm" id="jd-duplicates">Посмотреть дубли</button>
+              </div>
+              <div class="m3-banner err" id="jd-errors" hidden>
+                <span id="jd-failed-count" role="status"></span>
+                <button class="m3-btn sm" id="jd-show-errors">Показать ошибки</button>
+              </div>
+            </div>
           </div>
 
           <details class="jd-files" id="jd-files">
@@ -1861,6 +1873,21 @@
                 </tr></thead>
                 <tbody id="log-stage-rows"></tbody>
               </table>
+            </div>
+            <div id="log-limits" hidden>
+              <h3 class="m3-card-title">Загрузка по числу передач</h3>
+              <p class="muted" id="log-receipts"></p>
+              <div class="table-wrap">
+                <table aria-label="Загрузка по числу передач">
+                  <thead><tr>
+                    <th>Режим</th><th>Лимит</th><th>Время</th><th>Запросов</th>
+                    <th>Ошибок</th><th>HTTP 503</th><th>503 внутри</th>
+                    <th>Подтверждено</th><th>Полезная скорость</th>
+                  </tr></thead>
+                  <tbody id="log-limit-rows"></tbody>
+                </table>
+              </div>
+              <p class="muted">Лимит на момент ответа. Полезная скорость — объём подтверждённых файлов за время при этом лимите, включая ожидание после ошибок. Сверка каталога исключена.</p>
             </div>
           </details>
           <div id="log-entries"></div>
@@ -2311,8 +2338,80 @@ function jdTitle(job) {
   return upload ? `${local} → iCloud` : `iCloud → ${local}`;
 }
 
+// Measure the natural stack, animate its parent. Progress ticks that leave the
+// geometry unchanged never restart the transition or trigger a layout read.
+function watchJobLayout(frame, stack) {
+  const timing = {duration: 230, easing: "cubic-bezier(.2,.75,.22,1)"};
+  let height = 0, positions = new Map();
+  const animations = new Map();
+  function play(node, frames) {
+    animations.get(node)?.cancel();
+    const animation = node.animate(frames, timing);
+    animations.set(node, animation);
+    animation.onfinish = () => {
+      if (animations.get(node) === animation) animations.delete(node);
+    };
+  }
+  function reset() {
+    for (const animation of animations.values()) animation.cancel();
+    animations.clear();
+    positions.clear();
+    height = 0;
+  }
+  const observer = new ResizeObserver(([entry]) => {
+    const next = entry.contentRect.height;
+    if (!next || reduceMotion.matches || document.hidden) return reset();
+    // Rows can survive removal of an earlier transfer. Move those rows along
+    // with the queue instead of snapping them to their new vertical position.
+    const rows = stack.querySelectorAll(
+      "#jd-eta:not([hidden]), #jd-activity-text:not([hidden]), .jd-transfer, .m3-banner:not([hidden])"
+    );
+    const current = new Map(Array.from(rows, row => [row, row.offsetTop]));
+    if (height && next !== height) {
+      const from = animations.get(frame)?.playState === "running"
+        ? frame.getBoundingClientRect().height : height;
+      play(frame, [
+        {height: from + "px", overflow: "clip"},
+        {height: next + "px", overflow: "clip"},
+      ]);
+      for (const [row, top] of current) {
+        const prev = positions.get(row);
+        if (prev === top) continue;
+        let shift = prev === undefined ? 5 : prev - top;
+        let opacity = prev === undefined ? 0 : 1;
+        if (animations.get(row)?.playState === "running") {
+          // Retarget from the visible position when a second change interrupts the first.
+          const style = getComputedStyle(row);
+          if (style.transform !== "none") shift += new DOMMatrixReadOnly(style.transform).m42;
+          opacity = Number(style.opacity);
+        }
+        play(row, [
+          {transform: "translateY(" + shift + "px)", opacity},
+          {transform: "none", opacity: 1},
+        ]);
+      }
+    }
+    height = next;
+    positions = current;
+  });
+  function restart() {
+    reset();
+    observer.disconnect();
+    if (!reduceMotion.matches && !document.hidden) observer.observe(stack);
+  }
+  restart();
+  reduceMotion.addEventListener("change", restart);
+  document.addEventListener("visibilitychange", restart);
+  return restart;
+}
+const jobLayoutResets = typeof ResizeObserver === "function" ? [
+  watchJobLayout(jd("jd-heading-frame"), jd("jd-heading-content")),
+  watchJobLayout(jd("jd-live-frame"), jd("jd-live")),
+] : [];
+
 let jobsRequest = 0, itemRequest = 0;
 function selectJob(id) {
+  for (const reset of jobLayoutResets) reset();
   ++jobsRequest;
   state.selectedJobId = id;
   jd("job-detail-panel").hidden = true;
@@ -2479,6 +2578,10 @@ function renderRuntime(j) {
   jd("jd-remaining").textContent = j.status === "cancelled" ? "" : remaining ? `Осталось ${remaining}` : jdFiles(j.total_items);
   if (running && rt.auto_concurrency && rt.transfer_limit) {
     jd("jd-remaining").textContent += ` · Авто до ${rt.transfer_limit}`;
+    if (rt.auto_hold_sec > 0) {
+      const label = rt.transfer_limit === 1 ? "После проверки до 2" : "Ограничение";
+      jd("jd-remaining").textContent += " · " + label + " ещё " + Math.ceil(rt.auto_hold_sec / 60) + " мин";
+    }
   }
   const banner = jd("jd-offline-banner");
   let message = "";
@@ -3547,6 +3650,28 @@ function renderStageStats(stages = [], peaks = {}) {
   chip.textContent = [http && "HTTP 503 · " + number.format(http),
                       inner && "503 внутри · " + number.format(inner)].filter(Boolean).join(" / ");
 }
+function renderLimitStats(limits = [], cache = {}) {
+  const table = ui("log-limit-rows");
+  table.replaceChildren();
+  ui("log-limits").hidden = !limits.length;
+  if (!limits.length) return;
+  ui("log-stages").hidden = false;
+  ui("log-receipts").textContent = "Отложенные регистрации · Сохранено " + (cache.saved || 0)
+    + " · Восстановлено " + (cache.restored || 0) + " · Просрочено " + (cache.expired || 0)
+    + (cache.evicted ? " · Вытеснено " + cache.evicted : "");
+  for (const level of limits) {
+    const row = table.insertRow();
+    const seconds = Math.floor(level.active_ms / 1000);
+    const time = seconds < 1 ? "< 1 с" : seconds < 60 ? seconds + " с"
+      : Math.floor(seconds / 60) + " мин " + seconds % 60 + " с";
+    for (const value of [level.mode === "auto" ? "Авто" : "Вручную", level.limit, time,
+                         level.requests, level.errors, level.http_503, level.body_503,
+                         level.confirmed_items + " · " + fmtBytes(level.confirmed_bytes),
+                         fmtRate(level.confirmed_bps)]) {
+      row.insertCell().textContent = value;
+    }
+  }
+}
 async function refreshJournal() {
   const button = ui("log-refresh");
   if (button.disabled) return;
@@ -3557,6 +3682,7 @@ async function refreshJournal() {
     const data = await api("/api/journal");
     journalItems = data.items;
     renderStageStats(data.upload_stages, data.service_peaks);
+    renderLimitStats(data.upload_limits, data.registration_cache);
     renderJournal();
     notice.hidden = data.persisted;
     notice.textContent = "Журнал доступен только до закрытия приложения.";

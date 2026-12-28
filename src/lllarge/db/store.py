@@ -181,7 +181,10 @@ class StateStore:
             self._conn.executescript(SCHEMA_SQL)
             # Additive migrations also run on databases created by earlier binaries.
             additions = {
-                "transfer_throttles": {"http_status": "INTEGER"},
+                "transfer_throttles": {
+                    "http_status": "INTEGER", "auto_hold_until": "REAL NOT NULL DEFAULT 0",
+                    "last_503": "REAL NOT NULL DEFAULT 0",
+                },
                 "jobs": {"closed_at": "TEXT", "audit": "TEXT", "baseline_ready": "INTEGER"},
                 "items": {
                     "companion_remote_asset_id": "TEXT",
@@ -201,6 +204,11 @@ class StateStore:
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_uncertain_sha "
                 "ON items(sha256) WHERE upload_uncertain = 1"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_saved_registrations "
+                "ON items(job_id, next_retry_at) WHERE status='retry_wait' "
+                "AND last_error_code='RegistrationDeferred'"
             )
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_pending_confirmations "
@@ -464,6 +472,24 @@ class StateStore:
                 (service, until_epoch, http_status),
             )
 
+    def auto_recovery(self, service: ServiceName) -> tuple[float, float]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT last_503, auto_hold_until FROM transfer_throttles WHERE service=?",
+                (service,),
+            ).fetchone()
+            return (row[0], row[1]) if row else (0.0, 0.0)
+
+    def remember_auto_recovery(self, service: ServiceName, now: float, until: float) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO transfer_throttles(service, until_epoch, last_503, auto_hold_until)
+                   VALUES (?, 0, ?, ?) ON CONFLICT(service) DO UPDATE
+                   SET last_503=excluded.last_503,
+                       auto_hold_until=MAX(auto_hold_until, excluded.auto_hold_until)""",
+                (service, now, until),
+            )
+
     def remember_upload_receipt(self, item_id: int, master_id: str, asset_id: str) -> None:
         """Persist both IDs before releasing a sender, never as a completed asset."""
         with self.transaction() as conn:
@@ -572,8 +598,18 @@ class StateStore:
     def get_next_runnable_item(self, job_id: str) -> ItemRecord | None:
         """Pick next queued or due retry_wait item deterministically."""
         with self._lock:
-            # After an outage, check existing registrations before adding more writes.
+            # Give due, short-lived registrations the first slot after cooldown.
+            # The payload itself lives only in the transport's session memory.
             now = datetime.now(UTC).isoformat(timespec="milliseconds")
+            row = self._conn.execute(
+                """SELECT * FROM items INDEXED BY idx_saved_registrations
+                   WHERE job_id=? AND status='retry_wait'
+                   AND last_error_code='RegistrationDeferred' AND next_retry_at<=?
+                   ORDER BY next_retry_at, id LIMIT 1""", (job_id, now),
+            ).fetchone()
+            if row:
+                return self._row_to_item(row)
+            # Then check existing registrations before adding more writes.
             row = self._conn.execute(
                 """SELECT * FROM items INDEXED BY idx_pending_confirmations
                    WHERE job_id = ? AND pending_asset_id IS NOT NULL

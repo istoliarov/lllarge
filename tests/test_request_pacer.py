@@ -447,7 +447,7 @@ async def test_engine_binds_per_task_pause_and_account_cooldown_to_photos_api(st
 
 @pytest.mark.parametrize("resume", ["success", "expired", "lost_reply"])
 async def test_only_a_locally_blocked_registration_can_use_saved_receipt(
-    tmp_path, monkeypatch, resume,
+    tmp_path, monkeypatch, resume, app_paths, store,
 ):
     clock = Clock()
     monkeypatch.setattr(photos_api, "time", SimpleNamespace(monotonic=lambda: clock.now))
@@ -464,23 +464,42 @@ async def test_only_a_locally_blocked_registration_can_use_saved_receipt(
     api = _api(clock.pacer(), post)
     backend = ICloudPhotosBackend(tmp_path / "mock")
     backend._api = SimpleNamespace(photos=api, requires_2fa=False, is_trusted_session=True)
-    backend._pacer = clock.pacer(
-        remaining=lambda: 30 if "bytes" in sent and clock.now < 30 else 0,
+    backend._pacer = clock.pacer()
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    engine = TransferEngine(
+        store=store, backend=backend, settings=UserSettings(prevent_sleep=False),
+        events=EventBus(observer=journal.observe),
     )
+    backend._pacer.remaining = lambda: 30 if "bytes" in sent and clock.now < 30 else 0
+    progress = []
     try:
         with pytest.raises(RequestDeferred) as caught:
             await backend.register_upload(source)
-        assert not caught.value.upload_uncertain
+        assert not caught.value.upload_uncertain and caught.value.registration_saved
         assert sent == ["createUploadUrl", "bytes"]
-        clock.sleep(310 if resume == "expired" else 31)
+        # Multiple admission attempts for the same receipt must not renew its TTL.
+        clock.sleep(15)
+        with pytest.raises(RequestDeferred):
+            await backend.register_upload(source)
+        clock.sleep(290 if resume == "expired" else 16)
         if resume == "lost_reply":
             with pytest.raises(TransientNetworkError) as lost:
                 await backend.register_upload(source)
             assert lost.value.upload_uncertain
         else:
-            assert await backend.register_upload(source) == UploadReceipt("m", "a")
+            receipt = await backend.register_upload(
+                source, on_progress=lambda n, total: progress.append(n),
+            )
+            assert receipt == UploadReceipt("m", "a")
+            assert max(progress) == (9 if resume == "expired" else 0)
+        counts = journal.snapshot()["registration_cache"]
+        assert counts == {
+            "saved": 1, "restored": int(resume == "success"),
+            "expired": int(resume == "expired"), "evicted": 0,
+        }
         assert not api._deferred
         rounds = 2 if resume == "expired" else 1
         assert sent == ["createUploadUrl", "bytes"] * rounds + ["putAsset"]
     finally:
+        await engine.shutdown()
         await backend.close()

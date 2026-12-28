@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,37 @@ from lllarge.config import UserSettings, save_settings
 from lllarge.engine.events import EventBus
 from lllarge.journal import Journal
 from lllarge.web.app import create_app
+
+
+def test_limit_stats_measure_active_time_and_separate_modes(app_paths, store, monkeypatch):
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    now = 1.0
+    monkeypatch.setattr("lllarge.journal.time", SimpleNamespace(monotonic=lambda: now))
+    reply = {"seconds": 1.2, "stage": "register", "http_status": 503}
+    journal.observe("transfer_level", {"auto": True, "limit": 2})
+    journal.observe("upload_stage", reply)
+    journal.observe("upload_deferred", reply)
+    journal.observe("upload_stage", {**reply, "stage": "catalog"})
+    journal.observe("item_completed", {"confirmed_bytes": 240, "direction": "upload"})
+    now = 3.0
+    journal.observe("transfer_level", {"auto": True, "limit": 0})
+    now = 103.0
+    journal.observe("transfer_level", {"auto": False, "limit": 2})
+    journal.observe("upload_stage", {**reply, "http_status": 200, "status": 503})
+    now = 107.0
+    journal.observe("transfer_level", {"auto": True, "limit": 2})
+    now = 108.0
+    manual, auto = journal.snapshot()["upload_limits"]
+    assert manual["mode"] == "manual" and manual["active_ms"] == 4000
+    assert manual["body_503"] == 1 and not manual["http_503"]
+    assert auto == {
+        "mode": "auto", "limit": 2, "active_ms": 3000, "requests": 1,
+        "errors": 1, "http_503": 1, "body_503": 0, "confirmed_items": 1,
+        "confirmed_bytes": 240, "confirmed_bps": 80,
+    }
+    journal.observe("registration_cache", {"action": "private"})
+    journal.observe("transfer_level", {"auto": "secret", "limit": 7})
+    assert "private" not in str(journal.snapshot()) and "secret" not in str(journal.snapshot())
 
 
 def test_stage_totals_stay_in_memory_across_parallel_workers(app_paths, store):
@@ -173,5 +205,19 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
         assert.equal(rows.length, 1);
         assert.ok(ui("log-503").hidden);
         assert.equal(ui("log-peaks").textContent, "");
+        controls["log-limit-rows"] = controls["log-stage-rows"];
+        controls["log-limits"] = {};
+        controls["log-receipts"] = {};
+        const fmtRate = n => n + " Б/с", fmtBytes = n => n + " Б";
+        renderLimitStats([{mode:"auto",limit:2,active_ms:65000,requests:12,errors:1,
+                          http_503:1,body_503:0,confirmed_items:3,confirmed_bytes:650,
+                          confirmed_bps:10}], {saved:4,restored:3,expired:1});
+        assert.match(ui("log-receipts").textContent,
+                     /Сохранено 4 · Восстановлено 3 · Просрочено 1/);
+        assert.deepEqual(rows[0].map(c=>c.textContent),
+                         ["Авто",2,"1 мин 5 с",12,1,1,0,"3 · 650 Б","10 Б/с"]);
+        renderLimitStats();
+        assert.equal(rows.length,0);
+        assert.ok(ui("log-limits").hidden);
     """
     subprocess.run([node, "-"], input=script.encode("utf-8"), timeout=10, check=True)

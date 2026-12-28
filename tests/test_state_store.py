@@ -171,6 +171,22 @@ def test_hash_cache_and_report_export(store: StateStore, tmp_path: Path) -> None
     assert q.total == 0
 
 
+def test_saved_registration_priority_respects_due_time(store: StateStore):
+    job = store.create_job(direction="upload", service="mock", source_root="a", target_root="b")
+    store.add_items_bulk([
+        {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 9}
+        for i in range(101)
+    ])
+    first = store.get_next_runnable_item(job.id)
+    store.update_item_status(
+        first.id, "retry_wait", error_code="RegistrationDeferred",
+        next_retry_at="2999-01-01T00:00:00+00:00",
+    )
+    assert store.get_next_runnable_item(job.id).id != first.id
+    store.update_item_status(first.id, "retry_wait", next_retry_at="2000-01-01T00:00:00+00:00")
+    assert store.get_next_runnable_item(job.id).id == first.id
+
+
 def test_eta_counts_only_pending_transfers(store: StateStore):
     job = store.create_job(
         direction="upload", service="mock", source_root="demo", target_root="mock",

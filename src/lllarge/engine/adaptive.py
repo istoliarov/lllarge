@@ -9,6 +9,8 @@ MIN_PARALLEL = 2
 MAX_PARALLEL = 6  # Local safety ceiling, not an Apple API quota.
 WINDOW = 10.0
 RECOVERY_WINDOW = 300.0
+HOLD_SECONDS = 900.0
+GROWTH_FACTOR = 1.08
 RECOVERY_STEP = 60.0
 
 
@@ -34,7 +36,7 @@ class AdaptiveLimit:
 
     def __init__(
         self, now: float, on_decrease: Callable[[str, int, int, int | None], None] | None = None,
-        *, cautious_until: float = 0.0,
+        *, cautious_until: float = 0.0, hold_until: float = 0.0,
     ):
         self.limit = MIN_PARALLEL
         self._on_decrease = on_decrease
@@ -48,11 +50,13 @@ class AdaptiveLimit:
         self.cautious_until = cautious_until
         self._next_growth = now + RECOVERY_STEP if now < cautious_until else now
 
-        self._successes = 0
-        self._repeated = False
+        self.hold_until = hold_until
+        self._confirmed_bytes = 0
+        self._growth_windows = 0
 
-    def confirmed(self) -> None:
-        self._successes += 1
+    def confirmed(self, size: int) -> None:
+        # Called on the scheduler thread only, once per completed logical item.
+        self._confirmed_bytes += max(0, size)
 
     def record(self, delta: int) -> None:
         # Backend callbacks may run in several HTTP threads.
@@ -61,6 +65,7 @@ class AdaptiveLimit:
 
     def _take(self, now: float) -> int:
         self._start = now
+        self._confirmed_bytes = 0
         with self._lock:
             count, self._bytes = self._bytes, 0
         return count
@@ -73,15 +78,17 @@ class AdaptiveLimit:
 
     def reduce(
         self, now: float, *, cooldown: float = 10.0, throttled: bool = False,
-        http: int | None = None,
+        http: int | None = None, new_outage: bool = True,
     ) -> None:
         # Only an explicit transport failure may go below the healthy floor.
         previous = self.limit
         if throttled:
             self._lower(1, "unavailable" if http == 503 else "throttle", http)
-            if http == 503:
-                self._repeated = now < self.cautious_until
-                self._successes = 0
+            if http == 503 and new_outage:
+                # A failed higher limit is evidence even on the first 503. Overlapping
+                # responses from one outage must not look like a second incident.
+                if previous >= 3 or now < max(self.cautious_until, self.hold_until):
+                    self.hold_until = now + HOLD_SECONDS
                 self.cautious_until = now + RECOVERY_WINDOW
         else:
             self._lower(max(1, self.limit // 2), "network", http)
@@ -91,6 +98,7 @@ class AdaptiveLimit:
         )
         self._baseline = self.rate = 0.0
         self._weak_window = False
+        self._growth_windows = 0
         self._take(now)
 
     def sample(self, now: float, speed_mib: float | None = None) -> None:
@@ -105,21 +113,26 @@ class AdaptiveLimit:
         elapsed = now - self._start
         if elapsed < WINDOW:
             return
-        rate = self._take(now) / elapsed
+        rate = self._confirmed_bytes / elapsed
+        wire_rate = self._take(now) / elapsed
         if memory_pressure():
             self._lower(MIN_PARALLEL, "memory")
+            self._growth_windows = 0
             self._baseline = self.rate = 0.0
             self._weak_window = False
             return
         if not rate:
-            self._baseline = self.rate = 0.0
+            # A long video may span many samples. Raw progress cannot justify growth.
+            self._growth_windows = 0
+            self.rate = 0.0
             self._weak_window = False
             return
         # Compare both windows with the SAME reference. One brief dip during
         # registration or a transition between a photo and a video is harmless.
         probing = bool(self._baseline)
-        threshold = self._baseline * 1.08 if probing else self.rate * 0.70
+        threshold = self._baseline * GROWTH_FACTOR if probing else self.rate * 0.70
         if rate < threshold:
+            self._growth_windows = 0
             if not self._weak_window:
                 self._weak_window = True
                 return
@@ -131,15 +144,18 @@ class AdaptiveLimit:
             return
         self._weak_window = False
         self._baseline = 0.0
-        self.rate = rate
-        if speed_mib and rate >= speed_mib * 1024**2 * 0.92:
+        previous, self.rate = self.rate, rate
+        capped = speed_mib and wire_rate >= speed_mib * 1024**2 * 0.92
+        if (capped or now < self.hold_until or now < self._probe_after
+                or (now < self.cautious_until and now < self._next_growth)):
+            self._growth_windows = 0
             return
-        if now < self.cautious_until:
-            if now < self._next_growth:
-                return
-            if self._repeated and (self._successes < 5 or self.limit >= 3):
-                return
-        if now >= self._probe_after and self.limit < MAX_PARALLEL:
+        if previous and rate >= previous * GROWTH_FACTOR:
+            self._growth_windows += 1
+        else:
+            self._growth_windows = 0
+        if self._growth_windows >= 2 and self.limit < MAX_PARALLEL:
+            self._growth_windows = 0
             self._baseline = rate
             self.limit += 1
             self._next_growth = now + RECOVERY_STEP

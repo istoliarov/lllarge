@@ -51,6 +51,12 @@ class RequestPacer:
         self._busy: set[str] = set()
         self._starts: dict[str, deque[float]] = {}
 
+    def registration_event(self, action: str) -> None:
+        """Report a local receipt transition without adding a request to the totals."""
+        if self.observe:
+            with suppress(Exception):
+                self.observe("registration_" + action, 0.0, RequestOutcome(), 0.0)
+
     def _admit(self, stage: str, outcome: RequestOutcome) -> float:
         # FIFO among eligible calls. A slow putAsset must not block reservations,
         # streaming data or lookups. Each control endpoint has one in-flight call.

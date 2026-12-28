@@ -118,6 +118,10 @@ def _record_throttles(body: dict, outcome: RequestOutcome, delay: float) -> None
                 pass  # The caller handles these for the affected records only.
 
 
+REGISTRATION_TTL = 300
+MAX_SAVED_REGISTRATIONS = 32
+
+
 class PhotosAPI(PhotosCatalog):
     def __init__(
         self, *, session: requests.Session, webservices: dict, params: dict,
@@ -207,9 +211,18 @@ class PhotosAPI(PhotosCatalog):
             stat.st_mtime_ns, stat.st_size,
         )
         with self._lock:
+            now = time.monotonic()
+            expired = [k for k, (when, _) in self._deferred.items()
+                       if now - when >= REGISTRATION_TTL]
+            for k in expired:
+                del self._deferred[k]
             saved = self._deferred.pop(key, None)
-        if saved and time.monotonic() - saved[0] < 300:
-            return self._register(base, key, saved[1], saved[0])
+        for _ in expired:
+            self.pacer.registration_event("expired")
+        if saved:
+            result = self._register(base, key, saved[1], saved[0])
+            self.pacer.registration_event("restored")
+            return UploadReceipt(result.master_id, result.asset_id, reused_upload=True)
         zone = _ZONE["zoneName"]
         reserved = self._post(
             base + "createUploadUrl", stage="reserve", params=self._params,
@@ -238,6 +251,7 @@ class PhotosAPI(PhotosCatalog):
     def _register(
         self, base: str, key: tuple, payload: dict, received: float | None = None,
     ) -> UploadReceipt:
+        first_attempt = received is None
         if received is None:
             received = time.monotonic()
         try:
@@ -249,8 +263,14 @@ class PhotosAPI(PhotosCatalog):
                 # Never persist the receipt, signed URLs or keys to disk.
                 with self._lock:
                     self._deferred[key] = received, payload
-                    if len(self._deferred) > 32:
+                    evicted = len(self._deferred) > MAX_SAVED_REGISTRATIONS
+                    if evicted:
                         self._deferred.popitem(last=False)
+                exc.registration_saved = True
+                if first_attempt:
+                    self.pacer.registration_event("saved")
+                if evicted:
+                    self.pacer.registration_event("evicted")
             else:
                 exc.registration_started = True
             receipt = payload["files"][0]["singleFileUploadRequest"]

@@ -66,7 +66,61 @@ assert.ok(start > 0 && end > start);
 vm.runInContext(html.slice(html.indexOf("function fmtBytes("), html.indexOf("function renderPages(")), context);
 vm.runInContext(html.slice(start, end), context);
 
+function testJobLayout() {
+  let resize, observed, preferenceChanged;
+  const calls = [];
+  context.ResizeObserver = class {
+    constructor(callback) { resize = callback; }
+    observe(stack) { observed = stack; }
+    disconnect() { observed = null; }
+  };
+  context.reduceMotion = {
+    matches: false, addEventListener(_, callback) { preferenceChanged = callback; }
+  };
+  const animate = function(frames, options) {
+    const animation = {playState: "running", cancel() { this.playState = "idle"; }};
+    calls.push({node: this, frames, options, animation});
+    return animation;
+  };
+  const frame = {animate, getBoundingClientRect: () => ({height: 176.5})};
+  const row = {offsetTop: 100, animate};
+  const stack = {querySelectorAll: () => [row]};
+  const restart = context.watchJobLayout(frame, stack);
+  const measure = height => resize([{contentRect: {height}}]);
+  assert.equal(observed, stack);
+  measure(220);
+  measure(220);
+  assert.equal(calls.length, 0, "no animation on first paint or a speed tick");
+  row.offsetTop = 50;
+  measure(170);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].node, frame);
+  assert.equal(calls[0].frames[0].height, "220px");
+  assert.equal(calls[0].frames[1].height, "170px");
+  assert.equal(calls[1].frames[0].transform, "translateY(50px)");
+  measure(240);
+  assert.equal(calls[0].animation.playState, "idle");
+  assert.equal(calls[2].frames[0].height, "176.5px", "retarget from visible height");
+  measure(240);
+  assert.equal(calls.length, 3);
+  restart();
+  assert.equal(calls[2].animation.playState, "idle");
+  measure(150);
+  assert.equal(calls.length, 3, "switching jobs must not animate the previous job");
+  context.reduceMotion.matches = true;
+  preferenceChanged();
+  assert.equal(observed, null);
+  context.reduceMotion.matches = false;
+  preferenceChanged();
+  measure(210);
+  assert.equal(calls.length, 3);
+  measure(0);
+  measure(310);
+  assert.equal(calls.length, 3, "returning to a hidden panel starts fresh");
+}
+
 async function test() {
+  testJobLayout();
   assert.equal(context.formatTimeLeft(0.2), "менее одной минуты");
   assert.equal(context.formatTimeLeft(59.99), "менее одной минуты");
   assert.equal(context.formatTimeLeft(60), "примерно 1 минута");
@@ -104,6 +158,10 @@ async function test() {
   assert.equal(element("jd-title").textContent, "Лето → iCloud");
   assert.equal(element("jd-percent").textContent, "60%");
   assert.equal(element("jd-remaining").textContent, "Осталось 96");
+  context.updateRuntime({job_id:upload.id, runtime:{
+    transfer_limit:2, auto_concurrency:true, auto_hold_sec:881
+  }});
+  assert.match(element("jd-remaining").textContent, /Ограничение ещё 15 мин/);
   assert.equal(element("jd-eta-text").textContent, "Оцениваем время до завершения…");
   assert.equal(reads, 0);
 

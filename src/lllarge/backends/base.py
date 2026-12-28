@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -29,6 +29,7 @@ class UploadReceipt:
 
     master_id: str
     asset_id: str
+    reused_upload: bool = field(default=False, compare=False)
 
 
 class ConfirmationDeferred(Exception):

@@ -7,7 +7,7 @@ import stat
 import time
 from collections import deque
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -68,6 +68,8 @@ _EVENTS = {
     "auth_expired": ("warning", "Аккаунт", "Для продолжения нужен повторный вход", ""),
     "index": ("info", "Каталог", "Каталог обновлён", "Объектов в каталоге {}"),
     "auto_growth": ("info", "Авто", "Увеличен лимит передач", "Одновременно до {}"),
+    "auto_hold": ("warning", "Авто", "Повторный 503 или отказ при повышенном лимите",
+                  "Лимит при сбое · {} · После восстановления до 2 передач на {} мин"),
     "manual": ("info", "Копирование", "Выбран ручной режим", "Одновременно до {}"),
     "automatic": ("info", "Копирование", "Включён автоматический режим", ""),
     "pending": ("warning", "Копирование", "Ожидает итоговой сверки", "Файл №{}"),
@@ -154,6 +156,28 @@ class _StageStats:
         }
 
 
+@dataclass(slots=True)
+class _LevelStats:
+    """Session totals grouped by the effective upload limit, including recovery."""
+
+    requests: _StageStats = field(default_factory=_StageStats)
+    elapsed: float = 0.0
+    since: float | None = None
+    confirmed: int = 0
+    volume: int = 0
+
+    def snapshot(self, auto: bool, limit: int, now: float) -> dict[str, int | str]:
+        seconds = self.elapsed + (now - self.since if self.since is not None else 0)
+        return {
+            "mode": "auto" if auto else "manual", "limit": limit,
+            "active_ms": round(seconds * 1000), "requests": self.requests.count,
+            "errors": self.requests.errors, "http_503": self.requests.http_503,
+            "body_503": self.requests.body_503, "confirmed_items": self.confirmed,
+            "confirmed_bytes": self.volume,
+            "confirmed_bps": round(self.volume / seconds) if seconds > 0 else 0,
+        }
+
+
 def _delay_field(value: Any) -> int:
     # Zero encodes a missing field. Preserve an explicit Retry-After: 0.
     if type(value) in (float, int) and 0 <= value < 2**31:
@@ -229,6 +253,9 @@ class Journal:
         self._temp_prefix = f".lllarge-{self._path.name}-"
         self._rows: deque[list[Any]] = deque(maxlen=_LIMIT)
         self._stages = {stage: _StageStats() for stage in _STAGES}
+        self._levels: dict[tuple[bool, int], _LevelStats] = {}
+        self._active: _LevelStats | None = None
+        self._receipts = dict.fromkeys(("saved", "restored", "expired", "evicted"), 0)
         self._peaks = dict.fromkeys(_SERVICES, 0)
         self._windows = {name: (0, 0, 0) for name in _SERVICES}
         self._scans = dict.fromkeys(("plan", "resume", "final", "background", "manual"), 0)
@@ -302,7 +329,13 @@ class Journal:
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
+            now = time.monotonic()
             return {
+                "registration_cache": dict(self._receipts),
+                "upload_limits": [
+                    stats.snapshot(auto, limit, now)
+                    for (auto, limit), stats in sorted(self._levels.items())
+                ],
                 "items": [_render(row) for row in reversed(self._rows)],
                 "persisted": self._persisted,
                 "upload_stages": [
@@ -317,8 +350,8 @@ class Journal:
                 "last_recovery_ms": self._recovery_ms,
                 "confirmed_bytes_per_sec": {
                     str(window): round(
-                        sum(size for t, size in self._confirmed if t > time.monotonic() - window)
-                        / max(1, min(window, time.monotonic() - self._started))
+                        sum(size for t, size in self._confirmed if t > now - window)
+                        / max(1, min(window, now - self._started))
                     ) for window in (60, 300, 900)
                 },
             }
@@ -374,7 +407,27 @@ class Journal:
         return self._files[item]
 
     def observe(self, event: str, data: dict[str, Any]) -> None:
-        if event in ("item_completed", "retry_bytes", "catalog_hashed"):
+        if event == "transfer_level":
+            auto, limit = data.get("auto"), data.get("limit")
+            if type(auto) is not bool or type(limit) is not int or not 0 <= limit <= 6:
+                return
+            with self._lock:
+                now = time.monotonic()
+                if self._active and self._active.since is not None:
+                    self._active.elapsed += now - self._active.since
+                    self._active.since = None
+                self._active = None
+                if limit:
+                    self._active = self._levels.setdefault((auto, limit), _LevelStats())
+                    self._active.since = now
+        elif event == "registration_cache":
+            action = data.get("action")
+            if type(action) is str and action in self._receipts:
+                with self._lock:
+                    self._receipts[action] += 1
+        elif event == "auto_hold":
+            self.record(event, data["previous"], data["minutes"], http=503)
+        elif event in ("item_completed", "retry_bytes", "catalog_hashed"):
             amount = data.get("confirmed_bytes" if event == "item_completed" else "bytes")
             if type(amount) is not int or not 0 <= amount < 2**63:
                 return
@@ -384,6 +437,9 @@ class Journal:
                 elif event == "catalog_hashed":
                     self._hashed += amount
                 else:
+                    if self._active and data.get("direction") == "upload":
+                        self._active.confirmed += 1
+                        self._active.volume += amount
                     now = int(time.monotonic())
                     if self._confirmed and self._confirmed[-1][0] == now:
                         amount += self._confirmed.pop()[1]
@@ -419,6 +475,8 @@ class Journal:
                         return
                     if not self._stages[stage].add(data):
                         return
+                    if self._active and stage in ("reserve", "bytes", "register", "confirm"):
+                        self._active.requests.add(data)
                     service = data.get("service")
                     starts = data.get("starts", 0)
                     if (type(service) is not str or service not in _SERVICES

@@ -716,7 +716,8 @@ class ICloudPhotosBackend:
                         body_read = True
                         if not isinstance(receipt, UploadReceipt):
                             raise unconfirmed()
-                        progress(total, total)
+                        if not receipt.reused_upload:
+                            progress(total, total)
                         return receipt
                     asset = photos.upload(str(os_path))
             except (ConfirmationDeferred, RequestDeferred):
