@@ -136,6 +136,8 @@ def test_overlapping_503_do_not_extend_to_fifteen_minutes(store):
 
 
 def test_reduction_journal_reasons_and_no_duplicates(app_paths, store, monkeypatch):
+    # A fractional uptime can make adjacent synthetic windows 9.999999999999943 s apart.
+    monkeypatch.setattr(time, "monotonic", lambda: 1000.0)
     journal = Journal(app_paths, store, demo=True, recovered=0)
     bus = EventBus(observer=journal.observe)
     engine = TransferEngine(
