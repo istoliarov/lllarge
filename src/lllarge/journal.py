@@ -187,7 +187,7 @@ def _delay_field(value: Any) -> int:
 
 def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
     index, service, status, nested, code, header, body, starts, gap = counts[:9]
-    if len(counts) not in (9, 13):
+    if len(counts) not in (9, 13, 14):
         raise ValueError
     if (index >= len(_ENDPOINTS) or service >= len(_SERVICES) or code >= len(_CODES)
             or status not in (409, 421, 429, 503) or (nested and not 100 <= nested <= 599)):
@@ -205,11 +205,13 @@ def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
     if status != 409 and not header and not body:
         fields.append("Сервер не указал время ожидания")
     fields.append(f"Запросов к сервису за 1 с при старте · {starts}")
-    if len(counts) == 13:
-        serial, ten, minute, five = counts[9:]
+    if len(counts) >= 13:
+        serial, ten, minute, five = counts[9:13]
         if serial:
             fields.append(f"Файл №{serial}")
         fields.append(f"За 10 / 60 / 300 с · {ten} / {minute} / {five}")
+    if len(counts) == 14 and counts[13]:
+        fields.append(f"Интервал при старте · {counts[13]} мс")
     if gap:
         fields.append(f"Новый интервал · {gap} мс")
     return message, " · ".join(fields)
@@ -253,6 +255,7 @@ class Journal:
         self._temp_prefix = f".lllarge-{self._path.name}-"
         self._rows: deque[list[Any]] = deque(maxlen=_LIMIT)
         self._stages = {stage: _StageStats() for stage in _STAGES}
+        self._intervals: dict[tuple[int, str], _StageStats] = {}
         self._levels: dict[tuple[bool, int], _LevelStats] = {}
         self._active: _LevelStats | None = None
         self._receipts = dict.fromkeys(("saved", "restored", "expired", "evicted"), 0)
@@ -332,6 +335,13 @@ class Journal:
             now = time.monotonic()
             return {
                 "registration_cache": dict(self._receipts),
+                "photosupload_intervals": [
+                    {
+                        "gap_ms": gap, **stats.snapshot(stage),
+                        "successes": stats.count - stats.errors,
+                    }
+                    for (gap, stage), stats in sorted(self._intervals.items())
+                ],
                 "upload_limits": [
                     stats.snapshot(auto, limit, now)
                     for (auto, limit), stats in sorted(self._levels.items())
@@ -482,6 +492,13 @@ class Journal:
                     if (type(service) is not str or service not in _SERVICES
                             or type(starts) is not int or not 0 <= starts < 2**31):
                         return
+                    # The new interval returned in an error describes the *next* request.
+                    gap = data.get("start_gap_ms")
+                    if (service == "photosupload" and stage in ("reserve", "register")
+                            and type(gap) is int and 500 <= gap <= 8000 and gap % 500 == 0):
+                        self._intervals.setdefault((gap, stage), _StageStats()).add(data)
+                    else:
+                        gap = 0
                     self._peaks[service] = max(self._peaks[service], starts)
                     windows = data.get("windows", (0, 0, 0))
                     if (type(windows) is not tuple or len(windows) != 3
@@ -501,7 +518,7 @@ class Journal:
                             _CODES.index(code) if code in _CODES else 0,
                             _delay_field(data.get("header_after")),
                             _delay_field(data.get("body_after")), starts, data.get("gap_ms", 0),
-                            self._number(data), *windows,
+                            self._number(data), *windows, gap,
                             http=data.get("http_status"),
                         )
         elif event == "job_status":

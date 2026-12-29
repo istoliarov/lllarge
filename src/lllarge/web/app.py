@@ -513,10 +513,15 @@ def create_app(
             "thumbnail_cache_bytes": 0,
         }
 
+    def journal_snapshot() -> dict[str, Any]:
+        report = journal.snapshot()
+        report["pending_uploads"] = db.pending_uploads(backend.service_name)
+        return report
+
     @app.get("/api/journal", dependencies=[Depends(verify_token)])
-    async def get_journal(response: Response) -> dict[str, Any]:
+    def get_journal(response: Response) -> dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
-        return journal.snapshot()
+        return journal_snapshot()
 
     @app.post("/api/journal/export", dependencies=[Depends(verify_token)])
     def export_journal(response: Response) -> dict[str, str | None]:
@@ -536,7 +541,7 @@ def create_app(
             "exported_at": datetime.now(UTC).isoformat(timespec="milliseconds"),
             "concurrency": settings.concurrency,
             "speed_limit_mbps": settings.speed_limit_mbps,
-            **journal.snapshot(),
+            **journal_snapshot(),
         }
         payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
         try:

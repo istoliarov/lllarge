@@ -219,5 +219,16 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
         renderLimitStats();
         assert.equal(rows.length,0);
         assert.ok(ui("log-limits").hidden);
+        controls["log-pending"] = {};
+        controls["log-intervals"] = {};
+        controls["log-interval-rows"] = controls["log-stage-rows"];
+        renderUploadIntervals([{label:"Регистрация", gap_ms:500, count:8, successes:6,
+                                http_503:1, body_503:1}],
+                              {registration:4, confirmation:2, verification:1});
+        assert.deepEqual(rows[0].map(c=>c.textContent), ["Регистрация","0,5 с",8,6,1,"12,5%",1]);
+        assert.match(ui("log-pending").textContent, /регистрации 4 · Подтверждения 2 · Сверки 1/);
+        renderUploadIntervals();
+        assert.ok(ui("log-intervals").hidden && ui("log-pending").hidden);
+        assert.equal(rows.length,0);
     """
     subprocess.run([node, "-"], input=script.encode("utf-8"), timeout=10, check=True)

@@ -228,6 +228,7 @@ class TransferEngine:
             "server_code": outcome.server_code, "header_after": outcome.header_after,
             "body_after": outcome.body_after, "service": outcome.service,
             "starts": outcome.starts, "gap_ms": outcome.gap_ms,
+            "start_gap_ms": outcome.start_gap_ms,
             "item_id": self._item.get(), "windows": outcome.windows,
         })
 
@@ -589,7 +590,9 @@ class TransferEngine:
                         pass
                     continue
 
-                item = self.store.get_next_runnable_item(job_id)
+                item = self.store.get_next_runnable_item(
+                    job_id, probing=bool(self._unavailable_streak),
+                )
                 if item is not None:
                     if review and item.upload_uncertain and not (
                         item.pending_master_id and item.pending_asset_id

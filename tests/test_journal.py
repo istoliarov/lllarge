@@ -77,8 +77,23 @@ def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeyp
         client.app.state.ctx.events.publish("upload_stage", {
             "stage": "register", "seconds": 0.25, "service": "photosupload",
             "http_status": 503, "status": 503, "starts": 2, "header_after": 5,
-            "gap_ms": 1000, "filename": "private.jpg", "url": "private-url",
+            "start_gap_ms": 500, "gap_ms": 1000, "filename": "private.jpg", "url": "private-url",
         })
+        store = client.app.state.ctx.store
+        job = store.create_job(
+            direction="upload", service="mock", source_root="private", target_root="b",
+            status="paused",
+        )
+        store.add_items_bulk([
+            {"job_id": job.id, "primary_path": str(i), "filename": "private", "total_size_bytes": 9}
+            for i in range(4)
+        ])
+        a, b, c, d = store.list_items(job.id, tab="queue").items
+        store.update_item_status(a.id, "retry_wait", error_code="RegistrationDeferred")
+        store.remember_upload_receipt(b.id, "private", "private")
+        store.remember_upload_receipt(c.id, "private", "private")
+        store.update_item_status(c.id, "verifying")
+        store.mark_upload_uncertain(d.id)
         unwanted = tmp_path / "private-path.json"
         response = client.post(url, headers=_HEADERS, json={"path": str(unwanted)})
         assert response.headers["cache-control"] == "no-store"
@@ -97,7 +112,16 @@ def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeyp
         assert report["service_peaks"]["photosupload"] == 2
         assert report["upload_stages"][0]["http_503"] == 1
         assert "Retry-After 5 с" in report["items"][0]["detail"]
-        assert report["items"] == client.get("/api/journal", headers=_HEADERS).json()["items"]
+        view = client.get("/api/journal", headers=_HEADERS).json()
+        for key in ("items", "pending_uploads", "photosupload_intervals"):
+            assert report[key] == view[key]
+        assert report["pending_uploads"] == {
+            "registration": 1, "confirmation": 1, "verification": 2,
+        }
+        group, = report["photosupload_intervals"]
+        assert group["gap_ms"] == 500 and group["http_503"] == 1
+        store.update_job_status(job.id, "cancelled")
+        assert not any(store.pending_uploads("mock").values())
         assert client.post(url, headers=_HEADERS).status_code == 409
         assert target.read_text("utf-8") == text
 

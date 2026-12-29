@@ -187,6 +187,37 @@ def test_saved_registration_priority_respects_due_time(store: StateStore):
     assert store.get_next_runnable_item(job.id).id == first.id
 
 
+def test_due_retries_run_after_receipts_before_new_work(store: StateStore):
+    job = store.create_job(direction="upload", service="mock", source_root="a", target_root="b")
+    store.add_items_bulk([
+        {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 9}
+        for i in range(105)
+    ])
+    items = []
+    for _ in range(5):
+        item = store.get_next_runnable_item(job.id)
+        items.append(item.id)
+        store.update_item_status(item.id, "in_progress")
+    codes = ["ServiceUnavailableError", "RequestDeferred", "RegistrationDeferred"]
+    for i, code in enumerate(codes):
+        store.update_item_status(
+            items[i], "retry_wait", error_code=code, next_retry_at=f"2000-01-0{i+1}T00:00:00+00:00",
+        )
+    store.remember_upload_receipt(items[3], "master", "asset")
+    store.update_item_status(items[3], "queued")
+    store.update_item_status(items[4], "retry_wait", next_retry_at="2999-01-01T00:00:00+00:00")
+    for i in (2, 3, 0, 1):
+        probe = store.get_next_runnable_item(job.id, probing=True)
+        if i == 0:
+            assert probe.filename == "5"
+        else:
+            assert probe.id == items[i]
+        first = store.get_next_runnable_item(job.id)
+        assert first.id == items[i]
+        store.update_item_status(first.id, "in_progress")
+    assert store.get_next_runnable_item(job.id).filename == "5"
+
+
 def test_eta_counts_only_pending_transfers(store: StateStore):
     job = store.create_job(
         direction="upload", service="mock", source_root="demo", target_root="mock",

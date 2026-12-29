@@ -102,3 +102,4 @@ nav:
           - ADR-0018 Частота запросов photosupload: adr/0018-photosupload-pacing.md
           - ADR-0019 Сверка на границах очереди: adr/0019-upload-audit.md
           - ADR-0020 Приоритет регистрации и полезная скорость: adr/0020-registration-priority.md
+          - ADR-0021 Повторы и интервалы photosupload: adr/0021-retries-and-pacing.md

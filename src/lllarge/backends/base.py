@@ -50,6 +50,7 @@ class RequestOutcome:
     service: str = ""
     starts: int = 0
     windows: tuple[int, int, int] = (0, 0, 0)
+    start_gap_ms: int = 0
     gap_ms: int = 0
     deferred: bool = False
 

@@ -595,7 +595,31 @@ class StateStore:
             row = self._conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
             return self._row_to_item(row) if row else None
 
-    def get_next_runnable_item(self, job_id: str) -> ItemRecord | None:
+    def pending_uploads(self, service: ServiceName) -> dict[str, int]:
+        """Count mutually exclusive unfinished states across open upload jobs."""
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT CASE
+                       WHEN i.status='verifying' THEN 'verification'
+                       WHEN i.pending_asset_id IS NOT NULL THEN 'confirmation'
+                       WHEN i.upload_uncertain=1 THEN 'verification'
+                       WHEN i.status='retry_wait' AND i.last_error_code='RegistrationDeferred'
+                           THEN 'registration'
+                   END AS phase, COUNT(*) AS total
+                   FROM jobs j JOIN items i ON i.job_id=j.id
+                   WHERE j.service=? AND j.direction='upload' AND j.closed_at IS NULL
+                     AND j.status NOT IN ('completed','cancelled')
+                     AND i.status IN ('queued','retry_wait','in_progress','verifying')
+                     AND (i.status='verifying' OR i.pending_asset_id IS NOT NULL
+                          OR i.upload_uncertain=1 OR i.last_error_code='RegistrationDeferred')
+                   GROUP BY phase""",
+                (service,),
+            ).fetchall()
+        counts = {"registration": 0, "confirmation": 0, "verification": 0}
+        counts.update({row["phase"]: row["total"] for row in rows if row["phase"]})
+        return counts
+
+    def get_next_runnable_item(self, job_id: str, *, probing: bool = False) -> ItemRecord | None:
         """Pick next queued or due retry_wait item deterministically."""
         with self._lock:
             # Give due, short-lived registrations the first slot after cooldown.
@@ -620,15 +644,8 @@ class StateStore:
             ).fetchone()
             if row:
                 return self._row_to_item(row)
-            # The (job_id, status) index returns queued rows in rowid order.
-            # Sorting the entire remaining queue per file is quadratic on large archives.
-            row = self._conn.execute(
-                "SELECT * FROM items WHERE job_id = ? AND status = 'queued' ORDER BY id LIMIT 1",
-                (job_id,),
-            ).fetchone()
-            if row:
-                return self._row_to_item(row)
-            row = self._conn.execute(
+            # Due retries must not sit behind a whole new batch.
+            retry = self._conn.execute(
                 """
                 SELECT * FROM items
                 WHERE job_id = ? AND status = 'retry_wait'
@@ -637,7 +654,18 @@ class StateStore:
                 """,
                 (job_id, now),
             ).fetchone()
-            return self._row_to_item(row) if row else None
+            # Don't exhaust a single file's retry budget probing a service outage.
+            # A local deferral didn't hit the server and is safe to probe with.
+            if retry and (not probing or retry["last_error_code"] != "ServiceUnavailableError"):
+                return self._row_to_item(retry)
+            # The (job_id, status) index returns queued rows in rowid order.
+            # Sorting the entire remaining queue per file is quadratic on large archives.
+            row = self._conn.execute(
+                "SELECT * FROM items WHERE job_id = ? AND status = 'queued' ORDER BY id LIMIT 1",
+                (job_id,),
+            ).fetchone()
+            chosen = row or retry
+            return self._row_to_item(chosen) if chosen else None
 
     def remember_download_part(self, item_id: int, file_id: str) -> None:
         with self.transaction() as conn:

@@ -1099,7 +1099,7 @@
   #log-stages td:not(:first-child) { white-space: nowrap; }
   #log-503 { margin-left: auto; }
   #log-limits { margin: 1.25rem 0; }
-  #log-limits p { margin: .5rem 0; font-size: .85rem; }
+  #log-limits p, #log-intervals p, #log-pending { margin: .5rem 0; font-size: .85rem; }
   #log-limits table { min-width: 48rem; }
   .log-event > summary { display: grid; grid-template-columns: 8rem 9rem 1fr auto; font-size: .88rem; font-weight: 400; }
   .log-event time { font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--md-sys-color-on-surface-variant); }
@@ -1874,6 +1874,7 @@
                 <tbody id="log-stage-rows"></tbody>
               </table>
             </div>
+            <p id="log-pending" class="muted" hidden></p>
             <div id="log-limits" hidden>
               <h3 class="m3-card-title">Загрузка по числу передач</h3>
               <p class="muted" id="log-receipts"></p>
@@ -1888,6 +1889,19 @@
                 </table>
               </div>
               <p class="muted">Лимит на момент ответа. Полезная скорость — объём подтверждённых файлов за время при этом лимите, включая ожидание после ошибок. Сверка каталога исключена.</p>
+            </div>
+            <div id="log-intervals" hidden>
+              <h3 class="m3-card-title">Запросы photosupload по интервалам</h3>
+              <p class="muted">Минимальный интервал при старте запроса. Локальные отсрочки исключены.</p>
+              <div class="table-wrap">
+                <table aria-label="Запросы photosupload по интервалам">
+                  <thead><tr>
+                    <th>Этап</th><th>Интервал</th><th>Запросов</th><th>Успешно</th>
+                    <th>HTTP 503</th><th>Доля HTTP 503</th><th>503 внутри</th>
+                  </tr></thead>
+                  <tbody id="log-interval-rows"></tbody>
+                </table>
+              </div>
             </div>
           </details>
           <div id="log-entries"></div>
@@ -3672,6 +3686,26 @@ function renderLimitStats(limits = [], cache = {}) {
     }
   }
 }
+function renderUploadIntervals(intervals = [], pending = {}) {
+  const text = ui("log-pending");
+  const counts = [pending.registration || 0, pending.confirmation || 0, pending.verification || 0];
+  text.hidden = !counts.some(Boolean) && !intervals.length;
+  text.textContent = "В открытых задачах · Ждут регистрации " + counts[0]
+    + " · Подтверждения " + counts[1] + " · Сверки " + counts[2];
+  const table = ui("log-interval-rows");
+  table.replaceChildren();
+  ui("log-intervals").hidden = !intervals.length;
+  if (!text.hidden) ui("log-stages").hidden = false;
+  const number = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 2});
+  for (const group of intervals) {
+    const row = table.insertRow();
+    const share = group.count ? number.format(100 * group.http_503 / group.count) + "%" : "—";
+    for (const value of [group.label, number.format(group.gap_ms / 1000) + " с",
+                         group.count, group.successes, group.http_503, share, group.body_503]) {
+      row.insertCell().textContent = value;
+    }
+  }
+}
 async function refreshJournal() {
   const button = ui("log-refresh");
   if (button.disabled) return;
@@ -3683,6 +3717,7 @@ async function refreshJournal() {
     journalItems = data.items;
     renderStageStats(data.upload_stages, data.service_peaks);
     renderLimitStats(data.upload_limits, data.registration_cache);
+    renderUploadIntervals(data.photosupload_intervals, data.pending_uploads);
     renderJournal();
     notice.hidden = data.persisted;
     notice.textContent = "Журнал доступен только до закрытия приложения.";

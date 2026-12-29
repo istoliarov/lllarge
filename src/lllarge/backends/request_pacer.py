@@ -20,8 +20,9 @@ RECOVERY_SUCCESSES = 8
 THROTTLED = (421, 429, 503)
 CONTROL_STAGES = ("reserve", "register")
 CONTROL_GAP = 0.5
-CONTROL_MAX_GAP = 4.0
+CONTROL_MAX_GAP = 8.0
 CONTROL_MEMORY = 300.0
+CONTROL_RELAX_STEP = 120.0
 
 
 class RequestPacer:
@@ -46,7 +47,9 @@ class RequestPacer:
         self._successes = 0
         self._control_gap = CONTROL_GAP
         self._control_next = 0.0
+        self._last_control_start = 0.0
         self._relax_after = 0.0
+        self._control_successes = 0
         self._queue: deque[tuple[object, str]] = deque()
         self._busy: set[str] = set()
         self._starts: dict[str, deque[float]] = {}
@@ -85,6 +88,8 @@ class RequestPacer:
                         self._next = now + self._gap
                         if ticket:
                             self._busy.add(stage)
+                            outcome.start_gap_ms = round(self._control_gap * 1000)
+                            self._last_control_start = now
                             self._control_next = now + self._control_gap
                         starts = self._starts.setdefault(outcome.service, deque())
                         while starts and starts[0] <= now - 300:
@@ -111,13 +116,26 @@ class RequestPacer:
                 if outcome.status in THROTTLED:
                     # Overlapping failures belong to one outage.
                     if start >= self._blocked_until:
-                        self._control_gap = min(CONTROL_MAX_GAP, self._control_gap * 2)
+                        self._control_gap = min(
+                            CONTROL_MAX_GAP, self._control_gap * 2, self._control_gap + 2,
+                        )
                     self._control_next = max(self._control_next, end + self._control_gap)
                     self._relax_after = end + CONTROL_MEMORY
-                elif (start >= self._relax_after and self._control_gap > CONTROL_GAP
-                      and outcome.status and 200 <= outcome.status < 300):
-                    self._control_gap = max(CONTROL_GAP, self._control_gap / 2)
-                    self._relax_after = end + 60
+                    self._control_successes = 0
+                elif (outcome.status and 200 <= outcome.status < 300
+                      and start >= self._blocked_until and self._control_gap > CONTROL_GAP):
+                    # Idle time alone cannot prove recovery. Only count successes
+                    # admitted at the current interval, after the last outage.
+                    if outcome.start_gap_ms == round(self._control_gap * 1000):
+                        self._control_successes += 1
+                        if (start >= self._relax_after
+                                and self._control_successes >= RECOVERY_SUCCESSES):
+                            self._control_gap = max(CONTROL_GAP, self._control_gap - 1)
+                            self._relax_after = end + CONTROL_RELAX_STEP
+                            self._control_successes = 0
+                            self._control_next = self._last_control_start + self._control_gap
+                elif not outcome.status or not 200 <= outcome.status < 300:
+                    self._control_successes = 0
                 outcome.gap_ms = round(self._control_gap * 1000)
             if outcome.status in THROTTLED:
                 # The HTTP worker sees a failure before the async scheduler. Close

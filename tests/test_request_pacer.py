@@ -55,7 +55,7 @@ def test_control_spacing_leaves_streams_and_lookups_independent():
 def test_photosupload_remembers_outages_and_recovers_gradually():
     clock = Clock()
     pacer = clock.pacer()
-    for expected in (1000, 2000, 4000, 4000):
+    for expected in (1000, 2000, 4000, 6000, 8000, 8000):
         with pytest.raises(ServiceUnavailableError), pacer.request("reserve") as outcome:
             raise ServiceUnavailableError("synthetic", retry_after=5)
         assert outcome.gap_ms == expected
@@ -66,8 +66,22 @@ def test_photosupload_remembers_outages_and_recovers_gradually():
         with pacer.request("reserve") as ok:
             ok.status = 200
         assert ok.gap_ms == expected
-    for delay, gap in [(280, 4000), (11, 2000), (59, 2000), (1, 1000), (60, 500)]:
-        clock.sleep(delay)
+    # Neither an idle period nor a burst of successes alone permits fast recovery.
+    clock.sleep(301)
+    for _ in range(5):
+        with pacer.request("register") as ok:
+            ok.status = 200
+        assert ok.gap_ms == 8000
+    with pacer.request("reserve") as ok:
+        ok.status = 200
+    assert (ok.start_gap_ms, ok.gap_ms) == (8000, 7000)
+    for gap in (6000, 5000, 4000, 3000, 2000, 1000, 500):
+        last = clock.now
+        for _ in range(8):
+            with pacer.request("reserve") as ok:
+                ok.status = 200
+            assert ok.gap_ms == (gap + 1000 if gap != 500 else 1000)
+        clock.sleep(120 - (clock.now - last))
         with pacer.request("reserve") as ok:
             ok.status = 200
         assert ok.gap_ms == gap
@@ -280,8 +294,15 @@ async def test_request_diagnostic_reaches_journal_without_raw_reply(
         assert stages["confirm"]["deferred"] == 1
         assert stages["confirm"]["count"] == stages["confirm"]["errors"] == 0
         assert snap["service_peaks"]["photosupload"] == 2
+        groups = {g["stage"]: g for g in snap["photosupload_intervals"]}
+        assert set(groups) == {"reserve", "register"}
+        assert groups["register"]["gap_ms"] == 500
+        assert groups["register"]["http_503"] == int(wire == 503)
+        assert groups["register"]["body_503"] == int(wire == 200)
+        assert groups["reserve"]["successes"] == 1 and not groups["register"]["successes"]
         event = snap["items"][0]
         assert "putAsset" in event["message"]
+        assert "Интервал при старте · 500 мс" in event["detail"]
         for value in (f"HTTP {wire}", code or "response.status 503", "Retry-After 5 с",
                       "retryAfter в ответе 25 с", "1000 мс"):
             assert value in event["detail"]
