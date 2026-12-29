@@ -101,6 +101,28 @@ class UploadReconciliation:
         if client is not self._current() or client.requires_2fa or not client.is_trusted_session:
             raise AuthExpiredError("iCloud session changed during verification", http_status=401)
 
+    def check_registration(
+        self, client: Any, name: str, size: int, sha256: str, can_poll: Callable[[], bool],
+    ) -> str | None:
+        """One lookup of the hinted pair. A miss must not start a catalog scan."""
+        self._validate(client)
+        with self._lock:
+            hint = self._hints.get((name, size))
+        if not hint or not (pair := hint[0]) or not can_poll():
+            return None
+        photos = self._photos(client)
+        for photo in photos.recovery_candidates({pair.asset_id: pair.master_id}, None, set()):
+            self._validate(client)
+            if (photo.id, photo.filename, photo.size) != (pair.asset_id, name, size):
+                continue
+            url = photo.download_url("original")
+            if not url or not can_poll():
+                return None
+            digest = self._hash_stream(client, url, size)
+            self._validate(client)
+            return photo.id if digest == sha256 else None
+        return None
+
     async def find(self, client: Any, name: str, size: int, sha256: str) -> str | None:
         self._validate(client)
         future = asyncio.get_running_loop().create_future()

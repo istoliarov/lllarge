@@ -190,6 +190,13 @@ class CloudBackend(Protocol):
 Ошибка обратной связи не меняет результат передачи. Подробности в
 [ADR-0022](../adr/0022-upload-recovery.md).
 
+Необязательный `RegistrationCheckBackend` поддерживает
+`check_registration(filename, size, sha256, *, can_poll)`. При ошибке 503
+адаптер сообщает о возможности проверки через `registration_check_available`.
+После паузы он проверяет конкретную пару записей и потоково сверяет оригинал.
+Метод возвращает ID подтверждённого файла либо `None`. При отсутствии данных
+новых записей в iCloud не создаётся. См. [ADR-0023](../adr/0023-upload-trial.md).
+
 Для одиночных файлов движок поддерживает дополнительный контракт `RegisteredUploadBackend`.
 `register_upload` возвращает либо проверенный `UploadResult`, либо `UploadReceipt` с двумя ID.
 Во втором случае движок сохраняет ID и вызывает `confirm_upload` с ожидаемым размером.

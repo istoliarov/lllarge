@@ -89,6 +89,15 @@ class ManagedUploadBackend(RegisteredUploadBackend, Protocol):
 
 
 @runtime_checkable
+class RegistrationCheckBackend(Protocol):
+    """Read only the hinted registration. Never enumerate or submit a file."""
+
+    async def check_registration(
+        self, filename: str, size: int, sha256: str, *, can_poll: Callable[[], bool],
+    ) -> str | None: ...
+
+
+@runtime_checkable
 class UploadFeedbackBackend(Protocol):
     """Transport that adjusts its request rate using completed upload components."""
 

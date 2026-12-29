@@ -13,7 +13,12 @@ from lllarge.backends.base import UploadReceipt
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.photos_api import PhotosAPI
 from lllarge.backends.request_pacer import RequestPacer
+from lllarge.config import UserSettings
+from lllarge.engine.events import EventBus
+from lllarge.engine.runner import TransferEngine
 from lllarge.errors import RequestDeferred, ServiceUnavailableError
+from lllarge.journal import Journal
+from lllarge.scanner.discovery import run_upload_dry_run
 
 _DATA = b"synthetic"
 _ZONE = {"zoneName": "PrimarySync"}
@@ -26,6 +31,7 @@ class Wire(requests.adapters.BaseAdapter):
         self.with_ids = True
         self.content = _DATA
         self.missing = False
+        self.http_status = 200
 
     def records(self):
         resource = {"size": len(_DATA), "fileChecksum": "opaque",
@@ -52,6 +58,7 @@ class Wire(requests.adapters.BaseAdapter):
             assert request.body.read() == _DATA
             body = {"singleFile": {"size": len(_DATA), "fileChecksum": "opaque"}}
         elif step == "putAsset":
+            response.status_code = self.http_status
             item = {"response": self.register}
             if self.with_ids:
                 item.update(cplMaster="m", cplAsset="a")
@@ -103,6 +110,62 @@ def wire(tmp_path):
         )
         yield source, backend, adapter, clock
         assert source.read_bytes() == _DATA
+
+
+@pytest.mark.parametrize("case", ["reply", "http", "missing", "wrong", "no_ids", "expired"])
+async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store, app_paths):
+    source, backend, transport, clock = wire
+    transport.register["retryAfter"] = 0.02
+    transport.http_status = 503 if case == "http" else 200
+    transport.with_ids = case != "no_ids"
+    transport.missing = case == "missing"
+    if case == "wrong":
+        transport.content = b"different"
+    settings = UserSettings(prevent_sleep=False)
+    job, _ = run_upload_dry_run(
+        store=store, sources=[source], service=backend.service_name, settings=settings,
+    )
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    audits = []
+
+    async def audit(job, final, stop):
+        audits.append(final)
+        return False
+
+    def observe(event, data):
+        journal.observe(event, data)
+        if event == "network_offline":
+            # Advance only the fake transport clock. The scheduler still enforces backoff.
+            clock[0] += 6
+            if case == "expired":
+                backend._reconciliation.clear_hints()
+
+    engine = TransferEngine(
+        store=store, backend=backend, settings=settings, events=EventBus(observer=observe),
+        base_backoff_sec=0,
+    )
+    engine.audit = audit
+    await engine.start_job(job.id)
+    await engine.wait_job(job.id, timeout=3)
+    item, = store.list_items(job.id).items
+    matched = case in ("reply", "http")
+    checked = case not in ("no_ids", "expired")
+    expected = ["createUploadUrl", "bytes", "putAsset"]
+    if checked:
+        expected.append("lookup")
+        if case != "missing":
+            expected.append("original")
+    assert transport.steps == expected
+    assert audits == [False, True]
+    assert item.status == ("completed" if matched else "verifying")
+    assert item.upload_uncertain != matched
+    assert item.remote_asset_id == ("a" if matched else None)
+    stats = journal.snapshot()
+    assert stats["retried_bytes"] == 0
+    assert stats["registration_checks"] == {
+        "verified": int(matched), "unresolved": int(not matched and case != "no_ids"),
+    }
+    assert "example.mov" not in json.dumps(stats)
 
 
 @pytest.mark.parametrize("ids", [False, True])

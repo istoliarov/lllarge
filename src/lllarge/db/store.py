@@ -635,6 +635,7 @@ class StateStore:
             "ConfirmationTimeout": "timeout", "UploadConflict": "conflict",
             "ServiceUnavailableError": "unavailable", "UploadUnconfirmed": "unconfirmed",
             "TransientNetworkError": "network", "RateLimitError": "rate_limit",
+            "RegistrationCheck": "unavailable",
         }
         return {
             row["id"]: (row["phase"], reasons.get(row["last_error_code"], "unknown"))

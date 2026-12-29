@@ -45,6 +45,7 @@ _START = "Версия {}.{}.{} · SQLite с WAL и SHM при запуске {:
 _PLAN = "Найдено {} · К копированию {} ({:,} Б) · Пар Live Photos {} · Макс. размер {:,} Б"
 _JOB = "Скопировано {} из {} ({:,} Б) · Пропущено {} · Ошибок {}"
 _AUTO_REASONS = {
+    "trial": ("info", "Проба третьей передачи не подтвердила прирост полезной скорости на 8%"),
     "plateau": ("info", "Дополнительная передача не дала прироста 8% за два замера подряд"),
     "slow": ("info", "Общая скорость ниже прежней более чем на 30% два замера подряд"),
     "memory": ("warning", "Мало свободной оперативной памяти"),
@@ -169,24 +170,38 @@ class _StageStats:
 
 
 @dataclass(slots=True)
-class _LevelStats:
-    """Session totals grouped by the effective upload limit, including recovery."""
+class _Throughput:
+    """One wall clock per group, shared by all concurrent transfers."""
 
-    requests: _StageStats = field(default_factory=_StageStats)
     elapsed: float = 0.0
     since: float | None = None
     confirmed: int = 0
     volume: int = 0
 
-    def snapshot(self, auto: bool, limit: int, now: float) -> dict[str, int | str]:
+    def stop(self, now: float) -> None:
+        if self.since is not None:
+            self.elapsed += now - self.since
+            self.since = None
+
+    def totals(self, now: float) -> dict[str, int]:
         seconds = self.elapsed + (now - self.since if self.since is not None else 0)
         return {
-            "mode": "auto" if auto else "manual", "limit": limit,
-            "active_ms": round(seconds * 1000), "requests": self.requests.count,
-            "errors": self.requests.errors, "http_503": self.requests.http_503,
-            "body_503": self.requests.body_503, "confirmed_items": self.confirmed,
+            "active_ms": round(seconds * 1000), "confirmed_items": self.confirmed,
             "confirmed_bytes": self.volume,
             "confirmed_bps": round(self.volume / seconds) if seconds > 0 else 0,
+        }
+
+
+@dataclass(slots=True)
+class _LevelStats(_Throughput):
+    requests: _StageStats = field(default_factory=_StageStats)
+
+    def snapshot(self, auto: bool, limit: int, now: float) -> dict[str, int | str]:
+        return {
+            "mode": "auto" if auto else "manual", "limit": limit,
+            **self.totals(now), "requests": self.requests.count,
+            "errors": self.requests.errors, "http_503": self.requests.http_503,
+            "body_503": self.requests.body_503,
         }
 
 
@@ -269,6 +284,9 @@ class Journal:
         self._stages = {stage: _StageStats() for stage in _STAGES}
         self._intervals: dict[tuple[int, str], _StageStats] = {}
         self._last_gap_ms: int | None = None
+        self._speeds: dict[int, _Throughput] = {}
+        self._gap_active: _Throughput | None = None
+        self._checks = dict.fromkeys(("verified", "unresolved"), 0)
         self._levels: dict[tuple[bool, int], _LevelStats] = {}
         self._active: _LevelStats | None = None
         self._receipts = dict.fromkeys(("saved", "restored", "expired", "evicted"), 0)
@@ -345,11 +363,20 @@ class Journal:
             self._save()
             self._persisted = True
 
+    def _switch_gap(self, now: float) -> None:
+        if self._gap_active:
+            self._gap_active.stop(now)
+        self._gap_active = None
+        if self._active:
+            self._gap_active = self._speeds.setdefault(self._last_gap_ms or 500, _Throughput())
+            self._gap_active.since = now
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             now = time.monotonic()
             return {
                 "registration_cache": dict(self._receipts),
+                "registration_checks": dict(self._checks),
                 "confirmation_attempts": {
                     **self._confirmations,
                     "mean_ms": round(
@@ -358,6 +385,10 @@ class Journal:
                     "max_ms": round(1000 * self._confirm_max),
                 },
                 "photosupload_gap_ms": self._last_gap_ms,
+                "photosupload_throughput": [
+                    {"gap_ms": gap, **stats.totals(now)}
+                    for gap, stats in sorted(self._speeds.items()) if self._last_gap_ms
+                ],
                 "photosupload_intervals": [
                     {
                         "gap_ms": gap, **stats.snapshot(stage),
@@ -446,13 +477,13 @@ class Journal:
                 return
             with self._lock:
                 now = time.monotonic()
-                if self._active and self._active.since is not None:
-                    self._active.elapsed += now - self._active.since
-                    self._active.since = None
+                if self._active:
+                    self._active.stop(now)
                 self._active = None
                 if limit:
                     self._active = self._levels.setdefault((auto, limit), _LevelStats())
                     self._active.since = now
+                self._switch_gap(now)
         elif event == "confirmation_result":
             outcome, seconds = data.get("outcome"), data.get("seconds")
             if type(outcome) is not str or outcome not in self._confirmations:
@@ -469,6 +500,9 @@ class Journal:
             if type(action) is str and action in self._receipts:
                 with self._lock:
                     self._receipts[action] += 1
+            elif type(action) is str and action in self._checks:
+                with self._lock:
+                    self._checks[action] += 1
         elif event == "auto_hold":
             self.record(event, data["previous"], data["minutes"], http=503)
         elif event in ("item_completed", "retry_bytes", "catalog_hashed"):
@@ -484,6 +518,9 @@ class Journal:
                     if self._active and data.get("direction") == "upload":
                         self._active.confirmed += 1
                         self._active.volume += amount
+                        if self._gap_active:
+                            self._gap_active.confirmed += 1
+                            self._gap_active.volume += amount
                     now = int(time.monotonic())
                     if self._confirmed and self._confirmed[-1][0] == now:
                         amount += self._confirmed.pop()[1]
@@ -533,7 +570,9 @@ class Journal:
                         self._intervals.setdefault((gap, stage), _StageStats()).add(data)
                         after = data.get("gap_ms")
                         if type(after) is int and after in (500, 1000, 2000, 4000):
-                            self._last_gap_ms = after
+                            if after != self._last_gap_ms:
+                                self._last_gap_ms = after
+                                self._switch_gap(time.monotonic())
                             reason = data.get("pace_change")
                             if type(reason) is str and reason in _PACE_REASONS:
                                 self.record("pace_" + reason, gap, after, data.get("confirmed_bps"))

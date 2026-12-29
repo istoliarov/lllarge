@@ -1899,6 +1899,7 @@
               <p id="log-backlog" hidden></p>
               <p id="log-reasons" hidden></p>
               <p id="log-confirmations" hidden></p>
+              <p id="log-checks" hidden></p>
             </div>
             <div id="log-limits" hidden>
               <h3 class="m3-card-title">Загрузка по числу передач</h3>
@@ -1916,6 +1917,18 @@
               <p class="muted">Лимит на момент ответа. Полезная скорость — объём подтверждённых файлов за время при этом лимите, включая ожидание после ошибок. Сверка каталога исключена.</p>
             </div>
             <div id="log-intervals" hidden>
+              <div id="log-throughput" hidden>
+                <h3 class="m3-card-title">Полезная скорость по интервалам</h3>
+                <p class="muted">Файл учитывается при подтверждении. Время включает ожидание после ошибок.</p>
+                <div class="table-wrap">
+                  <table aria-label="Полезная скорость по интервалам">
+                    <thead><tr>
+                      <th>Интервал</th><th>Время</th><th>Файлов</th><th>Объём</th><th>Полезная скорость</th>
+                    </tr></thead>
+                    <tbody id="log-speed-rows"></tbody>
+                  </table>
+                </div>
+              </div>
               <h3 class="m3-card-title">Запросы photosupload по интервалам</h3>
               <p class="muted">Минимальный интервал при старте запроса. Локальные отсрочки исключены.</p>
               <div class="table-wrap">
@@ -3708,6 +3721,11 @@ function renderStageStats(stages = [], peaks = {}) {
   chip.textContent = [http && "HTTP 503 · " + number.format(http),
                       inner && "503 внутри · " + number.format(inner)].filter(Boolean).join(" / ");
 }
+function activeTime(ms) {
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 1 ? "< 1 с" : seconds < 60 ? seconds + " с"
+    : Math.floor(seconds / 60) + " мин " + seconds % 60 + " с";
+}
 function renderLimitStats(limits = [], cache = {}) {
   const table = ui("log-limit-rows");
   table.replaceChildren();
@@ -3719,10 +3737,7 @@ function renderLimitStats(limits = [], cache = {}) {
     + (cache.evicted ? " · Вытеснено " + cache.evicted : "");
   for (const level of limits) {
     const row = table.insertRow();
-    const seconds = Math.floor(level.active_ms / 1000);
-    const time = seconds < 1 ? "< 1 с" : seconds < 60 ? seconds + " с"
-      : Math.floor(seconds / 60) + " мин " + seconds % 60 + " с";
-    for (const value of [level.mode === "auto" ? "Авто" : "Вручную", level.limit, time,
+    for (const value of [level.mode === "auto" ? "Авто" : "Вручную", level.limit, activeTime(level.active_ms),
                          level.requests, level.errors, level.http_503, level.body_503,
                          level.confirmed_items + " · " + fmtBytes(level.confirmed_bytes),
                          fmtRate(level.confirmed_bps)]) {
@@ -3730,7 +3745,7 @@ function renderLimitStats(limits = [], cache = {}) {
     }
   }
 }
-function renderUploadIntervals(intervals = [], pending = {}) {
+function renderUploadIntervals(intervals = [], pending = {}, speeds = []) {
   const text = ui("log-pending");
   const counts = [pending.registration || 0, pending.confirmation || 0, pending.verification || 0];
   text.hidden = !counts.some(Boolean) && !intervals.length;
@@ -3741,6 +3756,17 @@ function renderUploadIntervals(intervals = [], pending = {}) {
   ui("log-intervals").hidden = !intervals.length;
   if (!text.hidden) ui("log-stages").hidden = false;
   const number = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 2});
+  const speedRows = ui("log-speed-rows");
+  speedRows.replaceChildren();
+  ui("log-throughput").hidden = !speeds.length;
+  for (const sample of speeds) {
+    const row = speedRows.insertRow();
+    for (const value of [number.format(sample.gap_ms / 1000) + " с", activeTime(sample.active_ms),
+                         sample.confirmed_items, fmtBytes(sample.confirmed_bytes),
+                         sample.active_ms ? fmtRate(sample.confirmed_bps) : "—"]) {
+      row.insertCell().textContent = value;
+    }
+  }
   for (const group of intervals) {
     const row = table.insertRow();
     const share = group.count ? number.format(100 * group.http_503 / group.count) + "%" : "—";
@@ -3766,6 +3792,10 @@ function renderUploadDiagnostics(data) {
   const parts = Object.entries(labels).filter(([key]) => reasons[key])
     .map(([key, label]) => label + " " + reasons[key]);
   line("log-reasons", parts.length ? "Причины сверки · " + parts.join(" · ") : "");
+  const checks = data.registration_checks || {};
+  line("log-checks", checks.verified || checks.unresolved
+    ? "Проверка регистрации после 503 · Подтверждено " + checks.verified
+      + " · Отложено до сверки " + checks.unresolved : "");
   const a = data.confirmation_attempts || {};
   const times = ms => (ms / 1000).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " с";
   const summary = [];
@@ -3788,7 +3818,7 @@ async function refreshJournal() {
     journalItems = data.items;
     renderStageStats(data.upload_stages, data.service_peaks);
     renderLimitStats(data.upload_limits, data.registration_cache);
-    renderUploadIntervals(data.photosupload_intervals, data.pending_uploads);
+    renderUploadIntervals(data.photosupload_intervals, data.pending_uploads, data.photosupload_throughput);
     renderUploadDiagnostics(data);
     renderJournal();
     notice.hidden = data.persisted;

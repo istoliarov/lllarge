@@ -91,13 +91,60 @@ def test_503_recovery_limits_growth_for_five_minutes(control):
     for now in range(25, 156, 10):
         control.confirmed(100 * 2 ** (now // 10))
         control.sample(now)
-        assert control.limit == (2 if now < 85 else 3 if now < 155 else 4)
+        assert control.limit == (2 if now < 75 else 3)
     control.reduce(160, http=503, throttled=True, cooldown=15)
     control.sample(175)
     control.record(1000)
     control.sample(220)
     assert control.limit == 2 and control.cautious_until == 460
-    assert control.hold_until == 1060
+    assert control.hold_until == 460
+
+
+@pytest.mark.parametrize("rate,expected", [(100, 2), (107, 2), (108, 3), (120, 3)])
+def test_flat_rate_probes_third_slot_and_compares_full_window(control, rate, expected):
+    control.reduce(0, http=503, throttled=True, cooldown=15)
+    control.sample(15)
+    for t in range(25, 76, 10):
+        control.confirmed(100)
+        control.sample(t)
+    assert control.limit == 3
+    for t in (85, 95, 105):
+        control.confirmed(rate, started_at=75)
+        control.sample(t)
+        assert control.limit == (3 if t < 105 else expected)
+
+
+def test_trial_does_not_reward_old_receipts_or_capped_traffic(control):
+    for now in range(10, 61, 10):
+        control.confirmed(100)
+        control.sample(now)
+    assert control.limit == 3
+    for now in (70, 80, 90):
+        control.confirmed(200, started_at=59)
+        control.sample(now)
+    assert control.limit == 2
+    for now in range(100, 261, 10):
+        control.record(10 * 1024**2)
+        control.confirmed(100)
+        control.sample(now, speed_mib=1)
+        assert control.limit == 2
+
+
+def test_repeated_503_at_two_does_not_renew_failed_probe_for_five_minutes(control):
+    control.limit = 3
+    control.reduce(0, http=503, throttled=True, cooldown=15)
+    assert control.hold_until == 300
+    control.sample(15)
+    control.reduce(90, http=503, throttled=True, cooldown=15)
+    assert control.hold_until == 300
+    control.sample(105)
+    for now in range(115, 305, 10):
+        control.confirmed(100)
+        control.sample(now)
+        assert control.limit == 2
+    control.confirmed(100)
+    control.sample(305)
+    assert control.limit == 3
 
 
 def test_raw_bytes_and_one_confirmation_spike_cannot_raise_limit(control):
@@ -118,14 +165,14 @@ def test_503_during_first_probe_survives_mode_switch_and_restart(store):
     engine = build()
     engine._adaptive.limit = 3
     engine.defer_requests(ServiceUnavailableError("test", retry_after=5))
-    assert 895 < engine._adaptive.hold_until - time.monotonic() <= 900
+    assert 295 < engine._adaptive.hold_until - time.monotonic() <= 300
     engine.update_settings(UserSettings(concurrency=3))
     engine.update_settings(UserSettings())
-    assert 895 < engine._adaptive.hold_until - time.monotonic() <= 900
-    assert 895 < build()._adaptive.hold_until - time.monotonic() <= 900
+    assert 295 < engine._adaptive.hold_until - time.monotonic() <= 300
+    assert 295 < build()._adaptive.hold_until - time.monotonic() <= 300
 
 
-def test_overlapping_503_do_not_extend_to_fifteen_minutes(store):
+def test_overlapping_503_do_not_start_second_hold(store):
     engine = TransferEngine(
         store=store, backend=MockFaultInjectionBackend(), settings=UserSettings(),
         events=EventBus(),

@@ -24,6 +24,7 @@ from lllarge.backends.base import (
     ConfirmationDeferred,
     ManagedUploadBackend,
     RegisteredUploadBackend,
+    RegistrationCheckBackend,
     RequestOutcome,
     UploadFeedbackBackend,
     UploadReceipt,
@@ -342,7 +343,7 @@ class TransferEngine:
                 )
                 if hold:
                     self.events.publish("auto_hold", {
-                        "previous": previous, "minutes": round(hold / 60),
+                        "previous": previous, "minutes": max(1, round(hold / 60)),
                     })
         self._measure_level()
         return delay
@@ -578,7 +579,10 @@ class TransferEngine:
                 if mode == "auto":
                     if not self._unavailable_streak:
                         previous = self._adaptive.limit
-                        self._adaptive.sample(time.monotonic(), self.settings.speed_limit_mbps)
+                        self._adaptive.sample(
+                            time.monotonic(), self.settings.speed_limit_mbps,
+                            upload=direction == "upload",
+                        )
                         if previous < self._adaptive.limit:
                             self.events.publish("auto_growth", {"limit": self._adaptive.limit})
                     senders = self._inflight - len(self._confirming)
@@ -604,6 +608,9 @@ class TransferEngine:
                     if review and item.upload_uncertain and not (
                         item.pending_master_id and item.pending_asset_id
                         and isinstance(self.backend, RegisteredUploadBackend)
+                    ) and not (
+                        item.last_error_code == "RegistrationCheck"
+                        and isinstance(self.backend, RegistrationCheckBackend)
                     ):
                         self.store.update_item_status(item.id, "verifying")
                         continue
@@ -779,11 +786,11 @@ class TransferEngine:
                 # A tuning failure must never cause a completed write to be replayed.
                 with suppress(Exception):
                     self.backend.record_confirmed_upload(bytes_done_ref[0], t0)
+            if self.settings.concurrency == "auto":
+                self._adaptive.confirmed(bytes_done_ref[0], t0)
             if still_confirmed:
                 self._measure_level()
                 return
-            if self.settings.concurrency == "auto":
-                self._adaptive.confirmed(item.total_size_bytes)
             self.events.publish(
                 "item_completed",
                 {"job_id": job_id, "item_id": item.id, "filename": item.filename,
@@ -842,7 +849,17 @@ class TransferEngine:
             )
             if self.audit and exc.upload_uncertain and item.id not in self._confirming:
                 reason = "ServiceUnavailableError" if fmt.http_status == 503 else fmt.code
-                self.store.update_item_status(item.id, "verifying", error_code=reason)
+                if (exc.registration_check_available and fmt.http_status == 503
+                        and isinstance(self.backend, RegistrationCheckBackend)):
+                    # Keep upload_uncertain. Only a read is allowed after the global cooldown.
+                    self.store.update_item_status(
+                        item.id, "retry_wait", error_code="RegistrationCheck",
+                        next_retry_at=(datetime.now(UTC) + timedelta(seconds=delay)).isoformat(
+                            timespec="milliseconds"
+                        ),
+                    )
+                else:
+                    self.store.update_item_status(item.id, "verifying", error_code=reason)
                 self.events.publish("network_offline", {
                     "job_id": job_id, "item_id": item.id, "http_status": fmt.http_status,
                     "retry_in_sec": round(delay, 1), "message": fmt.user_message,
@@ -1097,7 +1114,21 @@ class TransferEngine:
             path, digest = sources[1 if video_pending else 0]
             size = to_os_path(path).stat().st_size
             found = None
-            if digest:
+            if item.last_error_code == "RegistrationCheck":
+                if digest and isinstance(self.backend, RegistrationCheckBackend):
+                    found = await self.backend.check_registration(
+                        path.name, size, digest, can_poll=can_send,
+                    )
+                self.events.publish("registration_cache", {
+                    "action": "verified" if found else "unresolved",
+                })
+                if not found:
+                    error = PermanentAssetError(
+                        "Registration needs final verification", code="UploadUnconfirmed",
+                    )
+                    error.upload_uncertain = True
+                    raise error
+            elif digest:
                 found = await self.backend.find_uploaded_file(path.name, size, digest)
             if not found or not found.strip():
                 raise PermanentAssetError(

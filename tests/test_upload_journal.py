@@ -49,6 +49,41 @@ def test_limit_stats_measure_active_time_and_separate_modes(app_paths, store, mo
     assert "private" not in str(journal.snapshot()) and "secret" not in str(journal.snapshot())
 
 
+def test_speeds_charge_each_confirmation_once_at_current_gap(app_paths, store, monkeypatch):
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    now = 1.0
+    clock = SimpleNamespace(monotonic=lambda: now, time_ns=lambda: 1_800_000_000_000_000_000)
+    monkeypatch.setattr("lllarge.journal.time", clock)
+    level = {"auto": True, "limit": 2}
+    reply = {"seconds": 1, "stage": "register", "service": "photosupload",
+             "start_gap_ms": 500, "gap_ms": 1000, "http_status": 503}
+    completed = {"direction": "upload", "confirmed_bytes": 400}
+    journal.observe("transfer_level", level)
+    now = 3.0
+    journal.observe("item_completed", completed)
+    journal.observe("upload_stage", reply)
+    now = 6.0
+    journal.observe("transfer_level", {**level, "limit": 0})
+    now = 106.0
+    journal.observe("transfer_level", {**level, "limit": 1})
+    journal.observe("item_completed", {**completed, "direction": "download"})
+    now = 107.0
+    journal.observe("item_completed", completed)
+    journal.observe("upload_stage", {**reply, "start_gap_ms": 1000, "gap_ms": 500,
+                                     "http_status": 200})
+    now = 109.0
+    journal.observe("item_completed", completed)
+    snapshot = journal.snapshot()
+    assert snapshot["photosupload_throughput"] == [
+        {"gap_ms": 500, "active_ms": 4000, "confirmed_items": 2,
+         "confirmed_bytes": 800, "confirmed_bps": 200},
+        {"gap_ms": 1000, "active_ms": 4000, "confirmed_items": 1,
+         "confirmed_bytes": 400, "confirmed_bps": 100},
+    ]
+    assert snapshot["photosupload_intervals"][0]["http_503"] == 1
+    assert sum(group["active_ms"] for group in snapshot["upload_limits"]) == 8000
+
+
 def test_stage_totals_stay_in_memory_across_parallel_workers(app_paths, store):
     journal = Journal(app_paths, store, demo=True, recovered=0)
     bus = EventBus(observer=journal.observe)
@@ -221,20 +256,29 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
         assert.ok(ui("log-limits").hidden);
         controls["log-pending"] = {};
         controls["log-intervals"] = {};
+        controls["log-throughput"] = {};
+        controls["log-speed-rows"] = controls["log-stage-rows"];
         controls["log-interval-rows"] = controls["log-stage-rows"];
         renderUploadIntervals([{label:"Регистрация", gap_ms:500, count:8, successes:6,
                                 http_503:1, body_503:1}],
-                              {registration:4, confirmation:2, verification:1});
-        assert.deepEqual(rows[0].map(c=>c.textContent), ["Регистрация","0,5 с",8,6,1,"12,5%",1]);
+                              {registration:4, confirmation:2, verification:1},
+                              [{gap_ms:500,active_ms:3000,confirmed_items:2,
+                                confirmed_bytes:60,confirmed_bps:20}]);
+        assert.deepEqual(rows[0].map(c=>c.textContent), ["0,5 с","3 с",2,"60 Б","20 Б/с"]);
+        assert.deepEqual(rows[1].map(c=>c.textContent), ["Регистрация","0,5 с",8,6,1,"12,5%",1]);
         assert.match(ui("log-pending").textContent, /регистрации 4 · Подтверждения 2 · Сверки 1/);
         renderUploadIntervals();
         assert.ok(ui("log-intervals").hidden && ui("log-pending").hidden);
+        assert.ok(ui("log-throughput").hidden);
+        controls["log-checks"] = {};
         for (const id of ["log-backlog","log-reasons","log-confirmations"]) controls[id] = {};
         renderUploadDiagnostics({pending_previous:{verification:2},pending_since_start:{confirmation:1},
+          registration_checks:{verified:2,unresolved:1},
           verification_reasons:{timeout:1,conflict:1},retried_bytes:15,confirmation_attempts:{
             confirmed:3,timeout:1,deferred:2,failed:0,mean_ms:1500,max_ms:2000}});
         assert.match(ui("log-backlog").textContent, /при запуске 2 · Добавились за сеанс 1/);
         assert.match(ui("log-reasons").textContent, /подтверждения 1 · конфликт 409 1/);
+        assert.match(ui("log-checks").textContent, /Подтверждено 2 · Отложено до сверки 1/);
         assert.match(ui("log-confirmations").textContent, /В среднем 1,5 с · Максимум 2 с/);
         assert.match(ui("log-confirmations").textContent, /Таймаутов 1 .*Повторно передано 15 Б/);
         renderUploadDiagnostics({});

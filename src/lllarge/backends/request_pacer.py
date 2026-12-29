@@ -135,6 +135,7 @@ class RequestPacer:
         self._pace = _UploadPace()
         self._control_next = 0.0
         self._last_control_start = 0.0
+        self._last_control_stage = ""
         self._queue: deque[tuple[object, str]] = deque()
         self._busy: set[str] = set()
         self._starts: dict[str, deque[float]] = {}
@@ -149,9 +150,20 @@ class RequestPacer:
             with suppress(Exception):
                 self.observe("registration_" + action, 0.0, RequestOutcome(), 0.0)
 
+    def _next_ticket(self) -> tuple[object, str] | None:
+        # Finish a streamed file before reserving another one, then give a
+        # waiting reservation a turn. Preserve FIFO within each endpoint.
+        preferred = "reserve" if self._last_control_stage == "register" else "register"
+        first = None
+        for ticket in self._queue:
+            if ticket[1] in self._busy:
+                continue
+            if ticket[1] == preferred:
+                return ticket
+            first = first or ticket
+        return first
+
     def _admit(self, stage: str, outcome: RequestOutcome) -> float:
-        # FIFO among eligible calls. A slow putAsset must not block reservations,
-        # streaming data or lookups. Each control endpoint has one in-flight call.
         ticket = (object(), stage) if stage in CONTROL_STAGES else None
         delayed = False
         if ticket:
@@ -169,8 +181,7 @@ class RequestPacer:
                         raise ConfirmationDeferred()
                     due = self._next
                     if ticket:
-                        first = next((t for t in self._queue if t[1] not in self._busy), None)
-                        if first != ticket:
+                        if self._next_ticket() != ticket:
                             self._lock.wait(0.05)
                             continue
                         # Count only spacing at the head of the eligible queue. Waiting
@@ -186,6 +197,7 @@ class RequestPacer:
                             gap = self._pace.gap
                             outcome.start_gap_ms = round(gap * 1000)
                             self._last_control_start = now
+                            self._last_control_stage = stage
                             self._control_next = now + gap
                         starts = self._starts.setdefault(outcome.service, deque())
                         while starts and starts[0] <= now - 300:

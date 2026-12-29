@@ -139,7 +139,8 @@ def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeyp
         assert report["upload_stages"][0]["http_503"] == 1
         assert "Retry-After 5 с" in report["items"][0]["detail"]
         view = client.get("/api/journal", headers=_HEADERS).json()
-        for key in ("items", "pending_uploads", "photosupload_intervals"):
+        for key in ("items", "pending_uploads", "photosupload_intervals",
+                    "photosupload_throughput", "registration_checks"):
             assert report[key] == view[key]
         assert report["pending_uploads"] == {
             "registration": 1, "confirmation": 1, "verification": 2,

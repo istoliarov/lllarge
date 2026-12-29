@@ -666,6 +666,28 @@ class ICloudPhotosBackend:
         except Exception as exc:
             raise _classify_icloud_exception(exc) from exc
 
+    async def check_registration(
+        self, filename: str, size: int, sha256: str, *, can_poll: Callable[[], bool],
+    ) -> str | None:
+        token = _reconciling.set(True)
+        try:
+            if self._api is None:
+                return None
+            return await asyncio.to_thread(
+                self._reconciliation.check_registration, self._api, filename, size, sha256,
+                can_poll,
+            )
+        except Exception as exc:
+            error = _classify_icloud_exception(exc)
+            if not isinstance(error, LLLargeError):
+                error = unconfirmed()
+            error.upload_uncertain = True
+            if error is exc:
+                raise
+            raise error from exc
+        finally:
+            _reconciling.reset(token)
+
     async def find_uploaded_file(self, filename: str, size: int, sha256: str) -> str | None:
         token = _reconciling.set(True)
         try:
@@ -736,6 +758,10 @@ class ICloudPhotosBackend:
                     if not isinstance(error, LLLargeError):
                         error = unconfirmed()
                     error.upload_uncertain = True
+                    if (isinstance(error, ServiceUnavailableError)
+                            and getattr(exc, "registration_started", False)
+                            and isinstance(getattr(exc, "receipt_hint", None), UploadReceipt)):
+                        error.registration_check_available = True
                 if error is exc:
                     raise
                 raise error from exc

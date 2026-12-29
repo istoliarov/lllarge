@@ -31,6 +31,7 @@ class TransientNetworkError(LLLargeError):
 
     error_class = "transient_network"
     retry_after: float | None = None
+    registration_check_available: bool = False
     default_user_message = "Временный сбой сети или сервер Apple не ответил вовремя."
 
 

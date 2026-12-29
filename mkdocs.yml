@@ -104,3 +104,4 @@ nav:
           - ADR-0020 Приоритет регистрации и полезная скорость: adr/0020-registration-priority.md
           - ADR-0021 Повторы и интервалы photosupload: adr/0021-retries-and-pacing.md
           - ADR-0022 Восстановление после 503: adr/0022-upload-recovery.md
+          - ADR-0023 Проба третьей передачи: adr/0023-upload-trial.md

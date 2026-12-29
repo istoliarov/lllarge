@@ -215,19 +215,18 @@ def test_diagnostics_correlate_conflict_without_recording_identifiers(setup):
     assert "23987877" not in json.dumps(data) and "secret" not in json.dumps(data)
 
 
-def test_repeated_503_caps_growth_for_fifteen_minutes(monkeypatch):
+def test_repeated_503_recovers_after_minute_and_fresh_confirmations(monkeypatch):
     monkeypatch.setattr("lllarge.engine.adaptive.memory_pressure", lambda: False)
     control = AdaptiveLimit(0)
     for t in (1, 2):
         control.reduce(t, throttled=True, http=503)
     control.sample(13)
     assert control.limit == 2
-    assert control.hold_until == 902
-    for now in range(23, 902, 10):
-        control.confirmed(100 * 2 ** (now // 10))
+    assert control.hold_until == 62
+    for now in range(23, 73, 10):
+        control.confirmed(100)
         control.sample(now)
         assert control.limit == 2
-    for now in (903, 913):
-        control.confirmed(100 * 2 ** (now // 10))
-        control.sample(now)
+    control.confirmed(100)
+    control.sample(73)
     assert control.limit == 3

@@ -174,6 +174,19 @@ def test_503_does_not_shorten_rate_limit_recovery(status):
     assert ok.gap_ms == 1000
 
 
+def test_registration_gets_next_turn_without_starving_reservations():
+    pacer = Clock().pacer()
+    reserve, first, second = (object(), "reserve"), (object(), "register"), (object(), "register")
+    pacer._queue.extend([reserve, first, second])
+    pacer._last_control_stage = "reserve"
+    assert pacer._next_ticket() == first
+    pacer._queue.remove(first)
+    pacer._last_control_stage = "register"
+    assert pacer._next_ticket() == reserve
+    pacer._busy.add("reserve")
+    assert pacer._next_ticket() == second
+
+
 def test_registration_serialized_while_other_endpoints_remain_available():
     clock = Clock()
     pacer = clock.pacer()
