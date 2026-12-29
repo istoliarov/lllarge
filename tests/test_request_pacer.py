@@ -15,6 +15,7 @@ from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.photos_api import PhotosAPI, _registration
 from lllarge.backends.request_pacer import INITIAL_GAP, MIN_GAP, RequestPacer
 from lllarge.config import UserSettings
+from lllarge.engine.adaptive import AdaptiveLimit
 from lllarge.engine.events import EventBus
 from lllarge.engine.runner import TransferEngine
 from lllarge.errors import (
@@ -59,6 +60,29 @@ def _refused(clock, pacer, delay=5):
     return outcome
 
 
+def _burst(clock, pacer):
+    assert _refused(clock, pacer).gap_ms == 500
+    assert _refused(clock, pacer).gap_ms == 1000
+
+
+def test_isolated_503_keeps_pace_but_enforces_full_pause():
+    clock = Clock()
+    pacer = clock.pacer()
+    with pytest.raises(ServiceUnavailableError), pacer.request("register") as failed:
+        raise ServiceUnavailableError("synthetic", retry_after=75)
+    assert failed.start_gap_ms == failed.gap_ms == 500
+    clock.sleep(74)
+    for stage in ("reserve", "register", "upload", "confirm"):
+        with pytest.raises(RequestDeferred) as pending, pacer.request(stage):
+            pytest.fail("New requests must respect Retry-After")
+        assert pending.value.retry_after == 1
+    clock.sleep(1)
+    assert _refused(clock, pacer).gap_ms == 500
+    assert _refused(clock, pacer).gap_ms == 1000
+    clock.sleep(61)
+    assert _refused(clock, pacer).gap_ms == 1000
+
+
 def _sample(clock, pacer, size=1024, spacing=0):
     """Four successful reserve/register pairs over at least twenty seconds."""
     for n in range(8):
@@ -75,10 +99,107 @@ def _sample(clock, pacer, size=1024, spacing=0):
     return result
 
 
+def test_sender_trial_blocks_pace_changes_and_releases_on_completion(monkeypatch):
+    monkeypatch.setattr("lllarge.engine.adaptive.memory_pressure", lambda: False)
+    clock = Clock()
+    pacer = clock.pacer()
+    _burst(clock, pacer)
+    control = AdaptiveLimit(clock.now, probes=pacer)
+    for _ in range(6):
+        clock.sleep(10)
+        control.confirmed(100)
+        control.sample(clock.now)
+    assert control.limit == 3
+    trial_start = clock.now
+    # Enough successful requests to accelerate, but the third slot owns the trial.
+    for _ in range(2):
+        assert _sample(clock, pacer).gap_ms == 1000
+        for _ in range(3):
+            control.confirmed(200, started_at=trial_start)
+        control.sample(clock.now)
+    assert control.limit == 3
+    assert _sample(clock, pacer).gap_ms == 500
+
+
+@pytest.mark.parametrize("method", ["pause", "manual", "outage"])
+async def test_engine_releases_probe_when_interrupted(method, store, tmp_path, monkeypatch):
+    monkeypatch.setattr("lllarge.engine.adaptive.memory_pressure", lambda: False)
+    backend = ICloudPhotosBackend(tmp_path / "fake")
+    clock = Clock()
+    backend._pacer = clock.pacer()
+    engine = TransferEngine(
+        store=store, backend=backend, settings=UserSettings(prevent_sleep=False), events=EventBus(),
+    )
+    try:
+        engine._adaptive = engine._new_adaptive(clock.now)
+        engine._upload_jobs.add("synthetic")
+        engine._measure_level()
+        for _ in range(6):
+            clock.sleep(10)
+            engine._adaptive.confirmed(100)
+            engine._adaptive.sample(clock.now)
+        assert engine._adaptive.limit == 3 and backend._pacer._parallel_probe
+        if method == "manual":
+            engine.update_settings(UserSettings(concurrency=2, prevent_sleep=False))
+        elif method == "pause":
+            engine._upload_jobs.clear()
+            engine._measure_level()
+            assert engine._adaptive.limit == 2
+        else:
+            engine.defer_requests(ServiceUnavailableError("synthetic", retry_after=45))
+            assert engine._adaptive.limit == 1
+        assert not backend._pacer._parallel_probe
+    finally:
+        await engine.shutdown()
+        await backend.close()
+
+
+def test_pace_trial_blocks_sender_probe_including_late_race():
+    clock = Clock()
+    pacer = clock.pacer()
+    _burst(clock, pacer)
+    before = pacer.upload_pace_since()
+    assert _sample(clock, pacer).gap_ms == 500
+    after = pacer.upload_pace_since()
+    assert after > before and not pacer.begin_upload_probe(after)
+    assert _sample(clock, pacer).gap_ms == 500
+    assert not pacer.begin_upload_probe(before)
+    assert pacer.begin_upload_probe(after)
+    assert not pacer.begin_upload_probe(after)
+    # A protective response always takes precedence over a speed experiment.
+    with pytest.raises(RateLimitError), pacer.request("reserve") as refused:
+        raise RateLimitError("synthetic", retry_after=90)
+    assert refused.gap_ms == 1000
+    pacer.end_upload_probe()
+    assert not pacer.begin_upload_probe(clock.now)
+    clock.sleep(91)
+    assert not pacer.begin_upload_probe(clock.now)
+
+
+@pytest.mark.parametrize("rate,expected", [(150, 2), (185, 3)])
+def test_parallel_probe_compares_last_three_minutes_only(monkeypatch, rate, expected):
+    monkeypatch.setattr("lllarge.engine.adaptive.memory_pressure", lambda: False)
+    clock = Clock()
+    pacer = clock.pacer()
+    control = AdaptiveLimit(0, hold_until=210, probes=pacer)
+    # Ignore the old spike. The 180 s reference is 166.67 bytes per ten seconds,
+    # despite only 100 bytes per sample over the latest minute.
+    for size in [10000] * 3 + [200] * 12 + [100] * 6:
+        clock.sleep(10)
+        control.confirmed(size)
+        control.sample(clock.now)
+    assert control.limit == 3
+    for _ in range(3):
+        clock.sleep(10)
+        control.confirmed(rate, started_at=210)
+        control.sample(clock.now)
+    assert control.limit == expected
+
+
 def test_waiting_requests_and_confirmations_speed_up_recovery():
     clock = Clock()
     pacer = clock.pacer()
-    for expected in (1000, 2000, 4000, 4000):
+    for expected in (500, 1000, 2000, 4000, 4000):
         assert _refused(clock, pacer).gap_ms == expected
     for before, after in ((4000, 2000), (2000, 1000), (1000, 500)):
         start = clock.now
@@ -93,7 +214,7 @@ def test_recovery_needs_fresh_confirmations_not_just_successful_http_calls():
     clock = Clock()
     pacer = clock.pacer()
     clock.sleep(2)
-    _refused(clock, pacer)
+    _burst(clock, pacer)
     assert _sample(clock, pacer, size=0).gap_ms == 1000
     # A late acknowledgement from before the outage cannot validate the new pace.
     pacer.confirmed(1000, 1)
@@ -108,7 +229,7 @@ def test_recovery_needs_fresh_confirmations_not_just_successful_http_calls():
 def test_no_early_probe_when_the_transfer_itself_is_slow():
     clock = Clock()
     pacer = clock.pacer()
-    _refused(clock, pacer)
+    _burst(clock, pacer)
     assert _sample(clock, pacer, spacing=3).gap_ms == 1000
     clock.sleep(20)
     with pacer.request("reserve") as ok:
@@ -119,7 +240,7 @@ def test_no_early_probe_when_the_transfer_itself_is_slow():
 def test_two_slow_windows_restore_previous_pace_and_hold_before_retrying():
     clock = Clock()
     pacer = clock.pacer()
-    _refused(clock, pacer)
+    _burst(clock, pacer)
     assert _sample(clock, pacer).gap_ms == 500
     assert _sample(clock, pacer, size=100).gap_ms == 500
     result = _sample(clock, pacer, size=100)
@@ -135,7 +256,7 @@ def test_two_slow_windows_restore_previous_pace_and_hold_before_retrying():
 def test_one_slow_window_does_not_reverse_a_successful_probe():
     clock = Clock()
     pacer = clock.pacer()
-    _refused(clock, pacer)
+    _burst(clock, pacer)
     assert _sample(clock, pacer).gap_ms == 500
     assert _sample(clock, pacer, size=100).gap_ms == 500
     assert _sample(clock, pacer).gap_ms == 500
@@ -145,7 +266,7 @@ def test_one_slow_window_does_not_reverse_a_successful_probe():
 def test_failed_probe_preserves_retry_after_and_prevents_immediate_regrowth():
     clock = Clock()
     pacer = clock.pacer()
-    _refused(clock, pacer)
+    _burst(clock, pacer)
     assert _sample(clock, pacer).gap_ms == 500
     with pytest.raises(ServiceUnavailableError), pacer.request("register") as error:
         raise ServiceUnavailableError("synthetic", retry_after=25)
@@ -167,11 +288,11 @@ def test_503_does_not_shorten_rate_limit_recovery(status):
     clock.sleep(30)
     _refused(clock, pacer)
     while clock.now < 260:
-        assert _sample(clock, pacer).gap_ms == 2000
+        assert _sample(clock, pacer).gap_ms == 1000
     clock.sleep(300 - clock.now)
     with pacer.request("reserve") as ok:
         ok.status = 200
-    assert ok.gap_ms == 1000
+    assert ok.gap_ms == 500
 
 
 def test_registration_gets_next_turn_without_starving_reservations():
@@ -232,7 +353,7 @@ def test_overlapping_control_failures_share_one_penalty_and_longest_deadline():
         with pytest.raises(ServiceUnavailableError), pacer.request("reserve") as second:
             raise ServiceUnavailableError("synthetic", retry_after=45)
         raise ServiceUnavailableError("synthetic", retry_after=5)
-    assert first.gap_ms == second.gap_ms == 1000
+    assert first.gap_ms == second.gap_ms == 500
     for stage in ("reserve", "register", "confirm", "upload"):
         with pytest.raises(RequestDeferred) as caught, pacer.request(stage):
             pytest.fail("Request started before Retry-After")
@@ -240,7 +361,20 @@ def test_overlapping_control_failures_share_one_penalty_and_longest_deadline():
     clock.sleep(45)
     with pacer.request("register") as response:
         response.status = 200
-    assert response.gap_ms == 1000
+    assert response.gap_ms == 500
+
+
+def test_overlapping_429_still_penalizes_an_isolated_503():
+    clock = Clock()
+    pacer = clock.pacer()
+    with pytest.raises(RateLimitError), pacer.request("register") as first:
+        with pytest.raises(ServiceUnavailableError), pacer.request("reserve") as second:
+            raise ServiceUnavailableError("synthetic", retry_after=45)
+        raise RateLimitError("synthetic", retry_after=5)
+    assert second.gap_ms == 500 and first.gap_ms == 1000
+    with pytest.raises(RequestDeferred) as caught, pacer.request("upload"):
+        pytest.fail("Must respect both deadlines")
+    assert caught.value.retry_after == 45
 
 
 def test_reservation_with_http_503_excludes_unknown_server_text():
@@ -330,7 +464,7 @@ def _api(pacer, handler):
         response.status_code = status
         if delay:
             response.headers["Retry-After"] = str(delay)
-        response._content = json.dumps(body).encode()
+        response._content = body if isinstance(body, bytes) else json.dumps(body).encode()
         return response
 
     service = {"url": "https://mock.icloud.com"}
@@ -338,6 +472,27 @@ def _api(pacer, handler):
         session=SimpleNamespace(post=post), params={}, pacer=pacer,
         webservices={"photosupload": service, "ckdatabasews": service},
     )
+
+
+@pytest.mark.parametrize("body,kind", [
+    (b"<html>secret</html>", "non_json"),
+    ({"serverErrorCode": "private"}, "object"),
+    ([], "unexpected"),
+    ([{"response": {"status": 503}}], "missing"),
+    ([{"cplAsset": "secret"}], "partial"),
+    ([{"cplAsset": "secret", "cplMaster": "secret"}], "invalid"),
+    ([{"cplAsset": "secret", "cplMaster": "private"}], "pair"),
+])
+def test_503_diagnostics_never_record_raw_registration_data(body, kind):
+    events = []
+    pacer = Clock().pacer(observe=lambda *args: events.append(args))
+    api = _api(pacer, lambda step, options: (503, body, 17))
+    with pytest.raises(ServiceUnavailableError) as caught:
+        api._post("https://mock.icloud.com/putAsset", stage="register")
+    assert caught.value.retry_after == 17
+    assert events[0][2].registration_hint == kind
+    assert bool(getattr(caught.value, "receipt_hint", None)) == (kind == "pair")
+    assert "secret" not in str(events) and "private" not in str(events)
 
 
 def _upload(step, options):
@@ -401,10 +556,11 @@ async def test_request_diagnostic_reaches_journal_without_raw_reply(
         assert groups["register"]["body_503"] == int(wire == 200)
         assert groups["reserve"]["successes"] == 1 and not groups["register"]["successes"]
         event = snap["items"][0]
+        assert snap["registration_503"]["pair"] == 1
         assert "putAsset" in event["message"]
         assert "Интервал при старте · 500 мс" in event["detail"]
         for value in (f"HTTP {wire}", code or "response.status 503", "Retry-After 5 с",
-                      "retryAfter в ответе 25 с", "1000 мс"):
+                      "retryAfter в ответе 25 с", "Интервал сохранён"):
             assert value in event["detail"]
         reloaded = Journal(app_paths, store, demo=True, recovered=0)
         assert event in reloaded.snapshot()["items"]
@@ -539,7 +695,7 @@ async def test_pacing_changes_in_journal_are_automatic(store, tmp_path, app_path
         events=EventBus(observer=journal.observe),
     )
     try:
-        _refused(clock, backend._pacer)
+        _burst(clock, backend._pacer)
         _sample(clock, backend._pacer)
         snap = journal.snapshot()
         assert snap["photosupload_gap_ms"] == 500

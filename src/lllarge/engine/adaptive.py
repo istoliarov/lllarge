@@ -6,6 +6,8 @@ import threading
 from collections import deque
 from collections.abc import Callable
 
+from lllarge.backends.base import UploadProbeBackend
+
 MIN_PARALLEL = 2
 MAX_PARALLEL = 6  # Local safety ceiling, not an Apple API quota.
 WINDOW = 10.0
@@ -15,6 +17,7 @@ GROWTH_FACTOR = 1.08
 RECOVERY_STEP = 60.0
 TRIAL_SECONDS = 30.0
 MIN_SUCCESSES = 6
+REFERENCE_SECONDS = 180.0
 
 
 def memory_pressure() -> bool:
@@ -40,6 +43,7 @@ class AdaptiveLimit:
     def __init__(
         self, now: float, on_decrease: Callable[[str, int, int, int | None], None] | None = None,
         *, cautious_until: float = 0.0, hold_until: float = 0.0,
+        probes: UploadProbeBackend | None = None,
     ):
         self.limit = MIN_PARALLEL
         self._on_decrease = on_decrease
@@ -57,7 +61,9 @@ class AdaptiveLimit:
         self._confirmed_bytes = 0
         self._growth_windows = 0
         self._successes = 0
-        self._recent: deque[tuple[float, int, int]] = deque(maxlen=6)
+        self._probes = probes
+        # Monotonic sample start, verified payload, verified component count.
+        self._recent: deque[tuple[float, int, int]] = deque(maxlen=int(REFERENCE_SECONDS / WINDOW))
         self._trial_rate = 0.0
         self._trial_start = 0.0
         self._trial_fresh = 0
@@ -70,10 +76,36 @@ class AdaptiveLimit:
             if self._trial_rate and (started_at is None or started_at >= self._trial_start):
                 self._trial_fresh += 1
 
+    def cancel_trial(self) -> None:
+        """An interrupted trial has no evidence for keeping its extra sender."""
+        if self._trial_rate:
+            self.limit -= 1
+        self._reset_trial()
+
     def _reset_trial(self) -> None:
+        if self._trial_rate and self._probes:
+            self._probes.end_upload_probe()
         self._recent.clear()
         self._trial_rate = 0.0
         self._trial_fresh = 0
+
+    def _window_rate(self, now: float) -> float:
+        return sum(v for _, v, _ in self._recent) / (now - self._recent[0][0])
+
+    def _begin_trial(self, now: float) -> None:
+        since = self._recent[0][0]
+        if now - since < TRIAL_SECONDS:
+            return
+        if self._probes and not self._probes.begin_upload_probe(since):
+            return
+        self._trial_rate = self._window_rate(now)
+        self._recent.clear()
+        self._trial_start = now
+        self._baseline = self.rate = 0.0
+        self._weak_window = False
+        self._growth_windows = 0
+        self.limit += 1
+        self._next_growth = now + RECOVERY_STEP
 
     def record(self, delta: int) -> None:
         # Backend callbacks may run in several HTTP threads.
@@ -124,41 +156,38 @@ class AdaptiveLimit:
         self._take(now)
 
     def _steady_trial(self, now: float, capped: bool) -> bool:
-        """Try a third slot even when two slots deliver a steady, flat rate."""
+        """Evaluate a trial or try a third slot at a steady two-sender rate."""
         if self._trial_rate:
             elapsed = now - self._trial_start
             if elapsed < TRIAL_SECONDS and not capped:
                 return True
-            rate = sum(volume for _, volume, _ in self._recent) / elapsed
+            rate = self._window_rate(now)
             if (capped or not self._trial_fresh or sum(n for _, _, n in self._recent) < 3
                     or rate < self._trial_rate * GROWTH_FACTOR):
-                self._lower(MIN_PARALLEL, "trial")
+                self._lower(self.limit - 1, "trial")
                 self._probe_after = now + RECOVERY_STEP
             self.rate = rate
             self._reset_trial()
             return True
-        if self.limit != MIN_PARALLEL or capped or now < self._probe_after:
+        if capped or now < self._probe_after:
             self._recent.clear()
+            return False
+        if self.limit != MIN_PARALLEL:
             return False
         recovering = now < self.cautious_until
         if now < self.hold_until or (recovering and now < self._next_growth):
             return True
         # In normal operation the trend detector already handles rapid growth.
         # A single spike surrounded by quieter samples is not a flat baseline.
-        rates = [volume / duration for duration, volume, n in self._recent if n]
+        # Require recent successes even when a longer reference is available.
+        samples = list(self._recent)[-6:]
+        ends = [start for start, _, _ in samples[1:]] + [now]
+        rates = [v / (end - start) for (start, v, n), end in zip(samples, ends, strict=True) if n]
         if not recovering and rates and max(rates) > 2 * min(rates):
             return False
-        elapsed = sum(duration for duration, _, _ in self._recent)
-        if (elapsed >= TRIAL_SECONDS and sum(n for _, _, n in self._recent) >= MIN_SUCCESSES
+        if (sum(n for _, _, n in samples) >= MIN_SUCCESSES
                 and len(rates) >= 3 and self._recent[-1][2]):
-            self._trial_rate = sum(volume for _, volume, _ in self._recent) / elapsed
-            self._recent.clear()
-            self._trial_start = now
-            self._baseline = self.rate = 0.0
-            self._weak_window = False
-            self._growth_windows = 0
-            self.limit += 1
-            self._next_growth = now + RECOVERY_STEP
+            self._begin_trial(now)
             return True
         return recovering
 
@@ -177,7 +206,7 @@ class AdaptiveLimit:
         if elapsed < WINDOW:
             return
         rate = self._confirmed_bytes / elapsed
-        self._recent.append((elapsed, self._confirmed_bytes, self._successes))
+        self._recent.append((self._start, self._confirmed_bytes, self._successes))
         wire_rate = self._take(now) / elapsed
         if memory_pressure():
             self._lower(MIN_PARALLEL, "memory")
@@ -187,10 +216,24 @@ class AdaptiveLimit:
             self._reset_trial()
             return
         capped = bool(speed_mib and wire_rate >= speed_mib * 1024**2 * 0.92)
+        if upload and not self._trial_rate:
+            since = now - REFERENCE_SECONDS
+            if self._probes:
+                since = max(since, self._probes.upload_pace_since())
+            while self._recent and self._recent[0][0] < since:
+                self._recent.popleft()
+            if not self._recent:
+                self._growth_windows = 0
+                self._weak_window = False
+                self.rate = 0.0
+                return
         if upload and self._steady_trial(now, capped):
             return
         if not upload:
-            self._reset_trial()
+            self.cancel_trial()
+        elif self._probes and self._recent:
+            # Compare sustained rates rather than adjacent ten-second spikes.
+            rate = self._window_rate(now) if rate else 0.0
         if not rate:
             # A long video may span many samples. Raw progress cannot justify growth.
             self._growth_windows = 0
@@ -225,6 +268,10 @@ class AdaptiveLimit:
             self._growth_windows = 0
         if self._growth_windows >= 2 and self.limit < MAX_PARALLEL:
             self._growth_windows = 0
+            if upload and self._probes:
+                self._begin_trial(now)
+                return
             self._baseline = rate
+            self._recent.clear()
             self.limit += 1
             self._next_growth = now + RECOVERY_STEP

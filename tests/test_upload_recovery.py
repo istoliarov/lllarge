@@ -163,8 +163,11 @@ async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store
     stats = journal.snapshot()
     assert stats["retried_bytes"] == 0
     assert stats["registration_checks"] == {
+        "scheduled": int(case != "no_ids"),
         "verified": int(matched), "unresolved": int(not matched and case != "no_ids"),
     }
+    assert stats["registration_503"]["pair" if case != "no_ids" else "missing"] == 1
+    assert sum(stats["registration_503"].values()) == 1
     assert "example.mov" not in json.dumps(stats)
 
 

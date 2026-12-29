@@ -206,6 +206,15 @@ class ICloudPhotosBackend:
         self._asset_cache: OrderedDict[str, Any] = OrderedDict()
         self._cache_lock = Lock()
 
+    def upload_pace_since(self) -> float:
+        return self._pacer.upload_pace_since()
+
+    def begin_upload_probe(self, since: float) -> bool:
+        return self._pacer.begin_upload_probe(since)
+
+    def end_upload_probe(self) -> None:
+        self._pacer.end_upload_probe()
+
     def record_confirmed_upload(self, size: int, started_at: float) -> None:
         self._pacer.confirmed(size, started_at)
 

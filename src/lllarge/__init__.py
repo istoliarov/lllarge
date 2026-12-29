@@ -1,3 +1,3 @@
 """lllarge — resilient cross-platform bulk transfer utility for iCloud Photos."""
 
-__version__ = "0.15.6"
+__version__ = "0.15.7"

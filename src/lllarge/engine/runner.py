@@ -27,6 +27,7 @@ from lllarge.backends.base import (
     RegistrationCheckBackend,
     RequestOutcome,
     UploadFeedbackBackend,
+    UploadProbeBackend,
     UploadReceipt,
     UploadResult,
 )
@@ -186,6 +187,7 @@ class TransferEngine:
         wall = time.time()
         control = AdaptiveLimit(
             now, self._report_decrease,
+            probes=self.backend if isinstance(self.backend, UploadProbeBackend) else None,
             cautious_until=now + max(0, min(RECOVERY_WINDOW, last + RECOVERY_WINDOW - wall)),
             hold_until=now + max(0, min(HOLD_SECONDS, until - wall)),
         )
@@ -210,6 +212,8 @@ class TransferEngine:
         auto = self.settings.concurrency == "auto"
         level = (auto, self._effective_limit()) if self._upload_jobs else None
         if level != self._measured_level:
+            if level is None:
+                self._adaptive.cancel_trial()
             self._measured_level = level
             self.events.publish("transfer_level", {
                 "auto": auto, "limit": level[1] if level else 0,
@@ -235,6 +239,7 @@ class TransferEngine:
             "body_after": outcome.body_after, "service": outcome.service,
             "starts": outcome.starts, "gap_ms": outcome.gap_ms,
             "start_gap_ms": outcome.start_gap_ms,
+            "registration_hint": outcome.registration_hint,
             "pace_change": outcome.pace_change, "confirmed_bps": outcome.confirmed_bps,
             "item_id": self._item.get(), "windows": outcome.windows,
         })
@@ -244,6 +249,7 @@ class TransferEngine:
         self.settings = settings
         if changed:
             self.events.publish("transfer_mode", {"mode": settings.concurrency})
+            self._adaptive.cancel_trial()
             self._adaptive = self._new_adaptive(time.monotonic())
             self._measure_level()
             self._capacity_changed.set()
@@ -858,6 +864,7 @@ class TransferEngine:
                             timespec="milliseconds"
                         ),
                     )
+                    self.events.publish("registration_cache", {"action": "scheduled"})
                 else:
                     self.store.update_item_status(item.id, "verifying", error_code=reason)
                 self.events.publish("network_offline", {

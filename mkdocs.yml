@@ -105,3 +105,4 @@ nav:
           - ADR-0021 Повторы и интервалы photosupload: adr/0021-retries-and-pacing.md
           - ADR-0022 Восстановление после 503: adr/0022-upload-recovery.md
           - ADR-0023 Проба третьей передачи: adr/0023-upload-trial.md
+          - ADR-0024 Согласование числа передач и интервала: adr/0024-coordinated-upload.md

@@ -24,6 +24,7 @@ CONTROL_MAX_GAP = 4.0
 CONTROL_MEMORY = 300.0
 PROBE_WINDOW = 20.0
 RECOVERY_WINDOW = 60.0
+OUTAGE_WINDOW = 60.0
 MIN_SPEED_RATIO = 0.8
 
 
@@ -33,6 +34,8 @@ class _UploadPace:
     def __init__(self) -> None:
         self.gap = CONTROL_GAP
         self._hold_until = 0.0
+        self._last_503: float | None = None
+        self._penalized = False
         self._baseline = 0.0
         self._weak = False
         self._last_start = 0.0
@@ -60,11 +63,18 @@ class _UploadPace:
             self._bytes += size
 
     def throttle(self, now: float, status: int, new_outage: bool) -> None:
+        # One penalty per incident, even if a 429 follows an overlapping 503.
+        # An isolated 503 still stops admissions, but is weak evidence about pace.
+        repeated = self._last_503 is not None and now - self._last_503 <= OUTAGE_WINDOW
         if new_outage:
+            self._penalized = False
+            self._last_503 = now if status == 503 else None
+        if not self._penalized and (status != 503 or (new_outage and repeated)):
             self.gap = min(CONTROL_MAX_GAP, self.gap * 2)
+            self._penalized = True
         if status in (421, 429):
             self._hold_until = max(self._hold_until, now + CONTROL_MEMORY)
-        elif self._baseline:
+        elif self._baseline and new_outage and repeated:
             # A refusal during a faster trial is a reason to let the old pace settle.
             self._hold_until = max(self._hold_until, now + RECOVERY_WINDOW)
         self._baseline = 0.0
@@ -133,12 +143,34 @@ class RequestPacer:
         self._gap = INITIAL_GAP
         self._successes = 0
         self._pace = _UploadPace()
+        self._parallel_probe = False
         self._control_next = 0.0
         self._last_control_start = 0.0
         self._last_control_stage = ""
         self._queue: deque[tuple[object, str]] = deque()
         self._busy: set[str] = set()
         self._starts: dict[str, deque[float]] = {}
+
+    def upload_pace_since(self) -> float:
+        with self._lock:
+            return self._pace._changed
+
+    def begin_upload_probe(self, since: float) -> bool:
+        # The check and reservation share the HTTP feedback lock. A late reply
+        # cannot speed up the transport between deciding and adding a sender.
+        with self._lock:
+            now = self._clock()
+            if (self._parallel_probe or self.remaining() > 0 or now < self._blocked_until
+                    or self._pace._changed > since or self._pace._baseline
+                    or now < self._pace._hold_until):
+                return False
+            self._parallel_probe = True
+            return True
+
+    def end_upload_probe(self) -> None:
+        with self._lock:
+            self._parallel_probe = False
+            self._pace._reset_sample(self._clock())
 
     def confirmed(self, size: int, started_at: float) -> None:
         with self._lock:
@@ -224,7 +256,7 @@ class RequestPacer:
                 if outcome.status in THROTTLED:
                     self._pace.throttle(end, outcome.status, start >= self._blocked_until)
                     self._control_next = max(self._control_next, end + self._pace.gap)
-                elif start >= self._blocked_until:
+                elif not self._parallel_probe and start >= self._blocked_until:
                     self._pace.feedback(start, end, outcome)
                     if outcome.pace_change:
                         self._control_next = self._last_control_start + self._pace.gap

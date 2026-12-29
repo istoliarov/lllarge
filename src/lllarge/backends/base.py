@@ -54,6 +54,7 @@ class RequestOutcome:
     gap_ms: int = 0
     pace_change: str = ""
     confirmed_bps: int = 0
+    registration_hint: str = ""
     deferred: bool = False
 
 
@@ -95,6 +96,23 @@ class RegistrationCheckBackend(Protocol):
     async def check_registration(
         self, filename: str, size: int, sha256: str, *, can_poll: Callable[[], bool],
     ) -> str | None: ...
+
+
+@runtime_checkable
+class UploadProbeBackend(Protocol):
+    """Coordinate an experimental sender increase with request pacing."""
+
+    def upload_pace_since(self) -> float:
+        """Monotonic start of the current pacing sample."""
+        ...
+
+    def begin_upload_probe(self, since: float) -> bool:
+        """Reserve a stable pace only if it held throughout the reference sample."""
+        ...
+
+    def end_upload_probe(self) -> None:
+        """Release the reservation and collect fresh pacing samples."""
+        ...
 
 
 @runtime_checkable

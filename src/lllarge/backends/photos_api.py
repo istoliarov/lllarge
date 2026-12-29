@@ -52,6 +52,20 @@ def _receipt(item: dict) -> UploadReceipt | None:
     return UploadReceipt(master, asset)
 
 
+def _hint_kind(body: Any) -> str:
+    """Describe why a 503 can or cannot support an exact lookup. No provider text."""
+    if isinstance(body, dict):
+        return "object"
+    if not isinstance(body, list) or len(body) != 1 or not isinstance(body[0], dict):
+        return "unexpected"
+    item = body[0]
+    if "cplMaster" not in item and "cplAsset" not in item:
+        return "missing"
+    if "cplMaster" not in item or "cplAsset" not in item:
+        return "partial"
+    return "pair" if _receipt(item) else "invalid"
+
+
 def _registration(result: Any, *, http_status: int = 200, delay: float = 0.0) -> UploadReceipt:
     if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], dict):
         check_status(http_status, delay or None)
@@ -154,6 +168,8 @@ class PhotosAPI(PhotosCatalog):
             try:
                 body = response.json()
             except ValueError:
+                if stage == "register" and response.status_code == 503:
+                    outcome.registration_hint = "non_json"
                 check_status(response.status_code, delay or None)
                 raise TransientNetworkError("Invalid iCloud response") from None
             record = body[0] if stage == "register" and isinstance(body, list) and body else body
@@ -173,6 +189,8 @@ class PhotosAPI(PhotosCatalog):
                 check_status(response.status_code, delay or None)
                 value = _object(body)
             except TransientNetworkError as exc:
+                if stage == "register" and exc.http_status == 503:
+                    outcome.registration_hint = _hint_kind(body)
                 if exc.http_status in THROTTLED and delay > (exc.retry_after or 0):
                     exc.retry_after = delay
                 raise

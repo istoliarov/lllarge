@@ -1900,6 +1900,7 @@
               <p id="log-reasons" hidden></p>
               <p id="log-confirmations" hidden></p>
               <p id="log-checks" hidden></p>
+              <p id="log-registration-503" hidden></p>
             </div>
             <div id="log-limits" hidden>
               <h3 class="m3-card-title">Загрузка по числу передач</h3>
@@ -3793,9 +3794,18 @@ function renderUploadDiagnostics(data) {
     .map(([key, label]) => label + " " + reasons[key]);
   line("log-reasons", parts.length ? "Причины сверки · " + parts.join(" · ") : "");
   const checks = data.registration_checks || {};
-  line("log-checks", checks.verified || checks.unresolved
-    ? "Проверка регистрации после 503 · Подтверждено " + checks.verified
+  line("log-checks", checks.scheduled || checks.verified || checks.unresolved
+    ? "Адресная проверка после 503 · Назначено " + (checks.scheduled || 0)
+      + " · Подтверждено " + checks.verified
       + " · Отложено до сверки " + checks.unresolved : "");
+  const replies = data.registration_503 || {};
+  const kinds = {pair:"Есть оба ID", missing:"Нет ID", partial:"Только один ID",
+                 invalid:"Некорректные ID", object:"Объект вместо списка",
+                 non_json:"Ответ без JSON", unexpected:"Другой формат"};
+  const summary503 = Object.entries(kinds).filter(([key]) => replies[key])
+    .map(([key, label]) => label + " " + replies[key]);
+  line("log-registration-503", summary503.length
+    ? "Регистрация с кодом 503 · " + summary503.join(" · ") : "");
   const a = data.confirmation_attempts || {};
   const times = ms => (ms / 1000).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " с";
   const summary = [];

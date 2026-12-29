@@ -271,19 +271,24 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
         assert.ok(ui("log-intervals").hidden && ui("log-pending").hidden);
         assert.ok(ui("log-throughput").hidden);
         controls["log-checks"] = {};
+        controls["log-registration-503"] = {};
         for (const id of ["log-backlog","log-reasons","log-confirmations"]) controls[id] = {};
         renderUploadDiagnostics({pending_previous:{verification:2},pending_since_start:{confirmation:1},
-          registration_checks:{verified:2,unresolved:1},
+          registration_checks:{scheduled:3,verified:2,unresolved:1},
+          registration_503:{pair:3,missing:2,non_json:4,secret:1},
           verification_reasons:{timeout:1,conflict:1},retried_bytes:15,confirmation_attempts:{
             confirmed:3,timeout:1,deferred:2,failed:0,mean_ms:1500,max_ms:2000}});
         assert.match(ui("log-backlog").textContent, /при запуске 2 · Добавились за сеанс 1/);
         assert.match(ui("log-reasons").textContent, /подтверждения 1 · конфликт 409 1/);
         assert.match(ui("log-checks").textContent, /Подтверждено 2 · Отложено до сверки 1/);
+        assert.equal(ui("log-registration-503").textContent,
+                     "Регистрация с кодом 503 · Есть оба ID 3 · Нет ID 2 · Ответ без JSON 4");
         assert.match(ui("log-confirmations").textContent, /В среднем 1,5 с · Максимум 2 с/);
         assert.match(ui("log-confirmations").textContent, /Таймаутов 1 .*Повторно передано 15 Б/);
         renderUploadDiagnostics({});
         assert.ok(ui("log-backlog").hidden && ui("log-reasons").hidden);
         assert.ok(ui("log-confirmations").hidden);
+        assert.ok(ui("log-registration-503").hidden && ui("log-checks").hidden);
         assert.equal(rows.length,0);
     """
     subprocess.run([node, "-"], input=script.encode("utf-8"), timeout=10, check=True)

@@ -45,7 +45,7 @@ _START = "Версия {}.{}.{} · SQLite с WAL и SHM при запуске {:
 _PLAN = "Найдено {} · К копированию {} ({:,} Б) · Пар Live Photos {} · Макс. размер {:,} Б"
 _JOB = "Скопировано {} из {} ({:,} Б) · Пропущено {} · Ошибок {}"
 _AUTO_REASONS = {
-    "trial": ("info", "Проба третьей передачи не подтвердила прирост полезной скорости на 8%"),
+    "trial": ("info", "Проба дополнительной передачи не подтвердила прирост скорости на 8%"),
     "plateau": ("info", "Дополнительная передача не дала прироста 8% за два замера подряд"),
     "slow": ("info", "Общая скорость ниже прежней более чем на 30% два замера подряд"),
     "memory": ("warning", "Мало свободной оперативной памяти"),
@@ -240,7 +240,10 @@ def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
     if len(counts) == 14 and counts[13]:
         fields.append(f"Интервал при старте · {counts[13]} мс")
     if gap:
-        fields.append(f"Новый интервал · {gap} мс")
+        if len(counts) == 14 and gap == counts[13]:
+            fields.append("Интервал сохранён")
+        else:
+            fields.append(f"Новый интервал · {gap} мс")
     return message, " · ".join(fields)
 
 
@@ -286,7 +289,10 @@ class Journal:
         self._last_gap_ms: int | None = None
         self._speeds: dict[int, _Throughput] = {}
         self._gap_active: _Throughput | None = None
-        self._checks = dict.fromkeys(("verified", "unresolved"), 0)
+        self._checks = dict.fromkeys(("scheduled", "verified", "unresolved"), 0)
+        self._registration_503 = dict.fromkeys((
+            "pair", "missing", "partial", "invalid", "object", "non_json", "unexpected",
+        ), 0)
         self._levels: dict[tuple[bool, int], _LevelStats] = {}
         self._active: _LevelStats | None = None
         self._receipts = dict.fromkeys(("saved", "restored", "expired", "evicted"), 0)
@@ -377,6 +383,7 @@ class Journal:
             return {
                 "registration_cache": dict(self._receipts),
                 "registration_checks": dict(self._checks),
+                "registration_503": dict(self._registration_503),
                 "confirmation_attempts": {
                     **self._confirmations,
                     "mean_ms": round(
@@ -585,6 +592,11 @@ class Journal:
                         return
                     self._windows[service] = tuple(map(max, self._windows[service], windows))
                     status = data.get("status") or data.get("http_status")
+                    if stage == "register" and status == 503:
+                        hint = data.get("registration_hint")
+                        if type(hint) is not str or hint not in self._registration_503:
+                            hint = "unexpected"
+                        self._registration_503[hint] += 1
                     if status not in (421, 429, 503) and data.get("response_status") == 409:
                         status = 409
                     if status == 503 and self._outage is None:
