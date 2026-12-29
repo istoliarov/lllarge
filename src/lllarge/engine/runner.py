@@ -13,6 +13,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,7 @@ from lllarge.backends.base import (
     ManagedUploadBackend,
     RegisteredUploadBackend,
     RequestOutcome,
+    UploadFeedbackBackend,
     UploadReceipt,
     UploadResult,
 )
@@ -34,6 +36,7 @@ from lllarge.engine.events import EventBus
 from lllarge.engine.progress import TransferProgress
 from lllarge.errors import (
     AuthExpiredError,
+    ConfirmationTimeout,
     LLLargeError,
     PermanentAssetError,
     RateLimitError,
@@ -171,6 +174,8 @@ class TransferEngine:
         self._upload_jobs: set[str] = set()
         self._measured_level: tuple[bool, int] | None = None
         self._confirming: dict[int, str] = {}
+        # Only unfinished attempts need a byte history. No file contents or names.
+        self._sent_ranges: dict[str, dict[int, tuple[int, int]]] = {}
         self._capacity_changed = asyncio.Event()
         if isinstance(self.backend, ManagedUploadBackend):
             self.backend.configure_requests(self.service_wait, self._observe_request)
@@ -229,6 +234,7 @@ class TransferEngine:
             "body_after": outcome.body_after, "service": outcome.service,
             "starts": outcome.starts, "gap_ms": outcome.gap_ms,
             "start_gap_ms": outcome.start_gap_ms,
+            "pace_change": outcome.pace_change, "confirmed_bps": outcome.confirmed_bps,
             "item_id": self._item.get(), "windows": outcome.windows,
         })
 
@@ -293,6 +299,7 @@ class TransferEngine:
         self._stop_flags.pop(job_id, None)
         self._cancel_flags.pop(job_id, None)
         self._runtime_stats.pop(job_id, None)
+        self._sent_ranges.pop(job_id, None)
         self.events.publish("job_closed", {"job_id": job_id})
 
     def service_wait(self) -> float:
@@ -651,6 +658,7 @@ class TransferEngine:
                 await asyncio.gather(*active_tasks, return_exceptions=True)
 
             if worker_failed:
+                self._runtime_stats[job_id]["worker_failed"] = True
                 self.store.recover_interrupted_jobs(job_id)
             if self._cancel_flags.get(job_id):
                 self.store.update_job_status(job_id, "cancelled")
@@ -688,6 +696,11 @@ class TransferEngine:
         t0 = time.monotonic()
         attempt_no = item.retry_count + 1
         bytes_done_ref = [0]
+        # A retry may be the first actual send (e.g. a failed URL reservation).
+        # Track only progress callbacks, not the final size of a resumed download.
+        sent = self._sent_ranges.setdefault(job_id, {})
+        span: tuple[int, int] | None = None
+        completed = False
 
         stats = self._runtime_stats[job_id]
         progress = self._progress[job_id]
@@ -696,11 +709,13 @@ class TransferEngine:
         last_done = -1
 
         def _on_progress(done: int, total: int, *, offset: int = 0) -> None:
-            nonlocal last_report, last_done
+            nonlocal last_report, last_done, span
             now = time.monotonic()
             delta = progress.update(item.id, done, total, offset, now)
             if self.settings.concurrency == "auto":
                 self._adaptive.record(delta)
+            if delta:
+                span = (span[0] if span else done - delta, done)
             bytes_done_ref[0] += delta
             # Keep byte accounting exact but avoid one cross-thread SSE call per chunk.
             if done == last_done or (done != total and now - last_report < 0.2):
@@ -742,6 +757,7 @@ class TransferEngine:
                 bytes_done_ref[0] = written
                 self.store.update_item_status(item.id, "completed", clear_error=True)
 
+            completed = True
             self.store.record_attempt(
                 item_id=item.id,
                 attempt_no=attempt_no,
@@ -756,6 +772,13 @@ class TransferEngine:
                 self._unavailable_streak = 0
                 self.events.publish("network_online", {"job_id": job_id})
             stats.update(network_state="online", retry_in_sec=0, http_status=None)
+            # Count each freshly sent component once, after verification. A restored
+            # receipt or a read-only reconciliation contributes no new payload.
+            if (direction == "upload" and bytes_done_ref[0]
+                    and isinstance(self.backend, UploadFeedbackBackend)):
+                # A tuning failure must never cause a completed write to be replayed.
+                with suppress(Exception):
+                    self.backend.record_confirmed_upload(bytes_done_ref[0], t0)
             if still_confirmed:
                 self._measure_level()
                 return
@@ -818,7 +841,8 @@ class TransferEngine:
                 detail=fmt.technical_detail,
             )
             if self.audit and exc.upload_uncertain and item.id not in self._confirming:
-                self.store.update_item_status(item.id, "verifying", error_code=fmt.code)
+                reason = "ServiceUnavailableError" if fmt.http_status == 503 else fmt.code
+                self.store.update_item_status(item.id, "verifying", error_code=reason)
                 self.events.publish("network_offline", {
                     "job_id": job_id, "item_id": item.id, "http_status": fmt.http_status,
                     "retry_in_sec": round(delay, 1), "message": fmt.user_message,
@@ -886,7 +910,10 @@ class TransferEngine:
                 detail=fmt.technical_detail,
             )
             if self.audit and getattr(exc, "upload_uncertain", False):
-                self.store.update_item_status(item.id, "verifying", error_code=fmt.code)
+                reason = "ConfirmationTimeout" if isinstance(exc, ConfirmationTimeout) else fmt.code
+                if fmt.http_status == 409:
+                    reason = "UploadConflict"
+                self.store.update_item_status(item.id, "verifying", error_code=reason)
                 self.events.publish("audit_pending", {
                     "item_id": item.id, "http_status": fmt.http_status,
                 })
@@ -910,9 +937,19 @@ class TransferEngine:
                 },
             )
         finally:
-            repeated = item.retry_count or item.last_error_code == "RegistrationDeferred"
-            if repeated and bytes_done_ref[0]:
-                self.events.publish("retry_bytes", {"bytes": bytes_done_ref[0]})
+            if span:
+                start, end = span
+                if item.id in sent:
+                    prev_start, prev_end = sent[item.id]
+                    repeated = min(prev_end, end) - max(prev_start, start)
+                    if repeated > 0:
+                        self.events.publish("retry_bytes", {"bytes": repeated})
+                    start, end = min(prev_start, start), max(prev_end, end)
+                if not completed:
+                    sent[item.id] = (start, end)
+            if completed:
+                # A confirmed Live Photo still and its video are distinct transfers.
+                sent.pop(item.id, None)
 
     async def _execute_upload(self, item: ItemRecord, on_progress: Any) -> UploadResult | None:
         """Issue one registered component. None means the confirmed still yielded to the MOV."""
@@ -978,7 +1015,21 @@ class TransferEngine:
             if not can_send():
                 raise ConfirmationDeferred
             assert isinstance(self.backend, RegisteredUploadBackend)
-            result = await self.backend.confirm_upload(result, size, can_poll=can_send)
+            started = time.monotonic()
+            outcome = "failed"
+            try:
+                result = await self.backend.confirm_upload(result, size, can_poll=can_send)
+                outcome = "confirmed"
+            except (ConfirmationDeferred, RequestDeferred):
+                outcome = "deferred"
+                raise
+            except ConfirmationTimeout:
+                outcome = "timeout"
+                raise
+            finally:
+                self.events.publish("confirmation_result", {
+                    "outcome": outcome, "seconds": time.monotonic() - started,
+                })
         self._check_upload_sources(snapshots)
         expected = sources[0][1]
         if (

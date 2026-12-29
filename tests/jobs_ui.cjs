@@ -151,17 +151,26 @@ async function test() {
   await context.refreshJobs();
   Object.assign(upload.runtime, {auto_concurrency: true, transfer_limit: 3});
   context.renderSelectedJob();
-  assert.match(element("jd-remaining").textContent, /Авто до 3/);
+  assert.ok(!html.includes("jd-remaining"));
+  assert.ok(!html.includes("jd-offline-banner"));
+  const dot = element("jd-health");
+  const checkHealth = (state, label) => {
+    assert.equal(dot.hidden, false);
+    assert.equal(dot["data-state"], state);
+    assert.match(dot["aria-label"], label);
+  };
+  checkHealth("ok", /штатно/);
+  assert.equal(element("jd-meta").textContent, "Загрузка");
   upload.runtime.auto_concurrency = false;
   context.renderSelectedJob();
   assert.equal(element("jobs-list").hidden, true);
   assert.equal(element("jd-title").textContent, "Лето → iCloud");
   assert.equal(element("jd-percent").textContent, "60%");
-  assert.equal(element("jd-remaining").textContent, "Осталось 96");
+  assert.equal(element("jd-prog-left").textContent, "144 из 240 файлов");
   context.updateRuntime({job_id:upload.id, runtime:{
     transfer_limit:2, auto_concurrency:true, auto_hold_sec:881
   }});
-  assert.match(element("jd-remaining").textContent, /Ограничение ещё 15 мин/);
+  assert.equal(element("jd-meta").textContent, "Загрузка");
   assert.equal(element("jd-eta-text").textContent, "Оцениваем время до завершения…");
   assert.equal(reads, 0);
 
@@ -179,8 +188,7 @@ async function test() {
   assert.equal(b.children[2].textContent, "2,0 КиБ/с");
   assert.equal(a.children[3].firstElementChild.style.width, "25%");
   assert.equal(b.children[3].firstElementChild.style.width, "80%");
-  assert.equal(element("jd-meta").textContent, "Загрузка · Сейчас 1,5 МиБ/с · В среднем 3,0 КиБ/с");
-  assert.match(element("jd-meta").title, /5 секунд/);
+  assert.equal(element("jd-meta").textContent, "Загрузка · В среднем 3,0 КиБ/с");
   assert.equal(element("jd-percent").textContent, "60%");
   context.updateRuntime({job_id:"other", runtime:{transfers:[]}});
   assert.equal(host.children.length, 2);
@@ -191,32 +199,64 @@ async function test() {
   update({transfers:[second], awaiting_confirmation:2, speed_bps:0, average_bps:3072});
   assert.equal(host.children[0], b);
   assert.equal(b.children[2].textContent, "2,0 КиБ/с");
-  assert.equal(element("jd-meta").textContent, "Загрузка · Ждём подтверждения iCloud · 2 · Сейчас 0 Б/с · В среднем 3,0 КиБ/с");
+  assert.equal(element("jd-meta").textContent, "Загрузка · В среднем 3,0 КиБ/с");
   update({transfers:[], awaiting_confirmation:3, current_file:"previous.mov"});
+  checkHealth("ok", /Ждём подтверждения/);
   assert.ok(host.hidden && !host.children.length);
   assert.ok(element("jd-activity-text").hidden);
-  assert.equal(element("jd-meta").textContent, "Ждём подтверждения iCloud · 3");
+  assert.equal(element("jd-meta").textContent, "Загрузка");
   assert.equal(element("jd-percent").textContent, "60%");
   context.renderRuntime({...upload, total_items:1, skipped_items:0, completed_items:0,
     runtime:{transfers:[], awaiting_confirmation:1}});
   assert.equal(element("jd-percent").textContent, "99%");
   context.renderSelectedJob();
   assert.equal(element("jd-percent").textContent, "60%");
-  assert.equal(element("jd-meta").textContent, "Ждём подтверждения iCloud · 3");
+  assert.equal(element("jd-meta").textContent, "Загрузка");
   update({transfers:[], network_state:"server_wait", http_status:503, retry_in_sec:14.6});
   assert.equal(element("jd-eta").hidden, true);
   assert.equal(element("jd-eta-text").textContent, "");
   assert.equal(element("jd-meta").textContent, "Загрузка");
   assert.ok(host.hidden && !host.children.length);
-  const warning = element("jd-offline-banner");
-  assert.match(warning.textContent, /код 503.*15 с/);
-  assert.doesNotMatch(warning.textContent, /Нет связи/);
-  update({network_state:"server_wait", http_status:429, retry_in_sec:5});
-  assert.match(warning.textContent, /ограничил.*429/);
+  checkHealth("warning", /код 503.*15 с/);
+  context.updateRuntime({job_id:"other", runtime:{network_state:"online"}});
+  checkHealth("warning", /503/);
+  update({network_state:"server_wait", http_status:503, retry_in_sec:0.2});
+  checkHealth("warning", /503.*1 с/);
+  for (const http_status of [421, 429]) {
+    update({network_state:"server_wait", http_status, retry_in_sec:5});
+    checkHealth("warning", new RegExp("ограничил.*" + http_status));
+  }
   update({network_state:"recovering"});
-  assert.match(warning.textContent, /одной передачей/);
+  checkHealth("warning", /одной передачей.*503/);
+  update({network_state:"offline", http_status:502});
+  checkHealth("warning", /502.*автоматически/);
+  update({network_state:"online", speed_bps:0});
+  checkHealth("ok", /штатно/);
+  update({network_state:"auth_expired"});
+  checkHealth("error", /Войдите/);
+  update({audit_phase:"final"});
+  checkHealth("ok", /сверка/);
+  assert.match(element("jd-activity-text").textContent, /Проверяем результат/);
+  assert.ok(element("jd-eta").hidden);
+  const show = (status, runtime = {}, extra = {}) => context.renderRuntime({...upload, status, runtime, ...extra});
+  for (const status of ["ready", "paused", "cancelled"]) {
+    show(status, {network_state:"server_wait", http_status:503});
+    assert.ok(dot.hidden);
+  }
+  show("paused_auth");
+  checkHealth("error", /Войдите/);
+  show("paused", {worker_failed:true});
+  checkHealth("error", /внутренней ошибки/);
+  show("paused", {audit_failed:true});
+  checkHealth("error", /Сверка не завершена/);
+  show("running", {}, {failed_items:1});
+  checkHealth("warning", /продолжается/);
+  show("completed", {}, {failed_items:3, completed_items:0});
+  checkHealth("error", /ни одного файла/);
+  show("completed", {}, {audit:{missing:1}});
+  checkHealth("warning", /результат сверки/);
   update({network_state:"online"});
-  assert.ok(warning.hidden);
+  checkHealth("ok", /штатно/);
 
   await element("jd-toggle-btn").click();
   assert.deepEqual(posts, ["/api/jobs/job1/pause"]);
@@ -231,6 +271,7 @@ async function test() {
   jobs.push(download);
   await context.refreshJobs();
   assert.equal(element("jd-errors").hidden, false);
+  checkHealth("warning", /Не удалось скопировать 1 файл/);
   assert.equal(element("jd-close").hidden, false);
   assert.equal(element("job-detail-panel")["data-result"], "");
   assert.equal(element("jobs-list").hidden, false);
@@ -276,6 +317,8 @@ async function test() {
   assert.equal(element("jd-percent").textContent, "40%");
   context.updateRuntime({job_id:download.id, runtime:{...download.runtime, awaiting_confirmation:2}});
   assert.equal(element("jd-meta").textContent, "Скачивание");
+  context.updateRuntime({job_id:download.id, runtime:{...download.runtime, speed_bps:0, average_bps:2048}});
+  assert.equal(element("jd-meta").textContent, "Скачивание · В среднем 2,0 КиБ/с");
   assert.equal(element("jd-percent").textContent, "40%");
   context.jdActivity("demo.mov", 100, 100);
   assert.equal(element("jd-percent").textContent, "99%");
@@ -283,6 +326,7 @@ async function test() {
   Object.assign(download, {status:"completed", completed_items:1, transferred_bytes:100});
   context.renderSelectedJob();
   assert.equal(element("job-detail-panel")["data-result"], "success");
+  checkHealth("ok", /завершено/);
   assert.equal(element("jd-close").hidden, false);
   element("jd-close").click();
   element("jd-close-no").click();

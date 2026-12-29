@@ -52,39 +52,126 @@ def test_control_spacing_leaves_streams_and_lookups_independent():
     assert clock.now == 21.5
 
 
-def test_photosupload_remembers_outages_and_recovers_gradually():
+def _refused(clock, pacer, delay=5):
+    with pytest.raises(ServiceUnavailableError), pacer.request("reserve") as outcome:
+        raise ServiceUnavailableError("synthetic", retry_after=delay)
+    clock.sleep(delay)
+    return outcome
+
+
+def _sample(clock, pacer, size=1024, spacing=0):
+    """Four successful reserve/register pairs over at least twenty seconds."""
+    for n in range(8):
+        if n == 4:
+            clock.sleep(20)
+        if n % 2 == 0:
+            started = clock.now
+        with pacer.request("register" if n % 2 else "reserve") as result:
+            result.status = 200
+        if n % 2 and size:
+            pacer.confirmed(size, started)
+        if n < 7:
+            clock.sleep(spacing)
+    return result
+
+
+def test_waiting_requests_and_confirmations_speed_up_recovery():
     clock = Clock()
     pacer = clock.pacer()
-    for expected in (1000, 2000, 4000, 6000, 8000, 8000):
-        with pytest.raises(ServiceUnavailableError), pacer.request("reserve") as outcome:
-            raise ServiceUnavailableError("synthetic", retry_after=5)
-        assert outcome.gap_ms == expected
-        clock.sleep(5)
-        with pacer.request("register") as ok:
-            ok.status = 200
-        assert ok.gap_ms == expected
-        with pacer.request("reserve") as ok:
-            ok.status = 200
-        assert ok.gap_ms == expected
-    # Neither an idle period nor a burst of successes alone permits fast recovery.
-    clock.sleep(301)
-    for _ in range(5):
-        with pacer.request("register") as ok:
-            ok.status = 200
-        assert ok.gap_ms == 8000
+    for expected in (1000, 2000, 4000, 4000):
+        assert _refused(clock, pacer).gap_ms == expected
+    for before, after in ((4000, 2000), (2000, 1000), (1000, 500)):
+        start = clock.now
+        result = _sample(clock, pacer)
+        assert 20 <= clock.now - start < 60
+        assert (result.start_gap_ms, result.gap_ms) == (before, after)
+        assert result.pace_change == "faster" and result.confirmed_bps > 0
+    assert _sample(clock, pacer).gap_ms == 500
+
+
+def test_recovery_needs_fresh_confirmations_not_just_successful_http_calls():
+    clock = Clock()
+    pacer = clock.pacer()
+    clock.sleep(2)
+    _refused(clock, pacer)
+    assert _sample(clock, pacer, size=0).gap_ms == 1000
+    # A late acknowledgement from before the outage cannot validate the new pace.
+    pacer.confirmed(1000, 1)
+    pacer.confirmed(1000, clock.now)
+    assert _sample(clock, pacer, size=0).gap_ms == 1000
+    pacer.confirmed(1000, clock.now)
     with pacer.request("reserve") as ok:
         ok.status = 200
-    assert (ok.start_gap_ms, ok.gap_ms) == (8000, 7000)
-    for gap in (6000, 5000, 4000, 3000, 2000, 1000, 500):
-        last = clock.now
-        for _ in range(8):
-            with pacer.request("reserve") as ok:
-                ok.status = 200
-            assert ok.gap_ms == (gap + 1000 if gap != 500 else 1000)
-        clock.sleep(120 - (clock.now - last))
-        with pacer.request("reserve") as ok:
-            ok.status = 200
-        assert ok.gap_ms == gap
+    assert ok.gap_ms == 500
+
+
+def test_no_early_probe_when_the_transfer_itself_is_slow():
+    clock = Clock()
+    pacer = clock.pacer()
+    _refused(clock, pacer)
+    assert _sample(clock, pacer, spacing=3).gap_ms == 1000
+    clock.sleep(20)
+    with pacer.request("reserve") as ok:
+        ok.status = 200
+    assert ok.pace_change == "recovered" and ok.gap_ms == 500
+
+
+def test_two_slow_windows_restore_previous_pace_and_hold_before_retrying():
+    clock = Clock()
+    pacer = clock.pacer()
+    _refused(clock, pacer)
+    assert _sample(clock, pacer).gap_ms == 500
+    assert _sample(clock, pacer, size=100).gap_ms == 500
+    result = _sample(clock, pacer, size=100)
+    assert result.pace_change == "slower" and result.gap_ms == 1000
+    assert _sample(clock, pacer).gap_ms == 1000
+    assert _sample(clock, pacer).gap_ms == 1000
+    clock.sleep(10)
+    with pacer.request("reserve") as ok:
+        ok.status = 200
+    assert ok.gap_ms == 500
+
+
+def test_one_slow_window_does_not_reverse_a_successful_probe():
+    clock = Clock()
+    pacer = clock.pacer()
+    _refused(clock, pacer)
+    assert _sample(clock, pacer).gap_ms == 500
+    assert _sample(clock, pacer, size=100).gap_ms == 500
+    assert _sample(clock, pacer).gap_ms == 500
+    assert _sample(clock, pacer, size=100).gap_ms == 500
+
+
+def test_failed_probe_preserves_retry_after_and_prevents_immediate_regrowth():
+    clock = Clock()
+    pacer = clock.pacer()
+    _refused(clock, pacer)
+    assert _sample(clock, pacer).gap_ms == 500
+    with pytest.raises(ServiceUnavailableError), pacer.request("register") as error:
+        raise ServiceUnavailableError("synthetic", retry_after=25)
+    assert error.gap_ms == 1000
+    clock.sleep(20)
+    with pytest.raises(RequestDeferred) as pending, pacer.request("reserve"):
+        pytest.fail("The trial bypassed Retry-After")
+    assert pending.value.retry_after == 5
+    clock.sleep(5)
+    assert _sample(clock, pacer).gap_ms == 1000
+
+
+@pytest.mark.parametrize("status", [421, 429])
+def test_503_does_not_shorten_rate_limit_recovery(status):
+    clock = Clock()
+    pacer = clock.pacer()
+    with pytest.raises(RateLimitError), pacer.request("reserve"):
+        raise RateLimitError("synthetic", http_status=status, retry_after=30)
+    clock.sleep(30)
+    _refused(clock, pacer)
+    while clock.now < 260:
+        assert _sample(clock, pacer).gap_ms == 2000
+    clock.sleep(300 - clock.now)
+    with pacer.request("reserve") as ok:
+        ok.status = 200
+    assert ok.gap_ms == 1000
 
 
 def test_registration_serialized_while_other_endpoints_remain_available():
@@ -427,6 +514,33 @@ def test_registration_connection_loss_saves_checksum_even_when_diagnostics_fail(
         api.upload_file(source)
     assert caught.value.original_checksum == "private"
     assert not getattr(caught.value, "receipt_hint", None)
+
+
+async def test_pacing_changes_in_journal_are_automatic(store, tmp_path, app_paths):
+    backend = ICloudPhotosBackend(tmp_path / "fake")
+    clock = Clock()
+    backend._pacer = clock.pacer()
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    engine = TransferEngine(
+        store=store, backend=backend, settings=UserSettings(prevent_sleep=False, concurrency=2),
+        events=EventBus(observer=journal.observe),
+    )
+    try:
+        _refused(clock, backend._pacer)
+        _sample(clock, backend._pacer)
+        snap = journal.snapshot()
+        assert snap["photosupload_gap_ms"] == 500
+        assert snap["items"][0]["category"] == "Авто"
+        assert "1000 → 500 мс" in snap["items"][0]["detail"]
+        assert "подтверждённых данных" in snap["items"][0]["detail"]
+        _sample(clock, backend._pacer, size=100)
+        _sample(clock, backend._pacer, size=100)
+        snap = journal.snapshot()
+        assert snap["photosupload_gap_ms"] == 1000
+        assert "Возвращён прежний интервал" in snap["items"][0]["message"]
+    finally:
+        await engine.shutdown()
+        await backend.close()
 
 
 async def test_engine_binds_per_task_pause_and_account_cooldown_to_photos_api(store, tmp_path):

@@ -206,6 +206,9 @@ class ICloudPhotosBackend:
         self._asset_cache: OrderedDict[str, Any] = OrderedDict()
         self._cache_lock = Lock()
 
+    def record_confirmed_upload(self, size: int, started_at: float) -> None:
+        self._pacer.confirmed(size, started_at)
+
     def configure_requests(
         self, remaining: Callable[[], float],
         observe: RequestObserver,

@@ -9,7 +9,7 @@ from typing import Any
 
 from lllarge.backends.base import ConfirmationDeferred, UploadReceipt, UploadResult
 from lllarge.backends.photos_http import check_cloud_error
-from lllarge.errors import PermanentAssetError
+from lllarge.errors import ConfirmationTimeout, PermanentAssetError
 
 UPLOAD_HYDRATION_INTERVAL = 2.0
 UPLOAD_HYDRATION_MAX_INTERVAL = 8.0
@@ -166,7 +166,9 @@ class UploadConfirmations:
             if result is not None:
                 entry.future.set_result(result)
             elif now >= entry.deadline:
-                entry.future.set_exception(unconfirmed())
+                entry.future.set_exception(ConfirmationTimeout(
+                    "Upload confirmation timed out", code="UploadUnconfirmed",
+                ))
             else:
                 entry.due = min(now + entry.interval, entry.deadline)
                 entry.interval = min(entry.interval * 2, UPLOAD_HYDRATION_MAX_INTERVAL)

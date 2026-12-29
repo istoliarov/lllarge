@@ -34,7 +34,7 @@ class EventBus:
         # Individual requests would crowd out progress events in bounded SSE queues.
         if event_type in (
             "upload_stage", "upload_deferred", "auto_reduced", "registration_cache",
-            "transfer_level", "auto_hold",
+            "transfer_level", "auto_hold", "confirmation_result",
         ):
             return
         payload = {

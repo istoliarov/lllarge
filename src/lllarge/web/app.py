@@ -188,6 +188,7 @@ def create_app(
     paths.ensure()
     db = store or StateStore(paths.db_path)
     recovered = db.recover_interrupted_jobs()
+    pending_at_start = frozenset(db.pending_upload_states(backend.service_name))
     settings = load_settings(paths)
     journal_started_at = datetime.now(UTC)
     journal = Journal(paths, db, demo=backend.service_name == "mock", recovered=recovered)
@@ -515,7 +516,7 @@ def create_app(
 
     def journal_snapshot() -> dict[str, Any]:
         report = journal.snapshot()
-        report["pending_uploads"] = db.pending_uploads(backend.service_name)
+        report.update(db.pending_upload_summary(backend.service_name, pending_at_start))
         return report
 
     @app.get("/api/journal", dependencies=[Depends(verify_token)])

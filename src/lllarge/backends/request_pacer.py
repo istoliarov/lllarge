@@ -20,9 +20,96 @@ RECOVERY_SUCCESSES = 8
 THROTTLED = (421, 429, 503)
 CONTROL_STAGES = ("reserve", "register")
 CONTROL_GAP = 0.5
-CONTROL_MAX_GAP = 8.0
+CONTROL_MAX_GAP = 4.0
 CONTROL_MEMORY = 300.0
-CONTROL_RELAX_STEP = 120.0
+PROBE_WINDOW = 20.0
+RECOVERY_WINDOW = 60.0
+MIN_SPEED_RATIO = 0.8
+
+
+class _UploadPace:
+    """One bounded sample shared by reserve and register, under the pacer's lock."""
+
+    def __init__(self) -> None:
+        self.gap = CONTROL_GAP
+        self._hold_until = 0.0
+        self._baseline = 0.0
+        self._weak = False
+        self._last_start = 0.0
+        self._reset_sample(0.0)
+
+    def _reset_sample(self, now: float) -> None:
+        self._changed = now
+        self._since: float | None = None
+        self._successes = self._delayed = self._count = self._bytes = 0
+
+    def admit(self, now: float, delayed: bool) -> None:
+        # Exclude long pauses and the server cooldown from throughput comparisons.
+        if now - self._last_start > RECOVERY_WINDOW:
+            self._baseline = 0.0
+            self._weak = False
+            self._reset_sample(now)
+        self._last_start = now
+        if self._since is None:
+            self._since = now
+        self._delayed += delayed
+
+    def confirmed(self, size: int, started_at: float) -> None:
+        if self._since is not None and started_at >= self._changed and size > 0:
+            self._count += 1
+            self._bytes += size
+
+    def throttle(self, now: float, status: int, new_outage: bool) -> None:
+        if new_outage:
+            self.gap = min(CONTROL_MAX_GAP, self.gap * 2)
+        if status in (421, 429):
+            self._hold_until = max(self._hold_until, now + CONTROL_MEMORY)
+        elif self._baseline:
+            # A refusal during a faster trial is a reason to let the old pace settle.
+            self._hold_until = max(self._hold_until, now + RECOVERY_WINDOW)
+        self._baseline = 0.0
+        self._weak = False
+        self._reset_sample(now)
+
+    def feedback(self, start: float, end: float, outcome: RequestOutcome) -> None:
+        if self._since is None or start < self._changed or outcome.start_gap_ms != self.gap * 1000:
+            return
+        if not outcome.status or not 200 <= outcome.status < 300:
+            self._successes = 0
+            return
+        if self.gap == CONTROL_GAP and not self._baseline:
+            return
+        self._successes += 1
+        elapsed = end - self._since
+        if (self._successes < RECOVERY_SUCCESSES or self._count < 2
+                or elapsed < PROBE_WINDOW or start < self._hold_until):
+            return
+
+        rate = self._bytes / elapsed
+        if self._baseline and rate < self._baseline * MIN_SPEED_RATIO:
+            # One weak sample can just mean differently sized files.
+            if not self._weak:
+                self._weak = True
+                self._reset_sample(end)
+                return
+            self.gap = min(CONTROL_MAX_GAP, self.gap * 2)
+            self._hold_until = end + RECOVERY_WINDOW
+            self._baseline = 0.0
+            outcome.pace_change = "slower"
+        else:
+            self._baseline = 0.0
+            self._weak = False
+            if self.gap == CONTROL_GAP:
+                return
+            # Try earlier only when ready requests actually waited for this gap.
+            if self._delayed < 2 and elapsed < RECOVERY_WINDOW:
+                return
+            self._baseline = rate
+            self.gap = max(CONTROL_GAP, self.gap / 2)
+            outcome.pace_change = "faster" if self._delayed >= 2 else "recovered"
+        outcome.confirmed_bps = round(rate)
+        self._weak = False
+        self._reset_sample(end)
 
 
 class RequestPacer:
@@ -45,14 +132,16 @@ class RequestPacer:
         self._blocked_until = 0.0
         self._gap = INITIAL_GAP
         self._successes = 0
-        self._control_gap = CONTROL_GAP
+        self._pace = _UploadPace()
         self._control_next = 0.0
         self._last_control_start = 0.0
-        self._relax_after = 0.0
-        self._control_successes = 0
         self._queue: deque[tuple[object, str]] = deque()
         self._busy: set[str] = set()
         self._starts: dict[str, deque[float]] = {}
+
+    def confirmed(self, size: int, started_at: float) -> None:
+        with self._lock:
+            self._pace.confirmed(size, started_at)
 
     def registration_event(self, action: str) -> None:
         """Report a local receipt transition without adding a request to the totals."""
@@ -64,6 +153,7 @@ class RequestPacer:
         # FIFO among eligible calls. A slow putAsset must not block reservations,
         # streaming data or lookups. Each control endpoint has one in-flight call.
         ticket = (object(), stage) if stage in CONTROL_STAGES else None
+        delayed = False
         if ticket:
             with self._lock:
                 self._queue.append(ticket)
@@ -83,14 +173,20 @@ class RequestPacer:
                         if first != ticket:
                             self._lock.wait(0.05)
                             continue
+                        # Count only spacing at the head of the eligible queue. Waiting
+                        # for the previous HTTP operation is not a local bottleneck.
+                        if self._control_next - max(due, now) >= 0.1:
+                            delayed = True
                         due = max(due, self._control_next)
                     if now >= due:
                         self._next = now + self._gap
                         if ticket:
                             self._busy.add(stage)
-                            outcome.start_gap_ms = round(self._control_gap * 1000)
+                            self._pace.admit(now, delayed)
+                            gap = self._pace.gap
+                            outcome.start_gap_ms = round(gap * 1000)
                             self._last_control_start = now
-                            self._control_next = now + self._control_gap
+                            self._control_next = now + gap
                         starts = self._starts.setdefault(outcome.service, deque())
                         while starts and starts[0] <= now - 300:
                             starts.popleft()
@@ -114,29 +210,13 @@ class RequestPacer:
                 self._busy.remove(stage)
                 self._lock.notify_all()
                 if outcome.status in THROTTLED:
-                    # Overlapping failures belong to one outage.
-                    if start >= self._blocked_until:
-                        self._control_gap = min(
-                            CONTROL_MAX_GAP, self._control_gap * 2, self._control_gap + 2,
-                        )
-                    self._control_next = max(self._control_next, end + self._control_gap)
-                    self._relax_after = end + CONTROL_MEMORY
-                    self._control_successes = 0
-                elif (outcome.status and 200 <= outcome.status < 300
-                      and start >= self._blocked_until and self._control_gap > CONTROL_GAP):
-                    # Idle time alone cannot prove recovery. Only count successes
-                    # admitted at the current interval, after the last outage.
-                    if outcome.start_gap_ms == round(self._control_gap * 1000):
-                        self._control_successes += 1
-                        if (start >= self._relax_after
-                                and self._control_successes >= RECOVERY_SUCCESSES):
-                            self._control_gap = max(CONTROL_GAP, self._control_gap - 1)
-                            self._relax_after = end + CONTROL_RELAX_STEP
-                            self._control_successes = 0
-                            self._control_next = self._last_control_start + self._control_gap
-                elif not outcome.status or not 200 <= outcome.status < 300:
-                    self._control_successes = 0
-                outcome.gap_ms = round(self._control_gap * 1000)
+                    self._pace.throttle(end, outcome.status, start >= self._blocked_until)
+                    self._control_next = max(self._control_next, end + self._pace.gap)
+                elif start >= self._blocked_until:
+                    self._pace.feedback(start, end, outcome)
+                    if outcome.pace_change:
+                        self._control_next = self._last_control_start + self._pace.gap
+                outcome.gap_ms = round(self._pace.gap * 1000)
             if outcome.status in THROTTLED:
                 # The HTTP worker sees a failure before the async scheduler. Close
                 # the gap immediately, then let the engine enforce its own backoff.

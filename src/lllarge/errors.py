@@ -82,6 +82,13 @@ class PermanentAssetError(LLLargeError):
     default_user_message = "Файл отклонён или повреждён — перенесён в карантин."
 
 
+class ConfirmationTimeout(PermanentAssetError):
+    """The receipt did not become verifiable before its polling deadline."""
+
+    upload_uncertain = True
+    default_user_message = "iCloud не успел подтвердить копию. Требуется сверка."
+
+
 class StorageQuotaError(LLLargeError):
     """Not enough free space in iCloud or target local disk."""
 

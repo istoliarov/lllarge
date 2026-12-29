@@ -887,7 +887,27 @@
   #jd-live { position: relative; display: flex; flex-direction: column; gap: 1.5rem; }
   .jd-heading { display: flex; gap: 0.75rem; align-items: center; min-width: 0; flex: 1 1 13rem; }
   .jd-heading h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
-  .jd-direction { display: grid; place-items: center; flex: none; width: 2.9rem; height: 2.9rem; border-radius: 0.85rem; color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
+  .jd-direction { position: relative; display: grid; place-items: center; flex: none; width: 2.9rem; height: 2.9rem; border-radius: 0.85rem; color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
+  #jd-health {
+    position: absolute; right: -.12rem; bottom: -.12rem; width: 1.08rem; height: 1.08rem;
+    border-radius: 50%; border: .14rem solid var(--md-sys-color-surface-container-lowest);
+    background: var(--md-sys-color-tertiary); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 14%);
+    cursor: help;
+  }
+  #jd-health[data-state="warning"] { background: #ffcd32; }
+  #jd-health[data-state="error"] { background: #ef4444; }
+  #jd-health::before { content: ""; position: absolute; inset: -.4rem; border-radius: 50%; }
+  #jd-health:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+  #jd-health:is(:hover, :focus-visible):not(.dismissed)::after {
+    content: attr(aria-label); position: absolute; top: calc(100% + .3rem); left: -2rem;
+    z-index: 3; width: max-content; max-width: min(19rem, 75vw); padding: .32rem .66rem;
+    border-radius: .55rem; background: var(--md-sys-color-on-surface); color: var(--md-sys-color-surface);
+    box-shadow: var(--md-sys-elevation-1); font-size: .85rem; line-height: 1.4; font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 28rem) {
+    #jd-health:is(:hover, :focus-visible):not(.dismissed)::after { max-width: min(10rem, 40vw); }
+  }
   .jd-direction svg { width: 1.5rem; height: 1.5rem; }
   .jd-check { display: none; }
   .jd-detail[data-result="success"] .jd-direction {
@@ -925,7 +945,7 @@
   .jd-files { min-width: 0; border-top: 1px solid var(--md-sys-color-outline-variant); }
   .jd-files > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; cursor: pointer; padding: 1.1rem 0; font-size: 0.9375rem; font-weight: 600; list-style: none; }
   .jd-files > summary::-webkit-details-marker { display: none; }
-  .jd-files > summary span.muted { margin-left: auto; font-size: 0.8375rem; font-weight: 400; }
+  .jd-files .jd-chevron { margin-left: auto; }
   .jd-files[open] .jd-chevron { transform: rotate(180deg); }
   .jd-files[open] { padding-bottom: 1.25rem; }
   .jd-files .between, .jd-files .table-wrap { margin-top: 0.875rem; }
@@ -1099,7 +1119,7 @@
   #log-stages td:not(:first-child) { white-space: nowrap; }
   #log-503 { margin-left: auto; }
   #log-limits { margin: 1.25rem 0; }
-  #log-limits p, #log-intervals p, #log-pending { margin: .5rem 0; font-size: .85rem; }
+  #log-limits p, #log-intervals p, #log-pending, #log-diagnostics p { margin: .5rem 0; font-size: .85rem; }
   #log-limits table { min-width: 48rem; }
   .log-event > summary { display: grid; grid-template-columns: 8rem 9rem 1fr auto; font-size: .88rem; font-weight: 400; }
   .log-event time { font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--md-sys-color-on-surface-variant); }
@@ -1187,6 +1207,7 @@
     :is(.m3-btn,.m3-fab,.job-card):enabled:active { scale: .976; translate: 0 1px; transition-duration: 75ms; }
     .m3-nav-btn.active .ico { animation: icon-settle 285ms var(--motion-out); }
     .jd-direction { transition: background-color 230ms, color 230ms; }
+    #jd-health { transition: background-color 160ms ease-out; }
     .jd-detail[data-result="success"] .jd-check {
       stroke-dasharray: 1; animation: draw-check 320ms var(--motion-out) 80ms backwards;
     }
@@ -1372,11 +1393,12 @@
         <div class="m3-card jd-detail" id="job-detail-panel" hidden>
           <div class="between">
             <div class="jd-heading">
-              <span class="jd-direction" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
+              <span class="jd-direction">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 15v5h16v-5"/><path id="jd-arrow" d="M12 15V4m-5 5 5-5 5 5"/>
                   <path class="jd-check" pathLength="1" d="m4.5 12.5 5 5 10-11"/>
                 </svg>
+                <span id="jd-health" role="img" tabindex="0" hidden></span>
               </span>
               <div id="jd-heading-frame">
                 <div id="jd-heading-content">
@@ -1439,7 +1461,6 @@
                 <div id="jd-transfers" aria-label="Активные передачи" hidden></div>
               </div>
 
-              <div class="m3-banner warn" id="jd-offline-banner" hidden></div>
               <div class="m3-banner err" id="jd-auth-banner" hidden>
                 <span>Чтобы продолжить, войдите в iCloud.</span>
                 <button class="m3-btn filled sm" data-jump="account">Войти</button>
@@ -1460,7 +1481,6 @@
             <summary>
               <svg viewBox="0 0 24 24" class="muted" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></svg>
               Очередь файлов
-              <span id="jd-remaining" class="muted"></span>
               <svg viewBox="0 0 24 24" class="jd-chevron muted" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
             </summary>
             <div class="m3-tabs" id="jd-subtabs">
@@ -1875,6 +1895,11 @@
               </table>
             </div>
             <p id="log-pending" class="muted" hidden></p>
+            <div id="log-diagnostics" class="muted">
+              <p id="log-backlog" hidden></p>
+              <p id="log-reasons" hidden></p>
+              <p id="log-confirmations" hidden></p>
+            </div>
             <div id="log-limits" hidden>
               <h3 class="m3-card-title">Загрузка по числу передач</h3>
               <p class="muted" id="log-receipts"></p>
@@ -2550,7 +2575,7 @@ function formatTimeLeft(seconds) {
 }
 
 function jobTimeLeft(j, rt, files) {
-  if (j.status !== "running" || (rt.network_state && rt.network_state !== "online")) return "";
+  if (j.status !== "running" || rt.audit_phase || (rt.network_state && rt.network_state !== "online")) return "";
   const queued = j.queued_bytes ?? (j.transfer_bytes - j.transferred_bytes);
   if (!queued || (!files.length && rt.awaiting_confirmation >= j.queued_items)) return "";
   // File progress includes resume offsets. The average rate excludes these bytes.
@@ -2561,6 +2586,52 @@ function jobTimeLeft(j, rt, files) {
   return "До завершения — " + formatTimeLeft(remaining / rt.average_bps);
 }
 
+function jobHealth(j, rt) {
+  if (j.status === "paused_auth" || (j.status === "running" && rt.network_state === "auth_expired")) {
+    return ["error", "Передача остановлена. Войдите в iCloud."];
+  }
+  if (j.status === "paused" && rt.worker_failed) {
+    return ["error", "Передача остановлена из-за внутренней ошибки. Нажмите «Продолжить»."];
+  }
+  if (j.status === "paused" && rt.audit_failed) {
+    return ["error", "Сверка не завершена. Нажмите «Продолжить», чтобы повторить проверку."];
+  }
+  if (j.status === "completed") {
+    if (j.failed_items && !j.completed_items) return ["error", "Не удалось скопировать ни одного файла."];
+    if (j.failed_items) return ["warning", "Не удалось скопировать " + jdFiles(j.failed_items) + "."];
+    if (j.audit?.missing || j.audit?.different || j.audit?.unresolved) {
+      return ["warning", "Проверьте результат сверки с iCloud."];
+    }
+    return j.completed_items ? ["ok", "Копирование завершено."] : null;
+  }
+  // A manual pause, a cancelled job or an unstarted queue has no live transfer.
+  if (j.status !== "running") return null;
+  const code = rt.http_status ? " (код " + rt.http_status + ")" : "";
+  if (rt.network_state === "server_wait") {
+    const reason = rt.http_status === 503 ? "iCloud" : "iCloud ограничил запросы";
+    const retry = rt.retry_in_sec > 0 ? "Повтор через " + Math.ceil(rt.retry_in_sec) + " с" : "Повторим автоматически";
+    return ["warning", reason + code + " · " + retry];
+  }
+  if (rt.network_state === "recovering") {
+    return ["warning", "Проверяем доступность iCloud одной передачей после ошибки 503."];
+  }
+  if (rt.network_state === "offline") {
+    return ["warning", "Временная ошибка передачи" + code + ". Повторим автоматически."];
+  }
+  if (j.failed_items) return ["warning", "Копирование продолжается. Ошибок в файлах — " + j.failed_items + "."];
+  if (rt.audit_phase) return ["ok", "Идёт сверка с iCloud."];
+  if (rt.awaiting_confirmation && !rt.transfers?.length) return ["ok", "Ждём подтверждения iCloud."];
+  return ["ok", "Копирование идёт штатно."];
+}
+
+const healthDot = jd("jd-health");
+healthDot.addEventListener("keydown", event => {
+  if (event.key === "Escape") healthDot.classList.add("dismissed");
+});
+for (const event of ["pointerenter", "focus"]) {
+  healthDot.addEventListener(event, () => healthDot.classList.remove("dismissed"));
+}
+
 function renderRuntime(j) {
   const running = j.status === "running", rt = j.runtime || {};
   const files = running ? rt.transfers || [] : [];
@@ -2569,7 +2640,11 @@ function renderRuntime(j) {
   jd("jd-eta").hidden = !eta;
   if (jd("jd-eta-text").textContent !== eta) jd("jd-eta-text").textContent = eta;
   renderTransfers(j, files);
-  jdActivity(running && !awaiting && !files.length && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
+  if (running && rt.audit_phase) {
+    jdActivity(rt.audit_phase === "final" ? "Проверяем результат загрузки в iCloud…" : "Сверяем очередь с iCloud…");
+  } else {
+    jdActivity(running && !awaiting && !files.length && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
+  }
   if (j.total_items - j.skipped_items === 1 && !j.completed_items) {
     if (awaiting) jdProgress(99, j.transfer_bytes, j.transfer_bytes);
     else if (files.length === 1 && files[0].total_bytes) {
@@ -2578,46 +2653,15 @@ function renderRuntime(j) {
     }
   }
   if (running) {
-    const meta = [];
-    if (!awaiting || files.length) meta.push(j.direction === "upload" ? "Загрузка" : "Скачивание");
-    if (awaiting) meta.push("Ждём подтверждения iCloud · " + rt.awaiting_confirmation);
-    if (rt.speed_bps != null) meta.push("Сейчас " + fmtRate(rt.speed_bps));
-    if (rt.average_bps) meta.push("В среднем " + fmtRate(rt.average_bps));
-    jd("jd-meta").textContent = meta.join(" · ");
+    const operation = j.direction === "upload" ? "Загрузка" : "Скачивание";
+    jd("jd-meta").textContent = operation + (rt.average_bps > 0 ? " · В среднем " + fmtRate(rt.average_bps) : "");
   }
-  jd("jd-meta").title = running
-    ? "Сейчас — общая скорость задачи за последние 5 секунд. В среднем — с запуска или возобновления, включая ожидание."
-    : "";
-  const remaining = Math.max(0, j.total_items - j.skipped_items - j.completed_items - j.failed_items);
-  jd("jd-remaining").textContent = j.status === "cancelled" ? "" : remaining ? `Осталось ${remaining}` : jdFiles(j.total_items);
-  if (running && rt.auto_concurrency && rt.transfer_limit) {
-    jd("jd-remaining").textContent += ` · Авто до ${rt.transfer_limit}`;
-    if (rt.auto_hold_sec > 0) {
-      const label = rt.transfer_limit === 1 ? "После проверки до 2" : "Ограничение";
-      jd("jd-remaining").textContent += " · " + label + " ещё " + Math.ceil(rt.auto_hold_sec / 60) + " мин";
-    }
+  const health = jobHealth(j, rt);
+  healthDot.hidden = !health;
+  if (health) {
+    healthDot.setAttribute("data-state", health[0]);
+    healthDot.setAttribute("aria-label", health[1]);
   }
-  const banner = jd("jd-offline-banner");
-  let message = "";
-  if (running && rt.network_state === "server_wait") {
-    const reason = rt.http_status === 503 ? "Сервис iCloud временно недоступен"
-      : "iCloud временно ограничил запросы";
-    const code = rt.http_status ? " (код " + rt.http_status + ")" : "";
-    message = reason + code + ". Продолжим через " + Math.max(1, Math.ceil(rt.retry_in_sec)) + " с.";
-  } else if (running && rt.network_state === "recovering") {
-    message = "Проверяем доступность iCloud одной передачей после ошибки 503.";
-  } else if (running && rt.network_state === "offline") {
-    const code = rt.http_status ? " (HTTP " + rt.http_status + ")" : "";
-    message = "Временная ошибка передачи" + code + ". Повторим автоматически.";
-  }
-  if (running && rt.audit_phase) {
-    message = rt.audit_phase === "final" ? "Проверяем результат загрузки в iCloud…" : "Сверяем очередь с iCloud…";
-    jd("jd-eta").hidden = true;
-  } else if (!running && rt.audit_failed && j.status === "paused") {
-    message = "Сверка не завершена. Нажмите «Продолжить», чтобы повторить проверку.";
-  }
-  banner.hidden = !message;
-  if (banner.textContent !== message) banner.textContent = message;
 }
 
 function updateRuntime(data) {
@@ -3706,6 +3750,33 @@ function renderUploadIntervals(intervals = [], pending = {}) {
     }
   }
 }
+function renderUploadDiagnostics(data) {
+  const line = (id, message) => {
+    ui(id).hidden = !message;
+    ui(id).textContent = message;
+    if (message) ui("log-stages").hidden = false;
+  };
+  const count = group => Object.values(group || {}).reduce((sum, n) => sum + n, 0);
+  const previous = count(data.pending_previous), added = count(data.pending_since_start);
+  line("log-backlog", previous + added
+    ? "Из них ждали при запуске " + previous + " · Добавились за сеанс " + added : "");
+  const reasons = data.verification_reasons || {};
+  const labels = {timeout:"истекло время подтверждения", conflict:"конфликт 409", unavailable:"сервис недоступен",
+                  network:"сбой сети", rate_limit:"лимит запросов", unconfirmed:"нет подтверждения", unknown:"причина неизвестна"};
+  const parts = Object.entries(labels).filter(([key]) => reasons[key])
+    .map(([key, label]) => label + " " + reasons[key]);
+  line("log-reasons", parts.length ? "Причины сверки · " + parts.join(" · ") : "");
+  const a = data.confirmation_attempts || {};
+  const times = ms => (ms / 1000).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " с";
+  const summary = [];
+  if (a.confirmed || a.timeout || a.deferred || a.failed) {
+    summary.push("Подтверждено за сеанс " + a.confirmed);
+    if (a.confirmed) summary.push("В среднем " + times(a.mean_ms), "Максимум " + times(a.max_ms));
+    summary.push("Таймаутов " + a.timeout, "Отложено " + a.deferred, "Ошибок " + a.failed);
+  }
+  if (summary.length || data.retried_bytes) summary.push("Повторно передано " + fmtBytes(data.retried_bytes || 0));
+  line("log-confirmations", summary.join(" · "));
+}
 async function refreshJournal() {
   const button = ui("log-refresh");
   if (button.disabled) return;
@@ -3718,6 +3789,7 @@ async function refreshJournal() {
     renderStageStats(data.upload_stages, data.service_peaks);
     renderLimitStats(data.upload_limits, data.registration_cache);
     renderUploadIntervals(data.photosupload_intervals, data.pending_uploads);
+    renderUploadDiagnostics(data);
     renderJournal();
     notice.hidden = data.persisted;
     notice.textContent = "Журнал доступен только до закрытия приложения.";

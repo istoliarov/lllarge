@@ -76,6 +76,10 @@ def test_registration_lost_one_final_pass_no_replay(setup, status):
 
     async def scan():
         calls.append(len(backend.upload_calls))
+        if calls[-1]:
+            report = ctx.store.pending_upload_summary(backend.service_name, frozenset())
+            reason = "conflict" if status == 409 else "unavailable"
+            assert report["verification_reasons"] == {reason: 4}
         async for asset in listing():
             yield asset
 

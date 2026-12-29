@@ -554,6 +554,12 @@ def test_partial_settings_keep_other_choices(tmp_path: Path):
         assert client.put(settings, headers=headers, json={"concurrency": "auto"}).is_success
         assert client.get(settings, headers=headers).json()["concurrency"] == "auto"
         assert client.get(settings, headers=headers).json() == {**cleared, "concurrency": "auto"}
+        # Old preview settings cannot pin the new adaptive scheduler.
+        key = "upload_interval_ms"
+        assert key not in cleared
+        assert "set-interval" not in client.get("/").text
+        saved = client.put(settings, headers=headers, json={key: 4000}).json()
+        assert saved == {**cleared, "concurrency": "auto"}
 
 
 def test_refresh_is_atomic_and_never_uses_stale_data_after_failure(tmp_path):

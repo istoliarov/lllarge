@@ -52,11 +52,23 @@ _AUTO_REASONS = {
     "throttle": ("warning", "iCloud ограничил частоту запросов"),
     "unavailable": ("warning", "Сервис iCloud временно недоступен"),
 }
+_PACE_REASONS = {
+    "faster": "Сокращён интервал запросов из-за ожидания в очереди",
+    "recovered": "Сокращён интервал после стабильной работы iCloud",
+    "slower": "Возвращён прежний интервал после двух замеров со снижением скорости",
+}
 # Only these constants and validated integers may reach the file or the UI.
 _EVENTS = {
     **{
         "auto_" + reason: (level, "Авто", message, "Лимит одновременных передач · {} → {}")
         for reason, (level, message) in _AUTO_REASONS.items()
+    },
+    **{
+        "pace_" + reason: (
+            "info", "Авто", message,
+            "photosupload · {} → {} мс · Скорость подтверждённых данных {:,} Б/с",
+        )
+        for reason, message in _PACE_REASONS.items()
     },
     "start": ("info", "Приложение", "Приложение запущено", "iCloud Photos · " + _START),
     "demo": ("info", "Приложение", "Приложение запущено в деморежиме", _START),
@@ -256,9 +268,12 @@ class Journal:
         self._rows: deque[list[Any]] = deque(maxlen=_LIMIT)
         self._stages = {stage: _StageStats() for stage in _STAGES}
         self._intervals: dict[tuple[int, str], _StageStats] = {}
+        self._last_gap_ms: int | None = None
         self._levels: dict[tuple[bool, int], _LevelStats] = {}
         self._active: _LevelStats | None = None
         self._receipts = dict.fromkeys(("saved", "restored", "expired", "evicted"), 0)
+        self._confirmations = dict.fromkeys(("confirmed", "failed", "timeout", "deferred"), 0)
+        self._confirm_seconds = self._confirm_max = 0.0
         self._peaks = dict.fromkeys(_SERVICES, 0)
         self._windows = {name: (0, 0, 0) for name in _SERVICES}
         self._scans = dict.fromkeys(("plan", "resume", "final", "background", "manual"), 0)
@@ -335,6 +350,14 @@ class Journal:
             now = time.monotonic()
             return {
                 "registration_cache": dict(self._receipts),
+                "confirmation_attempts": {
+                    **self._confirmations,
+                    "mean_ms": round(
+                        1000 * self._confirm_seconds / max(1, self._confirmations["confirmed"])
+                    ),
+                    "max_ms": round(1000 * self._confirm_max),
+                },
+                "photosupload_gap_ms": self._last_gap_ms,
                 "photosupload_intervals": [
                     {
                         "gap_ms": gap, **stats.snapshot(stage),
@@ -430,6 +453,17 @@ class Journal:
                 if limit:
                     self._active = self._levels.setdefault((auto, limit), _LevelStats())
                     self._active.since = now
+        elif event == "confirmation_result":
+            outcome, seconds = data.get("outcome"), data.get("seconds")
+            if type(outcome) is not str or outcome not in self._confirmations:
+                return
+            if type(seconds) not in (float, int) or not 0 <= seconds < 2**31:
+                return
+            with self._lock:
+                self._confirmations[outcome] += 1
+                if outcome == "confirmed":
+                    self._confirm_seconds += seconds
+                    self._confirm_max = max(self._confirm_max, seconds)
         elif event == "registration_cache":
             action = data.get("action")
             if type(action) is str and action in self._receipts:
@@ -497,6 +531,12 @@ class Journal:
                     if (service == "photosupload" and stage in ("reserve", "register")
                             and type(gap) is int and 500 <= gap <= 8000 and gap % 500 == 0):
                         self._intervals.setdefault((gap, stage), _StageStats()).add(data)
+                        after = data.get("gap_ms")
+                        if type(after) is int and after in (500, 1000, 2000, 4000):
+                            self._last_gap_ms = after
+                            reason = data.get("pace_change")
+                            if type(reason) is str and reason in _PACE_REASONS:
+                                self.record("pace_" + reason, gap, after, data.get("confirmed_bps"))
                     else:
                         gap = 0
                     self._peaks[service] = max(self._peaks[service], starts)

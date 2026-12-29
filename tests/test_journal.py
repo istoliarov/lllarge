@@ -57,6 +57,32 @@ def _run(client: TestClient, job: str) -> None:
     client.portal.call(client.app.state.ctx.engine.wait_job, job, 5)
 
 
+def test_pending_at_start_is_not_counted_as_new_after_a_phase_change(tmp_path):
+    paths = AppPaths(tmp_path / "data").ensure()
+    with _client(paths, MockFaultInjectionBackend()) as client:
+        store = client.app.state.ctx.store
+        job = store.create_job(
+            direction="upload", service="mock", source_root="a", target_root="b", status="paused",
+        )
+        store.add_items_bulk([
+            {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 5}
+            for i in range(3)
+        ])
+        a, b, c = store.list_items(job.id).items
+        store.remember_upload_receipt(a.id, "private", "private")
+        store.mark_upload_uncertain(b.id)
+    with _client(paths, MockFaultInjectionBackend()) as client:
+        store = client.app.state.ctx.store
+        store.update_item_status(a.id, "verifying", error_code="UploadConflict")
+        store.update_item_status(b.id, "completed")
+        store.update_item_status(c.id, "verifying", error_code="private")
+        view = client.get("/api/journal", headers=_HEADERS).json()
+        assert view["pending_previous"]["verification"] == 1
+        assert view["pending_since_start"]["verification"] == 1
+        assert view["verification_reasons"] == {"conflict": 1, "unknown": 1}
+        assert "private" not in str(view)
+
+
 def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeypatch):
     paths = AppPaths(tmp_path / "private-data").ensure()
     (paths.logs_dir / "lllarge.log").write_text("private-raw-log", encoding="utf-8")
@@ -92,7 +118,7 @@ def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeyp
         store.update_item_status(a.id, "retry_wait", error_code="RegistrationDeferred")
         store.remember_upload_receipt(b.id, "private", "private")
         store.remember_upload_receipt(c.id, "private", "private")
-        store.update_item_status(c.id, "verifying")
+        store.update_item_status(c.id, "verifying", error_code="ConfirmationTimeout")
         store.mark_upload_uncertain(d.id)
         unwanted = tmp_path / "private-path.json"
         response = client.post(url, headers=_HEADERS, json={"path": str(unwanted)})
@@ -118,10 +144,14 @@ def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeyp
         assert report["pending_uploads"] == {
             "registration": 1, "confirmation": 1, "verification": 2,
         }
+        assert report["photosupload_gap_ms"] == 1000
+        assert report["pending_since_start"] == report["pending_uploads"]
+        assert sum(report["pending_previous"].values()) == 0
+        assert report["verification_reasons"] == {"timeout": 1, "unknown": 1}
         group, = report["photosupload_intervals"]
         assert group["gap_ms"] == 500 and group["http_503"] == 1
         store.update_job_status(job.id, "cancelled")
-        assert not any(store.pending_uploads("mock").values())
+        assert not store.pending_upload_states("mock")
         assert client.post(url, headers=_HEADERS).status_code == 409
         assert target.read_text("utf-8") == text
 

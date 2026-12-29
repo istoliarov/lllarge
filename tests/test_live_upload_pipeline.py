@@ -96,6 +96,8 @@ async def test_pair_receipts_release_senders_and_keep_one_job_entry(store, tmp_p
             await release.wait()
         return await confirm(receipt, size, **kwargs)
 
+    feedback = []
+    monkeypatch.setattr(engine.backend._pacer, "confirmed", lambda size, t0: feedback.append(size))
     monkeypatch.setattr(engine.backend, "confirm_upload", barrier)
     await engine.start_job(job)
     try:
@@ -110,6 +112,7 @@ async def test_pair_receipts_release_senders_and_keep_one_job_entry(store, tmp_p
         release.set()
         await engine.wait_job(job, timeout=10)
     assert len(photos.sent) == len(photos.confirmed) == 2 * count
+    assert sorted(feedback) == [64] * count + [128] * count
     assert max(photos.lookups) > 1
     assert store.get_job(job).completed_items == count
     for item in store.list_items(job).items:

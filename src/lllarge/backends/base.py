@@ -52,6 +52,8 @@ class RequestOutcome:
     windows: tuple[int, int, int] = (0, 0, 0)
     start_gap_ms: int = 0
     gap_ms: int = 0
+    pace_change: str = ""
+    confirmed_bps: int = 0
     deferred: bool = False
 
 
@@ -84,6 +86,13 @@ class ManagedUploadBackend(RegisteredUploadBackend, Protocol):
         self, source_path: Path, *, on_progress: ProgressCallback | None = None,
         can_send: Callable[[], bool] = lambda: True,
     ) -> UploadReceipt | UploadResult: ...
+
+
+@runtime_checkable
+class UploadFeedbackBackend(Protocol):
+    """Transport that adjusts its request rate using completed upload components."""
+
+    def record_confirmed_upload(self, size: int, started_at: float) -> None: ...
 
 
 class CloudBackend(Protocol):

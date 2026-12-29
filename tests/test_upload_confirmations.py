@@ -21,10 +21,12 @@ from lllarge.engine.events import EventBus
 from lllarge.engine.runner import MAX_AUTO_INFLIGHT, TransferEngine
 from lllarge.errors import (
     AuthExpiredError,
+    ConfirmationTimeout,
     PermanentAssetError,
     ServiceUnavailableError,
     TransientNetworkError,
 )
+from lllarge.journal import Journal
 from lllarge.scanner.discovery import run_upload_dry_run
 
 
@@ -130,6 +132,36 @@ async def test_auto_releases_only_registered_senders_and_limits_waiting(
         assert not item.upload_uncertain
 
 
+@pytest.mark.parametrize("missing", [False, True])
+async def test_confirmation_counts_once_per_receipt(
+    store, app_paths, tmp_path, monkeypatch, missing,
+):
+    client = _Client()
+    if missing:
+        monkeypatch.setattr(confirmations, "UPLOAD_HYDRATION_TIMEOUT", 0)
+        client.lookup = lambda **kwargs: []
+    backend = _backend(tmp_path, client)
+    job, settings = _job(store, tmp_path)
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    feedback = []
+    monkeypatch.setattr(backend._pacer, "confirmed", lambda size, start: feedback.append(size))
+    engine = TransferEngine(
+        store=store, backend=backend, settings=settings, events=EventBus(observer=journal.observe),
+    )
+    try:
+        await engine.start_job(job)
+        await engine.wait_job(job, timeout=5)
+        data = journal.snapshot()["confirmation_attempts"]
+        assert data["confirmed"] == int(not missing)
+        assert data["timeout"] == int(missing)
+        assert feedback == ([] if missing else [100])
+        assert not data["deferred"] and not data["failed"]
+        assert len(client.sent) == 1
+    finally:
+        await engine.shutdown()
+        await backend.close()
+
+
 async def test_group_lookup_checks_pair_size_deletion_and_exact_ids(tmp_path, monkeypatch):
     monkeypatch.setattr(confirmations, "UPLOAD_HYDRATION_TIMEOUT", 0)
     client = _Client()
@@ -151,6 +183,8 @@ async def test_group_lookup_checks_pair_size_deletion_and_exact_ids(tmp_path, mo
     ), return_exceptions=True)
     assert len(client.lookups) == 1
     assert results[0].remote_asset_id == "a-1"
+    assert isinstance(results[3], ConfirmationTimeout)
+    assert not isinstance(results[1], ConfirmationTimeout)
     assert all(isinstance(e, PermanentAssetError) and e.upload_uncertain for e in results[1:])
 
 
@@ -194,14 +228,24 @@ async def test_crash_reopens_receipt_before_new_upload(tmp_path):
         assert first.id == item.id and first.upload_uncertain
         assert "pending_master_id" not in first.model_dump()
         client = _Client()
-        engine = TransferEngine(store=reopened, backend=_backend(tmp_path, client),
-                                settings=settings, events=EventBus())
+        backend = _backend(tmp_path, client)
+        feedback = []
+
+        def broken_feedback(size, started_at):
+            feedback.append(size)
+            raise RuntimeError("synthetic feedback failure")
+
+        backend._pacer.confirmed = broken_feedback
+        engine = TransferEngine(
+            store=reopened, backend=backend, settings=settings, events=EventBus(),
+        )
         await engine.start_job(job)
         await engine.wait_job(job, timeout=5)
         assert reopened.get_job(job).completed_items == 2
         assert reopened.get_item(item.id).remote_asset_id == "a-existing"
         assert len(client.sent) == 1
         assert client.lookups[0] == ["m-existing", "a-existing"]
+        assert feedback == [100]  # Only the new upload, not the old receipt.
     finally:
         reopened.close()
 
@@ -261,6 +305,7 @@ async def test_failed_registration_checkpoint_pauses_without_blind_resend(
     await engine.start_job(job)
     await engine.wait_job(job, timeout=3)
     assert store.get_job(job).status == "paused"
+    assert engine.get_runtime_stats(job)["worker_failed"]
     assert store.get_next_runnable_item(job).upload_uncertain
     assert client.sent == ["0"] and not client.lookups
 

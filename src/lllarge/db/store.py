@@ -380,6 +380,23 @@ class StateStore:
                     raise KeyError(job_id)
                 raise ValueError("Сначала завершите или отмените задачу.")
 
+    def latest_transfer(self, previous: JobRecord | None = None) -> JobRecord | None:
+        """Prefer the running transfer, otherwise the last visible transfer."""
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT * FROM jobs WHERE closed_at IS NULL
+                   AND status IN ('running', 'paused', 'paused_auth', 'completed', 'cancelled')
+                   ORDER BY (status = 'running') DESC, updated_at DESC, rowid DESC LIMIT 1"""
+            ).fetchone()
+            if row is None:
+                return None
+            # An idle tray shouldn't recount a large, unchanged queue on every tick.
+            if (previous and row["status"] != "running" and previous.id == row["id"]
+                    and previous.status == row["status"]
+                    and previous.updated_at == row["updated_at"]):
+                return previous
+            return self._hydrate_job(row, self._conn)
+
     def list_jobs(self, limit: int = 50) -> list[JobRecord]:
         """Keep unconfirmed UI previews out of the job list, except for scan errors."""
         with self._lock:
@@ -595,29 +612,52 @@ class StateStore:
             row = self._conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
             return self._row_to_item(row) if row else None
 
-    def pending_uploads(self, service: ServiceName) -> dict[str, int]:
-        """Count mutually exclusive unfinished states across open upload jobs."""
+    def pending_upload_states(self, service: ServiceName) -> dict[int, tuple[str, str]]:
+        """Local IDs are used only to distinguish pre-existing waits from new ones."""
         with self._lock:
             rows = self._conn.execute(
-                """SELECT CASE
+                """SELECT i.id, i.last_error_code, CASE
                        WHEN i.status='verifying' THEN 'verification'
                        WHEN i.pending_asset_id IS NOT NULL THEN 'confirmation'
                        WHEN i.upload_uncertain=1 THEN 'verification'
                        WHEN i.status='retry_wait' AND i.last_error_code='RegistrationDeferred'
                            THEN 'registration'
-                   END AS phase, COUNT(*) AS total
+                   END AS phase
                    FROM jobs j JOIN items i ON i.job_id=j.id
                    WHERE j.service=? AND j.direction='upload' AND j.closed_at IS NULL
                      AND j.status NOT IN ('completed','cancelled')
                      AND i.status IN ('queued','retry_wait','in_progress','verifying')
                      AND (i.status='verifying' OR i.pending_asset_id IS NOT NULL
-                          OR i.upload_uncertain=1 OR i.last_error_code='RegistrationDeferred')
-                   GROUP BY phase""",
+                          OR i.upload_uncertain=1 OR i.last_error_code='RegistrationDeferred')""",
                 (service,),
             ).fetchall()
-        counts = {"registration": 0, "confirmation": 0, "verification": 0}
-        counts.update({row["phase"]: row["total"] for row in rows if row["phase"]})
-        return counts
+        reasons = {
+            "ConfirmationTimeout": "timeout", "UploadConflict": "conflict",
+            "ServiceUnavailableError": "unavailable", "UploadUnconfirmed": "unconfirmed",
+            "TransientNetworkError": "network", "RateLimitError": "rate_limit",
+        }
+        return {
+            row["id"]: (row["phase"], reasons.get(row["last_error_code"], "unknown"))
+            for row in rows if row["phase"]
+        }
+
+    def pending_upload_summary(
+        self, service: ServiceName, previous: frozenset[int],
+    ) -> dict[str, dict[str, int]]:
+        """Count only items still pending, even if their phase has changed."""
+        totals = {"registration": 0, "confirmation": 0, "verification": 0}
+        carried, new = totals.copy(), totals.copy()
+        reasons: dict[str, int] = {}
+        for item_id, (phase, reason) in self.pending_upload_states(service).items():
+            totals[phase] += 1
+            group = carried if item_id in previous else new
+            group[phase] += 1
+            if phase == "verification":
+                reasons[reason] = reasons.get(reason, 0) + 1
+        return {
+            "pending_uploads": totals, "pending_previous": carried,
+            "pending_since_start": new, "verification_reasons": reasons,
+        }
 
     def get_next_runnable_item(self, job_id: str, *, probing: bool = False) -> ItemRecord | None:
         """Pick next queued or due retry_wait item deterministically."""
