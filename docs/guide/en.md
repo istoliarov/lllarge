@@ -1,0 +1,85 @@
+# User guide
+
+<div lang="en-US" markdown="1">
+
+[Русский](ru.md) · [Download for Windows x64](https://github.com/istoliarov/lllarge/releases/latest) · [Home](../index.md)
+
+lllarge copies photos and videos between your computer and iCloud Photos. Choose a direction and start a task. Later edits and deletions in the source folder do not automatically propagate to the cloud. The app works with your Photos library. It does not manage iCloud Drive.
+
+**For your first transfer**, try a few photos and a short video. Open the originals on another device when the transfer finishes. Keep an independent backup before transferring a large archive.
+
+<a id="start"></a>
+
+## Install and sign in
+
+1. On the [latest release page](https://github.com/istoliarov/lllarge/releases/latest), expand **Assets** and download `lllarge-v<version>-windows-x64.exe`. The **Source code** archives are for developers.
+2. Run the EXE. Choose **Install** to create shortcuts or **Skip installation** to run the portable copy.
+3. The first launch selects Russian for a Russian system language and English otherwise. To switch to English, choose **Настройки → Оформление → Язык → English (US)**. To switch back, use **Settings → Appearance → Language**. The app saves your choice and keeps active transfers running.
+4. Open **Account**. Enter your Apple ID and password. Clear **Remember me on this computer** on a shared PC. The app does not write your password to disk. When you choose to stay signed in, it saves your session for the next launch.
+5. Click **Sign in**. If Apple asks for verification, approve your sign-in on a trusted device, enter the six digits and click **Verify code**. If prompted, approve web access to iCloud on your Apple device.
+
+### Disk space and app data
+
+To upload from an external drive, select a folder on that drive. You do not need iCloud for Windows or space for a second copy of the entire archive on C. You still need some local space to run the app and store the task database and journal. Downloads require space on the destination drive.
+
+App data defaults to `%LOCALAPPDATA%\lllarge`. To keep it on another drive from the first launch, open PowerShell in the EXE folder and use your downloaded file name. For example, for version 0.16.0 you can run
+
+```powershell
+.\lllarge-v0.16.0-windows-x64.exe --data-dir "D:\lllarge-data"
+```
+
+Use the same path on later launches. A different path opens a separate queue. Changing the path does not move existing tasks or settings.
+
+<a id="upload"></a>
+
+## Upload folders to iCloud Photos
+
+1. Click **New task → To iCloud**. Choose **Add folder** or **Add files**. You can combine folders from several drives in a single task.
+2. Click **Check**. Review how many files the app plans to upload and skip. It checks for duplicates in the selection and, when enabled, against the iCloud catalog.
+3. If the catalog lacks enough information, choose **Verify by content**. This reads matching originals from iCloud and uses download bandwidth.
+4. Check your available iCloud storage and click **Upload**. Leave the source drives connected and avoid renaming files while the task runs.
+5. Open **Tasks** and review the results. If **View duplicates** is available, inspect the matching items. The app does not automatically delete them.
+
+**Live Photos.** By default the app pairs a photo and its MOV file in the same folder. They may appear as two separate items in iCloud. To upload only stills, choose **Settings → Copy settings → Live Photos → Photo only** before checking the files.
+
+<a id="download"></a>
+
+## Download originals to your computer
+
+1. Click **New task → To computer** and choose **Refresh**.
+2. Select individual items. To download all matching results, clear the selection and review the filters.
+3. Click **Choose folder** and select the destination. An empty folder works well for a first test.
+4. Click **Download** or **Download all…**. For all results, check the count and confirm. Files in progress use the `*.lllarge.part` suffix in your destination until the size check passes. Leave partial files in place so downloads can resume where supported.
+
+<a id="resume"></a>
+
+## Track, pause and resume
+
+- **Tasks** shows the average speed, file count and time remaining. After the first estimate, the time changes at most once every 30 seconds. The last estimate remains visible while waiting.
+- Green means the transfer is healthy, yellow indicates a temporary issue, and red means a stopped transfer or another issue requiring attention. Hover over the indicator for details.
+- Click **Pause** and let the current operations finish. Wait for **Paused** before disconnecting a drive. Use **Resume** on the same task. An interrupted upload may restart the individual file from the beginning.
+- Closing the Windows app window minimizes it to the system tray. To exit, right-click its icon and choose **Quit lllarge**. On the next launch, sign in to the same account and resume the existing task.
+- On a completed or canceled task, select **Remove from list** and confirm. This leaves your files on the computer and in iCloud intact.
+
+<a id="help"></a>
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| No verification code | Check trusted device notifications and text messages. Once the countdown ends, choose **Request a new code**. |
+| Yellow indicator, HTTP 503 or 429 | Wait for the automatic retry. The app reduces the request rate when iCloud is temporarily limiting transfers. |
+| Sign-in required | Sign in again to the same account under **Account**, then open **Tasks**. |
+| File sent but unconfirmed | Wait for the final check. Use **Verify again** if available. Choose **Upload again…** only after checking that the file is absent from iCloud. |
+| File errors | Open **File queue → Errors**. Check drive access, permissions and available space. Fix the cause and select **Retry all**. |
+| Empty task list | Check your account, the `--data-dir` path and the launch mode. Demo mode (`--mock`) has a separate database. |
+
+**Journal.** Choose **Settings → Application → Diagnostics → View journal → Export journal**. Review the saved JSON before sharing it. For a bug report, start with the app version, transfer direction and steps to reproduce. Never post passwords, verification codes, session files, the task database or personal photos.
+
+## Updates
+
+Go to **Settings → Application → Updates** and click **Check now**. Public releases download without a GitHub account. Pause active tasks and choose **Install and restart** or **Install on exit**. The second option requires quitting from the tray. The app verifies the downloaded EXE against the SHA-256 checksum.
+
+If GitHub is temporarily unavailable, try again later or download the EXE from [Releases](https://github.com/istoliarov/lllarge/releases). Start the app with the same data folder and resume your task.
+
+</div>

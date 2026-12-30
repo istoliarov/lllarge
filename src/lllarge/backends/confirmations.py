@@ -10,6 +10,7 @@ from typing import Any
 from lllarge.backends.base import ConfirmationDeferred, UploadReceipt, UploadResult
 from lllarge.backends.photos_http import check_cloud_error
 from lllarge.errors import ConfirmationTimeout, PermanentAssetError
+from lllarge.i18n import tr
 
 UPLOAD_HYDRATION_INTERVAL = 2.0
 UPLOAD_HYDRATION_MAX_INTERVAL = 8.0
@@ -22,7 +23,7 @@ def unconfirmed() -> PermanentAssetError:
     error = PermanentAssetError(
         "iCloud did not confirm the registered original",
         code="UploadUnconfirmed",
-        user_message="iCloud не подтвердил копию. Повторите проверку перед новой отправкой.",
+        user_message=tr("msg.copy_unverified"),
     )
     error.upload_uncertain = True
     return error

@@ -14,27 +14,10 @@ from lllarge.errors import PermanentAssetError
 from lllarge.platform import windows_update
 from lllarge.updater import (
     GitHubUpdater,
-    TokenStore,
     is_newer_version,
     parse_semver,
     parse_sha256sums,
 )
-
-
-class _MemTokenStore(TokenStore):
-    def __init__(self, token: str | None = None, source: str = "keyring") -> None:
-        self._token = token
-        self._source = source
-
-    def get_keyring_token(self) -> str | None:
-        return self._token if self._source == "keyring" else None
-
-    def set_keyring_token(self, token: str | None) -> None:
-        self._token = token.strip() if token and token.strip() else None
-        self._source = "keyring" if self._token else "none"
-
-    def resolve(self) -> tuple[str | None, str]:
-        return self._token, (self._source if self._token else "none")
 
 
 def test_semver_and_sha256sums_parsing() -> None:
@@ -61,7 +44,7 @@ async def test_updater_stops_before_plain_http_redirect(tmp_path) -> None:
         return httpx2.Response(302, headers={"Location": "http://assets.invalid/download"})
 
     updater = GitHubUpdater(
-        repo="example/app", updates_dir=tmp_path, token_store=_MemTokenStore("synthetic"),
+        repo="example/app", updates_dir=tmp_path,
         client_factory=lambda **kw: httpx2.AsyncClient(
             transport=httpx2.MockTransport(redirect), **kw,
         ),
@@ -72,9 +55,11 @@ async def test_updater_stops_before_plain_http_redirect(tmp_path) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("redirect", [False, True])
-async def test_check_and_download_verified_release_from_private_repo(
+async def test_check_and_download_verified_release_from_public_repo(
     tmp_path, monkeypatch, redirect,
 ) -> None:
+    monkeypatch.setenv("LLLARGE_GITHUB_TOKEN", "ignored-test-value")
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: pytest.fail("Git credential access"))
     exe_payload = b"MZ-FAKE-WINDOWS-EXE-PAYLOAD-" * 4000
     exe_sha = hashlib.sha256(exe_payload).hexdigest()
     sums_text = f"{exe_sha}  lllarge-v0.4.0-windows-x64.exe\n"
@@ -122,7 +107,6 @@ async def test_check_and_download_verified_release_from_private_repo(
         repo="istoliarov/lllarge",
         updates_dir=tmp_path / "updates",
         current_version="0.3.0",
-        token_store=_MemTokenStore("ghp_secret_test"),
         client_factory=lambda **kw: httpx2.AsyncClient(transport=transport, **kw),
         is_frozen=False,
     )
@@ -130,8 +114,7 @@ async def test_check_and_download_verified_release_from_private_repo(
     info = await updater.check_for_updates()
     assert info.update_available is True
     assert info.latest_version == "0.4.0"
-    assert info.token_configured is True
-    assert info.token_source == "keyring"
+    assert not {"token_source", "token_configured"} & info.model_dump().keys()
 
     progress_events: list[tuple[int, int]] = []
     downloaded = await updater.download_update(
@@ -141,9 +124,7 @@ async def test_check_and_download_verified_release_from_private_repo(
     assert downloaded.read_bytes() == exe_payload
     assert not (tmp_path / "updates" / "lllarge-v0.4.0-windows-x64.exe.part").exists()
     assert progress_events and progress_events[-1][0] == len(exe_payload)
-    assert [h for host, h in seen_auth_headers if host == "api.github.com"] == [
-        "Bearer ghp_secret_test"
-    ] * 3
+    assert [h for host, h in seen_auth_headers if host == "api.github.com"] == [None] * 3
     assert [h for host, h in seen_auth_headers if host == "assets.invalid"] == (
         [None, None] if redirect else []
     )
@@ -210,7 +191,7 @@ def test_helper_must_start_before_old_app_exits(tmp_path, monkeypatch, failure):
 
 
 @pytest.mark.asyncio
-async def test_download_rejects_corrupted_sha256_and_handles_auth_errors(tmp_path: Path) -> None:
+async def test_download_rejects_corrupted_sha256(tmp_path: Path) -> None:
     bad_payload = b"CORRUPTED-BYTES"
     expected_sha = "0" * 64
 
@@ -245,7 +226,6 @@ async def test_download_rejects_corrupted_sha256_and_handles_auth_errors(tmp_pat
         repo="istoliarov/lllarge",
         updates_dir=tmp_path / "updates",
         current_version="0.3.0",
-        token_store=_MemTokenStore("tok"),
         client_factory=lambda **kw: httpx2.AsyncClient(transport=transport, **kw),
         is_frozen=False,
     )
@@ -255,31 +235,23 @@ async def test_download_rejects_corrupted_sha256_and_handles_auth_errors(tmp_pat
     assert not (tmp_path / "updates" / "lllarge-v0.9.0-windows-x64.exe.part").exists()
     assert not (tmp_path / "updates" / "lllarge-v0.9.0-windows-x64.exe").exists()
 
-    # 404 without token explains private repo token requirement
-    t_404 = httpx2.MockTransport(lambda req: httpx2.Response(404))
-    u_no_tok = GitHubUpdater(
-        repo="istoliarov/lllarge",
-        updates_dir=tmp_path / "updates2",
-        current_version="0.3.0",
-        token_store=_MemTokenStore(None, "none"),
-        client_factory=lambda **kw: httpx2.AsyncClient(transport=t_404, **kw),
-    )
-    info404 = await u_no_tok.check_for_updates()
-    assert info404.state == "error"
-    assert info404.error and "токен" in info404.error.lower()
 
-    # 401 reports rejected token
-    t_401 = httpx2.MockTransport(lambda req: httpx2.Response(401))
-    u_bad_tok = GitHubUpdater(
-        repo="istoliarov/lllarge",
-        updates_dir=tmp_path / "updates3",
-        current_version="0.3.0",
-        token_store=_MemTokenStore("bad"),
-        client_factory=lambda **kw: httpx2.AsyncClient(transport=t_401, **kw),
+@pytest.mark.parametrize(("status", "headers", "hint"), [
+    (404, {}, "публичный выпуск"),
+    (401, {}, "401"),
+    (403, {}, "403"),
+    (403, {"x-ratelimit-remaining": "0"}, "ограничил"),
+    (429, {}, "ограничил"),
+])
+async def test_public_release_errors(tmp_path, status, headers, hint):
+    transport = httpx2.MockTransport(lambda req: httpx2.Response(status, headers=headers))
+    updater = GitHubUpdater(
+        repo="example/app", updates_dir=tmp_path,
+        client_factory=lambda **kw: httpx2.AsyncClient(transport=transport, **kw),
     )
-    info401 = await u_bad_tok.check_for_updates()
-    assert info401.state == "error"
-    assert info401.error and "401" in info401.error
+    info = await updater.check_for_updates()
+    assert info.state == "error" and info.checked_at
+    assert info.error and hint in info.error.lower() and "токен" not in info.error.lower()
 
 
 @pytest.mark.parametrize("problem", ["missing", "unavailable", "malformed", "other", "wrong_url"])
@@ -303,7 +275,7 @@ async def test_no_install_without_matching_checksum(tmp_path: Path, problem: str
         return httpx2.Response(200, text="0" * 64 + "  other.exe")
 
     updater = GitHubUpdater(
-        repo="example/app", updates_dir=tmp_path, token_store=_MemTokenStore(),
+        repo="example/app", updates_dir=tmp_path,
         client_factory=lambda **kw: httpx2.AsyncClient(
             transport=httpx2.MockTransport(handle), **kw,
         ),

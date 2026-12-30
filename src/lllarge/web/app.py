@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lllarge import __version__
 from lllarge.backends.base import CloudBackend
@@ -28,6 +29,7 @@ from lllarge.db.store import StateStore
 from lllarge.engine.events import EventBus
 from lllarge.engine.runner import TransferEngine
 from lllarge.errors import AuthExpiredError, LLLargeError, format_error
+from lllarge.i18n import Language, localized_error, render_ui, tr, use_language
 from lllarge.journal import Journal
 from lllarge.models import AuthState, DryRunSummary, JobRecord, PaginatedItems
 from lllarge.platform import installation
@@ -37,6 +39,18 @@ from lllarge.scanner.discovery import prepare_catalog, run_download_dry_run, run
 from lllarge.updater import GitHubUpdater, UpdateInfo
 from lllarge.web.audit import UploadAudit
 from lllarge.web.catalog import CloudCatalog
+
+
+class LanguageMiddleware:
+    """Bind requests, streaming responses and lifespan tasks to this app's settings."""
+
+    def __init__(self, app: ASGIApp, language: Callable[[], Language]) -> None:
+        self.app = app
+        self.language = language
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        with use_language(self.language):
+            await self.app(scope, receive, send)
 
 
 def _resolve_static_dir() -> Path:
@@ -101,10 +115,6 @@ class PickPathRequest(BaseModel):
     mode: str = Field(default="folder", pattern="^(folder|files)$")
 
 
-class UpdateTokenRequest(BaseModel):
-    token: str | None = None
-
-
 class AppContext:
     """Holds live runtime dependencies for the local FastAPI instance."""
 
@@ -153,22 +163,22 @@ def _native_pick_dialog(mode: str) -> list[str]:
         try:
             if mode == "journal":
                 chosen = filedialog.asksaveasfilename(
-                    parent=root, title="Экспорт журнала",
+                    parent=root, title=tr("msg.export_log"),
                     initialfile=f"lllarge-journal-{datetime.now():%Y-%m-%d_%H-%M-%S}.json",
-                    defaultextension=".json", filetypes=[("Журнал JSON", "*.json")],
+                    defaultextension=".json", filetypes=[(tr("msg.json_log"), "*.json")],
                     confirmoverwrite=False,
                 )
                 return [chosen] if chosen else []
             if mode == "files":
-                chosen = filedialog.askopenfilenames(title="Выберите фото и видео")
+                chosen = filedialog.askopenfilenames(title=tr("msg.select_media"))
                 return list(chosen) if chosen else []
-            folder = filedialog.askdirectory(title="Выберите папку")
+            folder = filedialog.askdirectory(title=tr("msg.select_folder"))
             return [folder] if folder else []
         finally:
             root.destroy()
     except Exception:
         if mode == "journal":
-            raise HTTPException(500, "Не удалось открыть окно сохранения журнала.") from None
+            raise HTTPException(500, tr("msg.log_dialog")) from None
         return []
 
 
@@ -250,14 +260,14 @@ def create_app(
 
     def _check_install_allowed(*, automatic: bool) -> None:
         if ctx.engine.has_running_jobs():
-            raise HTTPException(status_code=409, detail="Перед установкой приостановите передачу.")
+            raise HTTPException(status_code=409, detail=tr("msg.pause_install"))
         # A manual POST counts as one active change. Startup has no request.
         if (
             active_changes > (0 if automatic else 1)
             or install_lock.locked() or check_lock.locked() or ctx.restarting
             or ctx.updater.last_info.state in {"downloading", "applying"}
         ):
-            raise HTTPException(status_code=409, detail="Дождитесь завершения текущей операции.")
+            raise HTTPException(status_code=409, detail=tr("msg.busy"))
 
     async def _tray_exit(confirmed: bool) -> str:
         # Runs on the server loop. Seal the queue before allowing the window to close.
@@ -280,7 +290,7 @@ def create_app(
         _check_install_allowed(automatic=automatic)
         async with install_lock:
             if ctx.pending_update is not None:
-                raise HTTPException(409, "Обновление уже скачано.")
+                raise HTTPException(409, tr("msg.already_downloaded"))
             try:
                 downloaded = await ctx.updater.download_update(
                     on_progress=lambda d, t: ctx.events.publish(
@@ -291,7 +301,7 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             except Exception as exc:
                 raise HTTPException(
-                    status_code=500, detail="Ошибка скачивания обновления."
+                    status_code=500, detail=tr("msg.download_error")
                 ) from exc
 
             info = ctx.updater.last_info
@@ -307,10 +317,10 @@ def create_app(
     async def _apply_update(action: str, version: str) -> dict[str, Any]:
         downloaded = ctx.pending_update
         if downloaded is None:
-            raise HTTPException(409, "Сначала скачайте обновление.")
+            raise HTTPException(409, tr("msg.download_first"))
         info = ctx.updater.last_info
         if info.state != "ready" or not version or version != info.latest_version:
-            raise HTTPException(409, "Версия обновления изменилась. Проверьте её ещё раз.")
+            raise HTTPException(409, tr("msg.version_changed"))
         if action in {"on_exit", "cancel"}:
             info.install_on_exit = action == "on_exit"
             ctx.events.publish("update_status", info.model_dump())
@@ -319,7 +329,7 @@ def create_app(
                 "will_restart": False, "info": info.model_dump(),
             }
         if action != "restart":
-            raise HTTPException(400, "Подтвердите установку обновления.")
+            raise HTTPException(400, tr("msg.confirm_update"))
         _check_install_allowed(automatic=False)
         async with install_lock:
             ctx.pending_update = None
@@ -330,7 +340,7 @@ def create_app(
                 will_restart = await asyncio.to_thread(ctx.updater.launch_self_replace, downloaded)
             except Exception as exc:
                 detail = str(exc) if isinstance(exc, LLLargeError) else (
-                    "Не удалось запустить установку обновления."
+                    tr("msg.start_update")
                 )
                 ctx.updater.last_info.state = "error"
                 ctx.updater.last_info.error = detail
@@ -351,7 +361,7 @@ def create_app(
         if ctx.pending_update is not None:
             return ctx.updater.last_info
         if check_lock.locked():
-            raise HTTPException(status_code=409, detail="Проверка обновлений уже идёт.")
+            raise HTTPException(status_code=409, detail=tr("msg.check_running"))
         async with check_lock:
             info = await ctx.updater.check_for_updates()
             ctx.events.publish("update_status", info.model_dump())
@@ -399,6 +409,7 @@ def create_app(
         ctx.shutdown_complete = True
 
     app = FastAPI(title="lllarge", version=__version__, lifespan=lifespan)
+    app.add_middleware(LanguageMiddleware, language=lambda: ctx.settings.language)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     app.state.ctx = ctx
 
@@ -419,21 +430,21 @@ def create_app(
         # Count in-flight scans, sign-ins and job starts, including time spent
         # awaiting a worker before a transfer becomes visible to the engine.
         if install_lock.locked() or ctx.restarting:
-            raise HTTPException(status_code=409, detail="Дождитесь завершения установки.")
+            raise HTTPException(status_code=409, detail=tr("msg.wait_install"))
         # A catalog refresh from the previous account must not finish after
         # logout has cleared the index. Also serialize job starts with login.
         changing = request.url.path.startswith("/api/auth/")
         copying = request.url.path.startswith(("/api/jobs/", "/api/remote/"))
         if changing and (account_change or copy_requests):
-            raise HTTPException(status_code=409, detail="Дождитесь завершения текущей операции.")
+            raise HTTPException(status_code=409, detail=tr("msg.busy"))
         if copying and account_change:
-            raise HTTPException(status_code=409, detail="Дождитесь завершения входа или выхода.")
+            raise HTTPException(status_code=409, detail=tr("msg.wait_auth"))
         nonlocal catalog_request
         indexing = request.url.path in (
             "/api/remote/duplicates", "/api/remote/sync-index", "/api/jobs/dry-run/upload"
         )
         if indexing and (catalog_request or engine.has_running_jobs()):
-            raise HTTPException(409, "Для сверки приостановите текущую передачу.")
+            raise HTTPException(409, tr("msg.pause_verify"))
         if indexing:
             catalog_request = True
         if changing:
@@ -471,7 +482,7 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     async def serve_ui() -> HTMLResponse:
         html_path = STATIC_DIR / "index.html"
-        content = html_path.read_text(encoding="utf-8")
+        content = render_ui(html_path.read_text(encoding="utf-8"), ctx.settings.language)
         injected = content.replace("__LLLARGE_SESSION_TOKEN__", ctx.session_token)
         nonce = secrets.token_urlsafe(20)
         return HTMLResponse(
@@ -486,10 +497,6 @@ def create_app(
                 ),
             },
         )
-
-    @app.get("/gsap-3.13.0.min.js")
-    async def serve_motion_library() -> FileResponse:
-        return FileResponse(STATIC_DIR / "gsap-3.13.0.min.js", media_type="text/javascript")
 
     @app.get("/icon.png")
     async def serve_icon() -> FileResponse:
@@ -534,7 +541,7 @@ def create_app(
             return {"path": None}
         target = Path(chosen[0])
         if target.suffix.lower() != ".json":
-            raise HTTPException(400, "Выберите имя файла с расширением .json.")
+            raise HTTPException(400, tr("msg.json_name"))
         settings = ctx.settings
         report = {
             "version": __version__,
@@ -549,9 +556,9 @@ def create_app(
             with target.open("x", encoding="utf-8") as stream:
                 stream.write(payload)
         except FileExistsError:
-            raise HTTPException(409, "Файл уже существует. Выберите другое имя.") from None
+            raise HTTPException(409, tr("msg.name_taken")) from None
         except OSError:
-            raise HTTPException(500, "Не удалось сохранить журнал. Смените папку.") from None
+            raise HTTPException(500, tr("msg.save_log")) from None
         return {"path": str(target)}
 
     # ------------------------------------------------------------------
@@ -575,7 +582,7 @@ def create_app(
     @app.post("/api/auth/login", response_model=AuthState, dependencies=[Depends(verify_token)])
     async def auth_login(req: LoginRequest) -> AuthState:
         if ctx.engine.has_running_jobs():
-            raise HTTPException(status_code=409, detail="Сначала приостановите передачу.")
+            raise HTTPException(status_code=409, detail=tr("msg.pause_first"))
         try:
             remember = req.remember if req.remember is not None else ctx.settings.remember_login
             state = await ctx.backend.login(req.apple_id, req.password, remember=remember)
@@ -603,7 +610,7 @@ def create_app(
     async def auth_2fa(req: TwoFactorRequest) -> dict[str, Any]:
         code = req.code.strip()
         if len(code) != 6 or not code.isascii() or not code.isdigit():
-            raise HTTPException(status_code=400, detail="Введите шесть цифр кода.")
+            raise HTTPException(status_code=400, detail=tr("msg.six_digits"))
         try:
             state = await ctx.backend.submit_2fa_code(code)
         except LLLargeError as exc:
@@ -617,7 +624,7 @@ def create_app(
     @app.post("/api/auth/logout", dependencies=[Depends(verify_token)])
     async def auth_logout() -> dict[str, str]:
         if ctx.engine.has_running_jobs():
-            raise HTTPException(status_code=409, detail="Сначала приостановите передачу.")
+            raise HTTPException(status_code=409, detail=tr("msg.pause_first"))
         await ctx.backend.logout()
         ctx.store.clear_remote_index(ctx.backend.service_name)
         ctx.events.publish("auth_updated", {"authenticated": False})
@@ -630,7 +637,7 @@ def create_app(
         seconds = math.ceil(ctx.engine.service_wait())
         if seconds:
             raise HTTPException(
-                503, detail=f"Пауза запросов к iCloud. Повторите проверку через {seconds} с.",
+                503, detail=tr("msg.verify_later", seconds),
                 headers={"Retry-After": str(seconds)},
             )
 
@@ -646,7 +653,7 @@ def create_app(
             _check_catalog_wait()
             raise HTTPException(
                 status_code=503,
-                detail="Не удалось завершить сверку с iCloud. Повторите проверку.",
+                detail=tr("msg.verify_failed"),
             ) from exc
 
     @app.post("/api/remote/sync-index", dependencies=[Depends(verify_token)])
@@ -654,9 +661,9 @@ def create_app(
         _check_catalog_wait()
         auth = await ctx.backend.get_auth_state(include_quota=False)
         if not auth.authenticated or not auth.account_key:
-            raise HTTPException(status_code=401, detail="Войдите в аккаунт.")
+            raise HTTPException(status_code=401, detail=tr("msg.sign_in"))
         if cloud.lock.locked():
-            raise HTTPException(409, "Каталог уже обновляется.")
+            raise HTTPException(409, tr("msg.updating_catalog"))
         total = await _refresh(auth.account_key)
         facets = ctx.store.get_remote_facets(ctx.backend.service_name)
         return {"indexed": total, "facets": facets}
@@ -668,18 +675,18 @@ def create_app(
         _check_catalog_wait()
         auth = await ctx.backend.get_auth_state(include_quota=False)
         if not auth.authenticated or not auth.account_key:
-            raise HTTPException(401, "Войдите в аккаунт.")
+            raise HTTPException(401, tr("msg.sign_in"))
         job = ctx.store.get_job(job_id) if job_id else None
         if job_id and (not job or job.service != ctx.backend.service_name
                        or job.direction != "upload"
                        or json.loads(job.config_json).get("account_key") != auth.account_key):
-            raise HTTPException(404, "Задача не найдена в текущем аккаунте.")
+            raise HTTPException(404, tr("msg.unknown_task"))
         try:
             return await audit.report(auth.account_key, job, deep, offset)
         except AuthExpiredError as exc:
-            raise HTTPException(401, "Повторите вход в iCloud.") from exc
+            raise HTTPException(401, tr("msg.sign_in_again")) from exc
         except (CatalogInterrupted, LLLargeError, OSError, sqlite3.Error) as exc:
-            raise HTTPException(503, "Сверка не завершена. Повторите позже.") from exc
+            raise HTTPException(503, tr("msg.incomplete")) from exc
 
     @app.get("/api/remote/browse", dependencies=[Depends(verify_token)])
     async def browse_remote(
@@ -743,7 +750,7 @@ def create_app(
     async def get_job(job_id: str) -> dict[str, Any]:
         job = ctx.store.get_job(job_id)
         if job is None:
-            raise HTTPException(status_code=404, detail="Задача не найдена")
+            raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
         return {**job.model_dump(), "runtime": ctx.engine.get_runtime_stats(job_id)}
 
     @app.post(
@@ -757,7 +764,7 @@ def create_app(
         if missing:
             journal.record("read_error")
             raise HTTPException(
-                status_code=400, detail=f"Путь не найден: {', '.join(missing)}"
+                status_code=400, detail=tr("msg.path_not_found", ', '.join(missing))
             )
 
         options = ctx.settings.model_copy()
@@ -767,12 +774,12 @@ def create_app(
             else options.check_remote
         )
         if req.verify_content and not check_remote:
-            raise HTTPException(status_code=409, detail="Сначала включите сверку с iCloud.")
+            raise HTTPException(status_code=409, detail=tr("msg.enable_cloud"))
         if check_remote:
             _check_catalog_wait()
         auth = await ctx.backend.get_auth_state(include_quota=not check_remote)
         if not auth.authenticated or not auth.account_key:
-            raise HTTPException(status_code=401, detail="Перед анализом войдите в аккаунт.")
+            raise HTTPException(status_code=401, detail=tr("msg.analysis_sign_in"))
 
         def _on_progress(step: int, label: str, pct: float, detail: str) -> None:
             ctx.events.publish(
@@ -787,7 +794,7 @@ def create_app(
                 await _refresh(auth.account_key, prepared[1], req.verify_content)
                 current = await ctx.backend.get_auth_state()
                 if not current.authenticated or current.account_key != auth.account_key:
-                    raise HTTPException(status_code=401, detail="Аккаунт изменился. Войдите снова.")
+                    raise HTTPException(status_code=401, detail=tr("msg.account_changed"))
                 auth = current
             _, summary = await asyncio.to_thread(
                 run_upload_dry_run,
@@ -805,7 +812,7 @@ def create_app(
         except OSError as exc:
             journal.record("read_error")
             raise HTTPException(
-                status_code=400, detail=f"Не удалось прочитать путь: {exc.filename or exc}"
+                status_code=400, detail=tr("msg.read_path", exc.filename or exc)
             ) from exc
         journal.plan(summary)
         return summary
@@ -818,17 +825,17 @@ def create_app(
     async def dry_run_download(req: DownloadDryRunRequest) -> DryRunSummary:
         target = Path(req.target_dir)
         if target.exists() and not target.is_dir():
-            raise HTTPException(status_code=400, detail="Выберите папку назначения.")
+            raise HTTPException(status_code=400, detail=tr("msg.destination"))
         auth = await ctx.backend.get_auth_state(include_quota=False)
         if not auth.authenticated or not auth.account_key:
-            raise HTTPException(status_code=401, detail="Перед скачиванием войдите в аккаунт.")
+            raise HTTPException(status_code=401, detail=tr("msg.download_sign_in"))
 
         def verify_selection() -> None:
             if (
                 req.catalog_revision is not None
                 and req.catalog_revision != ctx.store.catalog_revision(ctx.backend.service_name)
             ):
-                raise HTTPException(409, "Каталог изменился. Обновите список и проверьте выбор.")
+                raise HTTPException(409, tr("msg.refresh_selection"))
 
         verify_selection()
         _, summary = await asyncio.to_thread(
@@ -856,7 +863,7 @@ def create_app(
     )
     async def start_job(job_id: str) -> JobRecord:
         if ctx.store.get_job(job_id) is None:
-            raise HTTPException(status_code=404, detail="Задача не найдена")
+            raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
         try:
             await ctx.engine.start_job(job_id)
         except ValueError as exc:
@@ -872,7 +879,7 @@ def create_app(
     )
     async def pause_job(job_id: str) -> JobRecord:
         if ctx.store.get_job(job_id) is None:
-            raise HTTPException(status_code=404, detail="Задача не найдена")
+            raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
         await ctx.engine.pause_job(job_id)
         cloud.after_pause()
         job = ctx.store.get_job(job_id)
@@ -886,7 +893,7 @@ def create_app(
     )
     async def cancel_job(job_id: str) -> JobRecord:
         if ctx.store.get_job(job_id) is None:
-            raise HTTPException(status_code=404, detail="Задача не найдена")
+            raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
         await ctx.engine.cancel_job(job_id)
         job = ctx.store.get_job(job_id)
         assert job is not None
@@ -897,11 +904,11 @@ def create_app(
         # A start or retry can still be awaiting account validation before the
         # engine has a running task. The current request itself counts as one.
         if job_actions[job_id] > 1:
-            raise HTTPException(409, "Дождитесь завершения действия с задачей.")
+            raise HTTPException(409, tr("msg.wait_task"))
         try:
             ctx.engine.close_job(job_id)
         except KeyError:
-            raise HTTPException(404, "Задача не найдена") from None
+            raise HTTPException(404, tr("msg.task_not_found")) from None
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return {"closed": True}
@@ -909,7 +916,7 @@ def create_app(
     @app.post("/api/jobs/{job_id}/retry-failed", dependencies=[Depends(verify_token)])
     async def retry_failed(job_id: str, req: RetryFailedRequest | None = None) -> dict[str, int]:
         if ctx.store.get_job(job_id) is None:
-            raise HTTPException(status_code=404, detail="Задача не найдена")
+            raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
         ids = req.item_ids if req else None
         try:
             requeued = await ctx.engine.retry_failed(
@@ -932,14 +939,18 @@ def create_app(
         offset: int = Query(default=0, ge=0),
     ) -> PaginatedItems:
         if ctx.store.get_job(job_id) is None:
-            raise HTTPException(status_code=404, detail="Задача не найдена")
-        return ctx.store.list_items(
+            raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
+        page = ctx.store.list_items(
             job_id,
             tab=tab,
             search=search,
             limit=limit,
             offset=offset,
         )
+        for item in page.items:
+            if item.last_error_user_message:
+                item.last_error_user_message = localized_error(item.last_error_user_message)
+        return page
 
     @app.get("/api/jobs/{job_id}/report", dependencies=[Depends(verify_token)])
     async def export_report(
@@ -949,7 +960,7 @@ def create_app(
         try:
             body = ctx.store.export_job_report(job_id, fmt=fmt)
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Задача не найдена") from exc
+            raise HTTPException(status_code=404, detail=tr("msg.task_not_found")) from exc
         media = "text/csv; charset=utf-8" if fmt == "csv" else "application/json; charset=utf-8"
         headers = {"Content-Disposition": f'attachment; filename="lllarge-report-{job_id}.{fmt}"'}
         return Response(content=body, media_type=media, headers=headers)
@@ -996,9 +1007,9 @@ def create_app(
     @app.post("/api/installation/install", dependencies=[Depends(verify_token)])
     async def install_application() -> InstallationStatus:
         if ctx.updater.last_info.install_on_exit:
-            raise HTTPException(409, "Сначала завершите установку обновления.")
+            raise HTTPException(409, tr("msg.finish_install"))
         if ctx.backend.service_name == "mock":
-            raise HTTPException(status_code=409, detail="В деморежиме установка недоступна.")
+            raise HTTPException(status_code=409, detail=tr("msg.demo_install"))
         _check_install_allowed(automatic=False)
         async with install_lock:
             try:
@@ -1007,7 +1018,7 @@ def create_app(
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             status = InstallationStatus(**result)
             if not status.installed:
-                raise HTTPException(status_code=409, detail="Не удалось проверить установку.")
+                raise HTTPException(status_code=409, detail=tr("msg.check_install"))
             if not status.running_installed and ctx.on_request_exit is not None:
                 ctx.restart_after_install = status.will_restart = True
                 _request_restart()
@@ -1024,11 +1035,14 @@ def create_app(
     async def update_status() -> UpdateInfo:
         if offline_demo:
             return UpdateInfo(current_version=__version__, state="disabled")
-        return await asyncio.to_thread(ctx.updater.get_status)
+        info = ctx.updater.get_status()
+        if info.error:
+            return info.model_copy(update={"error": localized_error(info.error)})
+        return info
 
     def require_updates() -> None:
         if offline_demo:
-            raise HTTPException(status_code=409, detail="Обновления отключены в деморежиме.")
+            raise HTTPException(status_code=409, detail=tr("msg.demo_updates"))
 
     @app.post(
         "/api/updates/check",
@@ -1038,22 +1052,6 @@ def create_app(
     async def update_check() -> UpdateInfo:
         require_updates()
         return await _check_updates()
-
-    @app.post(
-        "/api/updates/token",
-        response_model=UpdateInfo,
-        dependencies=[Depends(verify_token)],
-    )
-    async def update_token(req: UpdateTokenRequest) -> UpdateInfo:
-        require_updates()
-        try:
-            info = await asyncio.to_thread(ctx.updater.save_token, req.token)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=500, detail="Не удалось сохранить токен в Credential Manager."
-            ) from exc
-        ctx.events.publish("update_status", info.model_dump())
-        return info
 
     @app.post("/api/updates/install", dependencies=[Depends(verify_token)])
     async def update_install() -> dict[str, Any]:

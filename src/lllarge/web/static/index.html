@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="system">
+<html lang="[[locale]]" data-theme="system">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -923,8 +923,14 @@
   .jd-stats { align-items: baseline; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .jd-stats strong { font-size: 1.7rem; margin-right: 0.75rem; letter-spacing: -0.03em; font-weight: 600; }
   .jd-detail .m3-progress { height: 0.56rem; margin-top: 0.6rem; }
-  #jd-eta { display: flex; align-items: center; gap: .45rem; margin-top: .75rem; font-size: .875rem; font-variant-numeric: tabular-nums; }
-  #jd-eta svg { width: 1rem; height: 1rem; }
+  #jd-eta {
+    display: flex; align-items: center; gap: .45rem; margin-top: .75rem;
+    font-size: .875rem; font-variant-numeric: tabular-nums; container: eta / inline-size;
+  }
+  #jd-eta svg { width: 1rem; height: 1rem; flex: none; }
+  @container eta (max-width: 24rem) {
+    #jd-eta-text { display: flex; align-items: center; min-height: 3em; }
+  }
   .jd-activity { font-size: 0.875rem; margin-top: 0.75rem; overflow-wrap: anywhere; }
   #jd-transfers { display: grid; gap: .85rem; margin-top: 1.1rem; }
   .jd-transfer {
@@ -1107,7 +1113,7 @@
   .inset { background: var(--md-sys-color-surface-container-low); border-radius: .8rem; padding: .4rem 1rem; }
   .inset > * { padding-block: .7rem; }
   .inset, #install-slot { margin-bottom: 1rem; }
-  .inset select, #set-speed { width: auto; max-width: 100%; }
+  .inset select, #set-language, #set-speed { width: auto; max-width: 100%; }
   .m3-switch:focus-within .m3-switch-track { outline: 2px solid var(--md-sys-color-primary); outline-offset: 3px; }
   #upd-status-chip { margin-left: auto; white-space: normal; }
   #settings-feedback { margin: 0; color: var(--md-sys-color-on-surface-variant); font-size: .9rem; }
@@ -1244,19 +1250,18 @@
     *, *::before, *::after { transition: none !important; animation: none !important; }
   }
 </style>
-<script defer src="/gsap-3.13.0.min.js"></script>
 </head>
 <body>
-<div class="m3-boot-splash" id="app-boot-splash" aria-label="Загрузка lllarge">
+<div class="m3-boot-splash" id="app-boot-splash" aria-label="[[ui.loading_lllarge]]">
   <img src="/icon.png" alt="lllarge" class="m3-boot-logo" />
   <div class="m3-boot-title">lllarge</div>
-  <div class="m3-boot-sub">Загрузка интерфейса…</div>
-  <div class="m3-boot-track" role="progressbar" aria-label="Запуск" aria-valuenow="0"><div class="m3-boot-bar"></div></div>
+  <div class="m3-boot-sub">[[ui.loading_the_interface]]</div>
+  <div class="m3-boot-track" role="progressbar" aria-label="[[ui.starting]]" aria-valuenow="0"><div class="m3-boot-bar"></div></div>
 </div>
 <div class="m3-shell">
 
   <!-- ==================== M3 NAVIGATION DRAWER / RAIL / BOTTOM BAR ==================== -->
-  <aside class="m3-nav-drawer" aria-label="Навигация">
+  <aside class="m3-nav-drawer" aria-label="[[ui.navigation]]">
     <div class="m3-brand">
       <img src="/icon.png" alt="lllarge" style="width:2.6rem;height:2.6rem;display:block;flex-shrink:0;" />
       <div class="m3-brand-text">
@@ -1265,47 +1270,47 @@
       </div>
     </div>
 
-    <button class="m3-fab" data-jump="new" title="Создать новую задачу">
+    <button class="m3-fab" data-jump="new" title="[[ui.create_a_new_task]]">
       <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2Z"/></svg>
-      <span class="m3-fab-text">Новая задача</span>
+      <span class="m3-fab-text">[[ui.new_task]]</span>
     </button>
 
     <nav class="m3-nav-list">
       <button class="m3-nav-btn active" data-page="jobs">
         <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M4 10.5c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5 1.5-.67 1.5-1.5-.67-1.5-1.5-1.5Zm0-6c-.83 0-1.5.67-1.5 1.5S3.17 7.5 4 7.5 5.5 6.83 5.5 6 4.83 4.5 4 4.5Zm0 12c-.83 0-1.5.68-1.5 1.5s.68 1.5 1.5 1.5 1.5-.68 1.5-1.5-.67-1.5-1.5-1.5ZM7 19h14v-2H7v2Zm0-6h14v-2H7v2Zm0-8v2h14V5H7Z"/></svg></span>
-        <span class="m3-nav-label">Задачи</span>
+        <span class="m3-nav-label">[[ui.tasks]]</span>
         <span class="m3-nav-badge" id="nav-jobs-count">0</span>
       </button>
 
       <button class="m3-nav-btn" data-page="new">
         <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4v6Zm-4 2h14v2H5v-2Z"/></svg></span>
-        <span class="m3-nav-label">Копирование</span>
+        <span class="m3-nav-label">[[ui.copy]]</span>
       </button>
 
       <button class="m3-nav-btn" data-page="account">
         <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2Zm0 4c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6Zm0 14c-2.03 0-4.43-.82-6.14-2.88a9.947 9.947 0 0 1 12.28 0C16.43 19.18 14.03 20 12 20Z"/></svg></span>
-        <span class="m3-nav-label">Аккаунт</span>
+        <span class="m3-nav-label">[[ui.account]]</span>
       </button>
 
       <button class="m3-nav-btn" data-page="settings">
         <span class="m3-nav-pill"><svg class="ico" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58ZM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6Z"/></svg></span>
-        <span class="m3-nav-label">Настройки</span>
+        <span class="m3-nav-label">[[ui.settings]]</span>
       </button>
     </nav>
 
     <!-- Google-Drive-style Storage Summary in Drawer -->
     <div class="m3-drawer-storage">
-      <button data-jump="account" title="Открыть аккаунт и квоту iCloud">
+      <button data-jump="account" title="[[ui.open_icloud_account_and_storage]]">
         <span class="m3-drawer-storage-head">
-          <span>Хранилище iCloud</span>
+          <span>[[ui.icloud_storage]]</span>
           <span class="status-dot warn" id="drawer-dot"></span>
         </span>
         <span class="m3-progress"><span class="m3-progress-bar ok" id="drawer-quota-bar" style="display:block;width:0%;"></span></span>
-        <span class="m3-drawer-storage-sub" id="drawer-quota-text">Проверка подключения…</span>
+        <span class="m3-drawer-storage-sub" id="drawer-quota-text">[[ui.checking_connection]]</span>
       </button>
-      <button id="drawer-index" title="Открыть настройки индекса iCloud">
+      <button id="drawer-index" title="[[ui.open_icloud_index_settings]]">
         <span id="drawer-index-dot" class="status-dot neutral"></span>
-        <span id="drawer-index-label">Индекс iCloud</span>
+        <span id="drawer-index-label">[[ui.icloud_index]]</span>
       </button>
     </div>
   </aside>
@@ -1313,14 +1318,14 @@
   <!-- ==================== MAIN CONTENT COLUMN ==================== -->
   <div class="m3-main-col">
     <header class="m3-topbar">
-      <h1 class="m3-topbar-title" id="topbar-title">Задачи</h1>
+      <h1 class="m3-topbar-title" id="topbar-title">[[ui.tasks]]</h1>
       <div class="m3-topbar-actions">
-        <button class="m3-btn icon-only" id="btn-theme-toggle" title="Тема: Авто (системная)">
+        <button class="m3-btn icon-only" id="btn-theme-toggle" title="[[ui.theme_system_default]]">
           <svg class="ico" id="theme-icon-svg" viewBox="0 0 24 24"><path d="M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10Zm0-18c4.41 0 8 3.59 8 8s-3.59 8-8 8V4Z"/></svg>
         </button>
         <button class="m3-btn tonal sm" id="top-account-btn" data-jump="account">
           <span class="status-dot warn" id="top-dot"></span>
-          <span id="top-status">Проверка iCloud…</span>
+          <span id="top-status">[[ui.checking_icloud]]</span>
         </button>
       </div>
     </header>
@@ -1329,24 +1334,24 @@
     <main class="m3-content">
       <dialog id="duplicate-dialog" aria-labelledby="duplicate-heading">
         <form method="dialog" class="copy-stack">
-          <h2 id="duplicate-heading">Дубли в iCloud</h2>
+          <h2 id="duplicate-heading">[[ui.duplicates_in_icloud]]</h2>
           <div id="duplicate-summary" role="status"></div>
           <div id="duplicate-list"></div>
-          <div class="muted">Сравниваем оригиналы по размеру и SHA-256. Для Live Photo проверяем также видео. Файлы остаются в iCloud.</div>
+          <div class="muted">[[ui.duplicate_rules]]</div>
           <div class="row">
-            <button type="button" class="m3-btn tonal sm" id="duplicate-deep" hidden>Сверить содержимое</button>
-            <button type="button" class="m3-btn sm" id="duplicate-next" hidden>Ещё группы</button>
-            <button class="m3-btn filled sm" autofocus>Закрыть</button>
+            <button type="button" class="m3-btn tonal sm" id="duplicate-deep" hidden>[[ui.verify_contents]]</button>
+            <button type="button" class="m3-btn sm" id="duplicate-next" hidden>[[ui.more_groups]]</button>
+            <button class="m3-btn filled sm" autofocus>[[ui.close]]</button>
           </div>
         </form>
       </dialog>
       <dialog id="confirm-update" aria-labelledby="update-heading" aria-describedby="update-help">
         <div class="copy-stack">
-          <h2 id="update-heading">Обновление готово</h2>
-          <div id="update-help" class="muted">Обновление скачано и проверено. Выберите, когда его установить.</div>
-          <button type="button" class="m3-btn filled" value="restart">Установить и перезапустить</button>
-          <button type="button" class="m3-btn tonal" id="update-on-exit" value="on_exit">Установить при выходе</button>
-          <button type="button" class="m3-btn" value="dismiss" autofocus>Не сейчас</button>
+          <h2 id="update-heading">[[ui.update_ready]]</h2>
+          <div id="update-help" class="muted">[[ui.update_install_prompt]]</div>
+          <button type="button" class="m3-btn filled" value="restart">[[ui.install_and_restart]]</button>
+          <button type="button" class="m3-btn tonal" id="update-on-exit" value="on_exit">[[ui.install_on_exit]]</button>
+          <button type="button" class="m3-btn" value="dismiss" autofocus>[[ui.not_now]]</button>
         </div>
       </dialog>
 
@@ -1354,17 +1359,17 @@
       <div class="m3-card-tonal" id="update-banner" style="display:none; border:1px solid var(--md-sys-color-primary);">
         <div class="between">
           <div>
-            <strong id="upd-banner-title">Доступно обновление lllarge</strong>
+            <strong id="upd-banner-title">[[ui.lllarge_update_available]]</strong>
             <div class="muted" id="upd-banner-sub" style="font-size:0.84rem;"></div>
           </div>
           <div class="row">
-            <button class="m3-btn sm" id="btn-upd-notes">Что нового</button>
-            <button class="m3-btn filled sm" id="btn-upd-install-top">Обновить</button>
+            <button class="m3-btn sm" id="btn-upd-notes">[[ui.release_notes]]</button>
+            <button class="m3-btn filled sm" id="btn-upd-install-top">[[ui.refresh]]</button>
           </div>
         </div>
         <div id="upd-progress-wrap" style="display:none;">
           <div class="m3-progress"><div class="m3-progress-bar" id="upd-progress-bar" style="width:0%;"></div></div>
-          <div class="muted" id="upd-progress-text" role="status" style="font-size:0.8rem; margin-top:0.3rem;">Скачивание обновления…</div>
+          <div class="muted" id="upd-progress-text" role="status" style="font-size:0.8rem; margin-top:0.3rem;">[[ui.downloading_update]]</div>
         </div>
         <pre id="upd-notes-box" class="tech-box" style="display:none; white-space:pre-wrap; margin:0; max-height:12rem; overflow:auto;"></pre>
       </div>
@@ -1375,13 +1380,13 @@
           <div class="install-summary">
             <div class="install-heading">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2h2v8h3l-4 4-4-4h3zM4 5h4v2H4v10h16V7h-4V5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2H10v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></svg>
-              <h2 class="m3-card-title" id="install-title">Установить lllarge для Windows</h2>
+              <h2 class="m3-card-title" id="install-title">[[ui.install_lllarge_for_windows]]</h2>
             </div>
             <p class="m3-subtitle" id="install-description" role="status"></p>
           </div>
           <div class="row">
-            <button class="m3-btn sm" id="btn-portable">Без установки</button>
-            <button class="m3-btn filled sm" id="btn-install-app">Установить</button>
+            <button class="m3-btn sm" id="btn-portable">[[ui.skip_installation]]</button>
+            <button class="m3-btn filled sm" id="btn-install-app">[[ui.install]]</button>
           </div>
         </div>
         <div class="mono muted" id="install-path"></div>
@@ -1410,36 +1415,36 @@
             <div class="row jd-actions">
               <button class="m3-btn tonal" id="jd-toggle-btn">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path id="jd-toggle-icon"/></svg>
-                <span id="jd-toggle-label">Пауза</span>
+                <span id="jd-toggle-label">[[ui.pause]]</span>
               </button>
               <button class="m3-btn" id="jd-close" aria-controls="jd-close-box" aria-expanded="false" hidden>
                 <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
-                Убрать из списка
+                [[ui.remove_from_list]]
               </button>
-              <button class="m3-btn icon-only" id="jd-more-btn" aria-label="Действия с задачей" aria-controls="jd-more" aria-expanded="false">
+              <button class="m3-btn icon-only" id="jd-more-btn" aria-label="[[ui.task_actions]]" aria-controls="jd-more" aria-expanded="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
               </button>
               <div class="m3-card jd-more" id="jd-more" hidden>
-                <button class="m3-btn sm" id="jd-report">Скачать отчёт</button>
-                <button class="m3-btn sm" data-jump="journal">Журнал</button>
-                <button class="m3-btn sm" id="jd-cancel">Отменить задачу…</button>
+                <button class="m3-btn sm" id="jd-report">[[ui.download_report]]</button>
+                <button class="m3-btn sm" data-jump="journal">[[ui.journal]]</button>
+                <button class="m3-btn sm" id="jd-cancel">[[ui.cancel_task]]</button>
               </div>
             </div>
           </div>
 
           <div class="confirm-box" id="jd-close-box" role="group" aria-labelledby="jd-close-text">
-            <span id="jd-close-text">Убрать задачу из списка? Файлы на компьютере и в iCloud сохранятся. После этого отчёт и повтор передачи будут недоступны.</span>
+            <span id="jd-close-text">[[ui.remove_task_prompt]]</span>
             <div class="row">
-              <button class="m3-btn sm" id="jd-close-no">Оставить задачу</button>
-              <button class="m3-btn tonal sm" id="jd-close-yes">Убрать из списка</button>
+              <button class="m3-btn sm" id="jd-close-no">[[ui.keep_task]]</button>
+              <button class="m3-btn tonal sm" id="jd-close-yes">[[ui.remove_from_list]]</button>
             </div>
           </div>
 
           <div class="confirm-box" id="jd-cancel-box">
-            <span>Отменить копирование? Оригиналы и готовые копии сохранятся.</span>
+            <span>[[ui.cancel_task_prompt]]</span>
             <div class="row">
-              <button class="m3-btn sm" id="jd-cancel-no">Оставить задачу</button>
-              <button class="m3-btn danger sm" id="jd-cancel-yes">Отменить задачу</button>
+              <button class="m3-btn sm" id="jd-cancel-no">[[ui.keep_task]]</button>
+              <button class="m3-btn danger sm" id="jd-cancel-yes">[[ui.confirm_cancel]]</button>
             </div>
           </div>
           <div id="jd-live-frame">
@@ -1450,29 +1455,29 @@
                   <div><strong id="jd-percent"></strong><span id="jd-prog-left" class="muted"></span></div>
                   <span id="jd-prog-right" class="muted"></span>
                 </div>
-                <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="Скопировано файлов">
+                <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="[[ui.files_copied]]">
                   <div class="m3-progress-bar" id="jd-prog-fill" style="width:0%"></div>
                 </div>
-                <div id="jd-eta" class="muted" hidden title="По оставшемуся объёму и средней скорости с запуска или возобновления задачи">
+                <div id="jd-eta" class="muted" title="[[ui.eta_hint]]">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-                  <span id="jd-eta-text"></span>
+                  <span id="jd-eta-text">[[ui.estimating_time_remaining]]</span>
                 </div>
                 <div class="jd-activity muted" id="jd-activity-text" hidden></div>
-                <div id="jd-transfers" aria-label="Активные передачи" hidden></div>
+                <div id="jd-transfers" aria-label="[[ui.active_transfers]]" hidden></div>
               </div>
 
               <div class="m3-banner err" id="jd-auth-banner" hidden>
-                <span>Чтобы продолжить, войдите в iCloud.</span>
-                <button class="m3-btn filled sm" data-jump="account">Войти</button>
+                <span>[[ui.sign_in_to_icloud_to_continue]]</span>
+                <button class="m3-btn filled sm" data-jump="account">[[ui.sign_in]]</button>
               </div>
               <div class="m3-banner calm" id="jd-audit" hidden>
                 <span id="jd-audit-text" role="status"></span>
-                <button class="m3-btn sm" id="jd-recheck">Сверить ещё раз</button>
-                <button class="m3-btn tonal sm" id="jd-duplicates">Посмотреть дубли</button>
+                <button class="m3-btn sm" id="jd-recheck">[[ui.verify_again]]</button>
+                <button class="m3-btn tonal sm" id="jd-duplicates">[[ui.view_duplicates]]</button>
               </div>
               <div class="m3-banner err" id="jd-errors" hidden>
                 <span id="jd-failed-count" role="status"></span>
-                <button class="m3-btn sm" id="jd-show-errors">Показать ошибки</button>
+                <button class="m3-btn sm" id="jd-show-errors">[[ui.show_errors]]</button>
               </div>
             </div>
           </div>
@@ -1480,20 +1485,20 @@
           <details class="jd-files" id="jd-files">
             <summary>
               <svg viewBox="0 0 24 24" class="muted" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></svg>
-              Очередь файлов
+              [[ui.file_queue]]
               <svg viewBox="0 0 24 24" class="jd-chevron muted" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
             </summary>
             <div class="m3-tabs" id="jd-subtabs">
-              <button class="active" data-sub="queue" aria-pressed="true">Очередь</button>
-              <button data-sub="skips">Дубли</button>
-              <button data-sub="quarantine">Ошибки</button>
-              <button data-sub="report">Отчёт</button>
+              <button class="active" data-sub="queue" aria-pressed="true">[[ui.queue]]</button>
+              <button data-sub="skips">[[ui.duplicates]]</button>
+              <button data-sub="quarantine">[[ui.errors]]</button>
+              <button data-sub="report">[[ui.report]]</button>
             </div>
             <div class="between">
-              <input type="text" id="jd-search" aria-label="Поиск по имени файла" placeholder="Поиск по имени файла">
+              <input type="text" id="jd-search" aria-label="[[ui.search_by_file_name]]" placeholder="[[ui.search_by_file_name]]">
               <div class="row" id="jd-sub-actions">
-                <button class="m3-btn tonal sm" data-jump="journal">Журнал</button>
-                <button class="m3-btn filled sm" id="btn-retry-all-q">Повторить все</button>
+                <button class="m3-btn tonal sm" data-jump="journal">[[ui.journal]]</button>
+                <button class="m3-btn filled sm" id="btn-retry-all-q">[[ui.retry_all]]</button>
               </div>
             </div>
             <div class="table-wrap">
@@ -1507,47 +1512,47 @@
         </div>
         <div class="m3-card-tonal jd-empty" id="jobs-empty" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18H6a5 5 0 0 1-.5-10 7 7 0 0 1 13.2 1.5A4.3 4.3 0 0 1 18 18h-1M12 21V11m-4 4 4-4 4 4"/></svg>
-          <h2 class="m3-card-title">Пока нет задач</h2>
-          <button class="m3-btn filled" data-jump="new">Выбрать файлы</button>
+          <h2 class="m3-card-title">[[ui.no_tasks_yet]]</h2>
+          <button class="m3-btn filled" data-jump="new">[[ui.choose_files]]</button>
         </div>
       </section>
 
       <!-- ==================== 2. НОВАЯ ЗАДАЧА ==================== -->
       <section class="page" data-panel="new">
         <div class="m3-banner calm" id="copy-signin" hidden>
-          <span>Для копирования нужен вход в iCloud.</span>
-          <button class="m3-btn filled sm" data-jump="account">Войти</button>
+          <span>[[ui.sign_in_to_copy]]</span>
+          <button class="m3-btn filled sm" data-jump="account">[[ui.sign_in]]</button>
         </div>
         <div class="between copy-toolbar">
-          <div class="m3-seg" id="dir-seg" role="group" aria-label="Куда копировать">
-            <button class="active" data-dir="upload" aria-pressed="true"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg> В iCloud</button>
-            <button data-dir="download" aria-pressed="false"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> На компьютер</button>
+          <div class="m3-seg" id="dir-seg" role="group" aria-label="[[ui.destination]]">
+            <button class="active" data-dir="upload" aria-pressed="true"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg> [[ui.to_icloud]]</button>
+            <button data-dir="download" aria-pressed="false"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> [[ui.to_computer]]</button>
           </div>
-          <button id="copy-settings" class="m3-btn sm"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> Параметры</button>
+          <button id="copy-settings" class="m3-btn sm"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> [[ui.options]]</button>
         </div>
         <div id="new-upload" class="copy-stack">
           <div class="m3-card" id="up-source">
             <div class="copy-label">
               <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg></span>
-              <div><h2 class="m3-card-title">Что загрузить в iCloud?</h2>
-                <p class="m3-subtitle">Добавьте папки с разных дисков. Проверим их вместе и пропустим одинаковые файлы.</p>
+              <div><h2 class="m3-card-title">[[ui.upload_sources]]</h2>
+                <p class="m3-subtitle">[[ui.upload_sources_hint]]</p>
               </div>
             </div>
             <div class="row">
-              <button class="m3-btn tonal" id="btn-pick-folder">Добавить папку</button>
-              <button class="m3-btn outlined" id="btn-pick-files">Добавить файлы</button>
+              <button class="m3-btn tonal" id="btn-pick-folder">[[ui.add_folder]]</button>
+              <button class="m3-btn outlined" id="btn-pick-files">[[ui.add_files]]</button>
             </div>
             <details class="disclosure compact">
-              <summary>Указать путь вручную</summary>
+              <summary>[[ui.enter_a_path_manually]]</summary>
               <div class="row copy-path">
-                <input type="text" id="up-path" aria-label="Пути через точку с запятой" placeholder="Несколько путей через ;">
-                <button class="m3-btn tonal sm" id="btn-add-path">Добавить</button>
+                <input type="text" id="up-path" aria-label="[[ui.separate_paths_with_semicolons]]" placeholder="[[ui.enter_paths_separated_by_semicolons]]">
+                <button class="m3-btn tonal sm" id="btn-add-path">[[ui.add]]</button>
               </div>
             </details>
             <div id="up-selection" hidden>
               <div class="between">
                 <strong id="up-count" aria-live="polite"></strong>
-                <button class="m3-btn sm" id="btn-clear-sources">Очистить список</button>
+                <button class="m3-btn sm" id="btn-clear-sources">[[ui.clear_list]]</button>
               </div>
               <div id="up-list" class="inset"></div>
               <div id="up-pages" class="row"></div>
@@ -1558,15 +1563,15 @@
                   <input type="checkbox" role="switch" id="up-auto-start" autocomplete="off" aria-describedby="up-start-hint">
                   <span class="m3-switch-track"></span>
                 </span>
-                Загрузить сразу после проверки
+                [[ui.upload_after_check]]
               </label>
-              <button class="m3-btn filled" id="btn-run-dryrun" disabled>Проверить</button>
+              <button class="m3-btn filled" id="btn-run-dryrun" disabled>[[ui.check]]</button>
             </div>
             <span class="muted" id="up-start-hint"></span>
           </div>
 
           <div id="dryrun-progress" class="m3-card" role="status" hidden>
-            <div class="between"><strong id="dr-step-label">Проверяем файлы…</strong><span id="dr-step-detail"></span></div>
+            <div class="between"><strong id="dr-step-label">[[ui.checking_files]]</strong><span id="dr-step-detail"></span></div>
             <div class="m3-progress"><div class="m3-progress-bar" id="dr-step-fill"></div></div>
           </div>
           <div id="dryrun-result" class="m3-card simple-card" hidden>
@@ -1575,12 +1580,12 @@
                 <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg></span>
                 <div><h2 class="m3-card-title" id="dr-source"></h2><span class="muted" id="dr-found"></span></div>
               </div>
-              <button class="m3-btn tonal sm" id="btn-change-source">Изменить</button>
+              <button class="m3-btn tonal sm" id="btn-change-source">[[ui.edit]]</button>
             </div>
             <div class="copy-stack">
               <div class="between">
                 <div>
-                  <span class="muted">К загрузке</span>
+                  <span class="muted">[[ui.ready_to_upload]]</span>
                   <div aria-live="polite"><strong id="dr-total"></strong> <span id="dr-volume"></span></div>
                 </div>
                 <span class="copy-status" id="dr-quota-badge"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3 3 5-6 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></svg><span></span></span>
@@ -1593,51 +1598,51 @@
               </details>
               <div class="copy-alert" id="dr-extra" hidden>
                 <span id="dr-warning"></span>
-                <button class="m3-btn sm outlined" id="btn-verify-content" hidden>Сверить по содержимому</button>
+                <button class="m3-btn sm outlined" id="btn-verify-content" hidden>[[ui.verify_by_content]]</button>
               </div>
             </div>
             <div class="between">
-              <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Оригиналы останутся на компьютере</span>
-              <button class="m3-btn filled" id="btn-start-from-dryrun" disabled><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg> Загрузить</button>
+              <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.local_originals_safe]]</span>
+              <button class="m3-btn filled" id="btn-start-from-dryrun" disabled><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg> [[ui.upload]]</button>
             </div>
           </div>
         </div>
 
         <div id="new-download" class="m3-card simple-card" hidden>
           <div class="row copy-filter">
-            <select id="dl-facets" aria-label="Фильтр медиатеки"><option>Все файлы</option></select>
-            <input type="search" id="dl-search" placeholder="Поиск по имени" aria-label="Поиск по имени">
-            <button class="m3-btn sm" id="btn-sync-remote" title="Обновить каталог iCloud"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> Обновить</button>
+            <select id="dl-facets" aria-label="[[ui.filter_library]]"><option>[[ui.all_files]]</option></select>
+            <input type="search" id="dl-search" placeholder="[[ui.search_by_name]]" aria-label="[[ui.search_by_name]]">
+            <button class="m3-btn sm" id="btn-sync-remote" title="[[ui.refresh_icloud_catalog]]"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> [[ui.refresh]]</button>
           </div>
           <div id="dl-list">
             <div class="table-wrap">
-              <table aria-label="Файлы в iCloud"><tbody id="dl-tbody"></tbody></table>
+              <table aria-label="[[ui.files_in_icloud]]"><tbody id="dl-tbody"></tbody></table>
             </div>
             <div id="dl-pages" class="pagination"></div>
           </div>
           <div class="row copy-path">
-            <label for="dl-target" class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg> Куда сохранить</label>
-            <input type="text" id="dl-target" placeholder="Папка на компьютере">
-            <button class="m3-btn tonal sm" id="btn-pick-dl-dir">Выбрать папку</button>
+            <label for="dl-target" class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg> [[ui.save_to]]</label>
+            <input type="text" id="dl-target" placeholder="[[ui.folder_on_your_computer]]">
+            <button class="m3-btn tonal sm" id="btn-pick-dl-dir">[[ui.choose_folder]]</button>
           </div>
           <div class="between">
             <div><strong id="dl-info" aria-live="polite"></strong>
-              <div class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Оригиналы останутся в iCloud</div>
-              <div id="dl-still-only" class="muted" hidden>Для Live Photos выбрано только фото.</div>
+              <div class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.cloud_originals_safe]]</div>
+              <div id="dl-still-only" class="muted" hidden>[[ui.still_only_hint]]</div>
             </div>
-            <button class="m3-btn filled" id="btn-start-download" disabled><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> <span>Скачать</span></button>
+            <button class="m3-btn filled" id="btn-start-download" disabled><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> <span>[[ui.download]]</span></button>
           </div>
         </div>
         <div class="copy-alert" role="alert" id="copy-error" hidden>
-          <span></span><button class="m3-btn sm outlined" id="copy-login" data-jump="account">Войти в iCloud</button>
+          <span></span><button class="m3-btn sm outlined" id="copy-login" data-jump="account">[[ui.sign_in_to_icloud]]</button>
         </div>
         <dialog id="confirm-download" aria-labelledby="dl-heading">
           <form method="dialog" class="copy-stack">
             <h2 class="m3-card-title" id="dl-heading"></h2>
             <div id="dl-destination" class="muted"></div>
             <div class="row">
-              <button class="m3-btn tonal" value="cancel" autofocus>Отмена</button>
-              <button class="m3-btn filled" value="start">Скачать</button>
+              <button class="m3-btn tonal" value="cancel" autofocus>[[ui.cancel]]</button>
+              <button class="m3-btn filled" value="start">[[ui.download]]</button>
             </div>
           </form>
         </dialog>
@@ -1651,73 +1656,73 @@
             <div class="copy-label">
               <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 20a7 5 0 0 0-14 0M12 3a4 4 0 0 0 0 8 4 4 0 0 0 0-8"/></svg></span>
               <div><h2 class="m3-card-title" id="acc-email"></h2>
-                <span class="copy-status"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3 3 5-6 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></svg> iCloud подключён</span>
+                <span class="copy-status"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3 3 5-6 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></svg> [[ui.connected_to_icloud]]</span>
               </div>
             </div>
             <button class="m3-btn sm auth-action" id="btn-logout">
-              <span>Выйти</span><span class="auth-wait">Выходим…</span>
+              <span>[[ui.sign_out]]</span><span class="auth-wait">[[ui.signing_out]]</span>
             </button>
           </div>
           <div>
             <div class="between">
-              <strong>Хранилище iCloud</strong>
+              <strong>[[ui.icloud_storage]]</strong>
               <button class="m3-btn sm auth-action" id="btn-refresh-auth">
-                <span>Обновить</span><span class="auth-wait">Обновляем…</span>
+                <span>[[ui.refresh]]</span><span class="auth-wait">[[ui.refreshing]]</span>
               </button>
             </div>
             <div id="acc-quota-block"></div>
-            <p id="acc-warning" class="copy-alert" role="alert" hidden>Веб-доступ к iCloud Photos не подтверждён.</p>
+            <p id="acc-warning" class="copy-alert" role="alert" hidden>[[ui.web_unverified]]</p>
           </div>
           <div class="between">
-            <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Вход при запуске</span>
+            <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.sign_in_at_startup]]</span>
             <span class="muted" id="acc-remember"></span>
           </div>
         </div>
 
         <div id="acc-login" class="m3-card" style="max-width:30rem; display:none;">
           <div>
-            <h2 class="m3-card-title">Вход в Apple ID</h2>
-            <p class="m3-subtitle">Пароль передаётся напрямую Apple и не сохраняется на диске.</p>
+            <h2 class="m3-card-title">[[ui.sign_in_with_your_apple_id]]</h2>
+            <p class="m3-subtitle">[[ui.password_hint]]</p>
           </div>
           <div class="m3-field"><label for="in-email">Apple ID (Email)</label><input type="email" id="in-email" placeholder="user@icloud.com"></div>
-          <div class="m3-field"><label for="in-pass">Пароль</label><input type="password" id="in-pass" autocomplete="off" placeholder="••••••••"></div>
+          <div class="m3-field"><label for="in-pass">[[ui.password]]</label><input type="password" id="in-pass" autocomplete="off" placeholder="••••••••"></div>
           <label class="remember-login" for="remember-login">
             <input type="checkbox" id="remember-login" checked>
-            <span>Запомнить меня на этом компьютере
-              <small class="muted" id="remember-hint">При следующем запуске войдём автоматически, если сессия Apple ещё действует.</small>
+            <span>[[ui.remember_me_on_this_computer]]
+              <small class="muted" id="remember-hint">[[ui.remember_hint]]</small>
             </span>
           </label>
           <p class="auth-error" id="login-error" role="alert"></p>
           <div class="row">
             <button class="m3-btn filled auth-action" id="btn-login">
-              <span>Войти в iCloud</span><span class="auth-wait">Входим в iCloud…</span>
+              <span>[[ui.sign_in_to_icloud]]</span><span class="auth-wait">[[ui.signing_in_to_icloud]]</span>
             </button>
           </div>
         </div>
 
         <div id="acc-2fa" class="m3-card" style="max-width:30rem; display:none;">
           <div>
-            <h2 class="m3-card-title">Двухфакторная проверка (2FA)</h2>
+            <h2 class="m3-card-title">[[ui.two_factor]]</h2>
             <p class="m3-subtitle" id="delivery-2fa" role="status"></p>
           </div>
           <div class="m3-field">
-            <label for="in-2fa">Код 2FA</label>
+            <label for="in-2fa">[[ui.verification_code]]</label>
             <input type="text" id="in-2fa" inputmode="numeric" autocomplete="one-time-code"
-              maxlength="6" placeholder="6 цифр" class="mono" aria-describedby="delivery-2fa error-2fa">
+              maxlength="6" placeholder="[[ui.six_digits]]" class="mono" aria-describedby="delivery-2fa error-2fa">
           </div>
           <p class="auth-error" id="error-2fa" role="alert"></p>
           <div class="row">
             <button class="m3-btn filled auth-action" id="btn-2fa">
-              <span>Подтвердить код</span><span class="auth-wait">Проверяем код…</span>
+              <span>[[ui.verify_code]]</span><span class="auth-wait">[[ui.verifying_code]]</span>
             </button>
             <button class="m3-btn sm auth-action" id="btn-cancel-2fa">
-              <span>Отменить вход</span><span class="auth-wait">Отменяем…</span>
+              <span>[[ui.cancel_sign_in]]</span><span class="auth-wait">[[ui.canceling]]</span>
             </button>
           </div>
           <div class="row">
-            <span class="m3-subtitle">Код не пришёл?</span>
+            <span class="m3-subtitle">[[ui.code_missing]]</span>
             <button class="m3-btn tonal sm auth-action" id="btn-resend-2fa">
-              <span>Запросить новый код</span><span class="auth-wait">Запрашиваем код…</span>
+              <span>[[ui.request_a_new_code]]</span><span class="auth-wait">[[ui.requesting_code]]</span>
             </button>
           </div>
         </div>
@@ -1726,50 +1731,61 @@
       <!-- ==================== 4. НАСТРОЙКИ ==================== -->
       <section class="page" data-panel="settings">
         <div>
-          <h2 class="group-title">Оформление</h2>
+          <h2 class="group-title">[[ui.appearance]]</h2>
           <div class="m3-card simple-card">
             <div class="between">
-              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4 8.7 8.7 0 1 0 20 14z"/></svg> Тема</span>
-              <div class="m3-seg" id="set-theme-seg" role="group" aria-label="Тема оформления">
-                <button data-theme-opt="system">Авто</button>
-                <button data-theme-opt="light">Светлая</button>
-                <button data-theme-opt="dark">Тёмная</button>
+              <label class="copy-label" for="set-language">
+                <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>
+                </svg> [[ui.language]]
+              </label>
+              <select id="set-language" disabled>
+                <option value="en-US" lang="en-US">English (US)</option>
+                <option value="ru-RU" lang="ru-RU">Русский</option>
+              </select>
+            </div>
+            <div class="between">
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4 8.7 8.7 0 1 0 20 14z"/></svg> [[ui.theme]]</span>
+              <div class="m3-seg" id="set-theme-seg" role="group" aria-label="[[ui.app_theme]]">
+                <button data-theme-opt="system">[[ui.auto]]</button>
+                <button data-theme-opt="light">[[ui.light]]</button>
+                <button data-theme-opt="dark">[[ui.dark]]</button>
               </div>
             </div>
             <div class="between">
-              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l6-15 6 15M6 14h8m3-1h5m-2.5-2.5v5"/></svg> Масштаб</span>
-              <div class="m3-seg" role="group" aria-label="Размер шрифта и масштаб интерфейса">
-                <button id="scale-dec" title="Уменьшить шрифт">−</button>
-                <button id="scale-cur" title="Сбросить масштаб до 100%">100%</button>
-                <button id="scale-inc" title="Увеличить шрифт">+</button>
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l6-15 6 15M6 14h8m3-1h5m-2.5-2.5v5"/></svg> [[ui.scale]]</span>
+              <div class="m3-seg" role="group" aria-label="[[ui.scale_hint]]">
+                <button id="scale-dec" title="[[ui.decrease_font_size]]">−</button>
+                <button id="scale-cur" title="[[ui.reset_scale_to_100]]">100%</button>
+                <button id="scale-inc" title="[[ui.increase_font_size]]">+</button>
               </div>
             </div>
           </div>
         </div>
         <div>
-          <h2 class="group-title">Копирование</h2>
+          <h2 class="group-title">[[ui.copy]]</h2>
           <div class="m3-card simple-card">
             <div class="between">
-              <label for="set-sleep" class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3M8 20h8"/></svg> Не давать компьютеру засыпать при копировании</label>
-              <label class="m3-switch"><input type="checkbox" id="set-sleep" aria-label="Не давать компьютеру засыпать" disabled><span class="m3-switch-track"></span></label>
+              <label for="set-sleep" class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3M8 20h8"/></svg> [[ui.sleep_hint]]</label>
+              <label class="m3-switch"><input type="checkbox" id="set-sleep" aria-label="[[ui.prevent_sleep]]" disabled><span class="m3-switch-track"></span></label>
             </div>
             <details class="disclosure" id="copy-options">
-              <summary><span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> Параметры копирования</span></summary>
+              <summary><span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> [[ui.copy_settings]]</span></summary>
               <div class="inset">
-                <div class="between"><label for="up-check-remote">Проверять копии по каталогу iCloud</label>
-                  <label class="m3-switch"><input type="checkbox" id="up-check-remote" aria-label="Проверять копии в iCloud" disabled><span class="m3-switch-track"></span></label>
+                <div class="between"><label for="up-check-remote">[[ui.catalog_check]]</label>
+                  <label class="m3-switch"><input type="checkbox" id="up-check-remote" aria-label="[[ui.catalog_check_hint]]" disabled><span class="m3-switch-track"></span></label>
                 </div>
-                <div class="between"><label for="set-conc">Одновременные передачи</label>
-                  <select id="set-conc" disabled><option value="auto">Авто</option><option>1</option><option>2</option><option>3</option></select>
+                <div class="between"><label for="set-conc">[[ui.concurrent_transfers]]</label>
+                  <select id="set-conc" disabled><option value="auto">[[ui.auto]]</option><option>1</option><option>2</option><option>3</option></select>
                 </div>
-                <div class="between"><label for="set-speed">Скорость, МиБ/с</label>
-                  <input type="number" id="set-speed" min="0.5" max="1000" step="any" placeholder="Без лимита" disabled>
+                <div class="between"><label for="set-speed">[[ui.speed_mib_s]]</label>
+                  <input type="number" id="set-speed" min="0.5" max="1000" step="any" placeholder="[[ui.unlimited]]" disabled>
                 </div>
                 <div class="between"><label for="set-live">Live Photos</label>
                   <select id="set-live" disabled>
-                    <option value="pair">Фото и видео вместе</option>
-                    <option value="still_only">Только фото</option>
-                    <option value="separate">Отдельными файлами</option>
+                    <option value="pair">[[ui.photo_and_video_together]]</option>
+                    <option value="still_only">[[ui.photo_only]]</option>
+                    <option value="separate">[[ui.separate_files]]</option>
                   </select>
                 </div>
               </div>
@@ -1777,79 +1793,70 @@
           </div>
         </div>
         <div>
-          <h2 class="group-title" id="storage-card" tabindex="-1">Хранилище</h2>
+          <h2 class="group-title" id="storage-card" tabindex="-1">[[ui.storage]]</h2>
           <div class="m3-card simple-card">
             <div class="index-summary">
               <div class="between">
-                <div class="row"><strong>Индекс iCloud</strong>
-                  <span class="m3-chip neutral" id="storage-state" role="status">Загрузка…</span>
+                <div class="row"><strong>[[ui.icloud_index]]</strong>
+                  <span class="m3-chip neutral" id="storage-state" role="status">[[ui.loading]]</span>
                 </div>
-                <button class="m3-btn tonal sm" id="storage-refresh" disabled>Обновить сейчас</button>
-                <button class="m3-btn sm" id="storage-duplicates">Найти дубли в iCloud</button>
+                <button class="m3-btn tonal sm" id="storage-refresh" disabled>[[ui.refresh_now]]</button>
+                <button class="m3-btn sm" id="storage-duplicates">[[ui.find_duplicates_in_icloud]]</button>
               </div>
-              <div class="m3-progress" id="storage-progress" role="progressbar" aria-label="Обновление индекса iCloud" hidden>
+              <div class="m3-progress" id="storage-progress" role="progressbar" aria-label="[[ui.updating_icloud_index]]" hidden>
                 <div class="m3-progress-bar"></div>
               </div>
               <p class="muted" id="storage-status" hidden></p>
-              <div class="row muted"><span>В индексе</span><span id="storage-count">—</span> · <span id="storage-index">—</span></div>
-              <div class="between muted"><span>Последняя проверка</span><span id="storage-time">—</span></div>
-              <div class="between muted"><span>Следующая проверка</span><span id="storage-next">—</span></div>
+              <div class="row muted"><span>[[ui.indexed_items]]</span><span id="storage-count">—</span> · <span id="storage-index">—</span></div>
+              <div class="between muted"><span>[[ui.last_check]]</span><span id="storage-time">—</span></div>
+              <div class="between muted"><span>[[ui.next_check]]</span><span id="storage-next">—</span></div>
             </div>
             <details class="disclosure" id="storage-details">
               <summary>
-                <span>Подробности</span>
+                <span>[[ui.details]]</span>
               </summary>
               <div class="inset">
-                <div class="between"><span>Полное обновление</span><span id="storage-full">—</span></div>
-                <div class="between"><span>Вся база приложения</span><strong id="storage-database">—</strong></div>
+                <div class="between"><span>[[ui.full_refresh]]</span><span id="storage-full">—</span></div>
+                <div class="between"><span>[[ui.entire_app_database]]</span><strong id="storage-database">—</strong></div>
                 <p class="muted" id="storage-note"></p>
               </div>
             </details>
             <div class="between">
-              <label for="set-warm-cloud">Обновлять каталог iCloud в фоне</label>
+              <label for="set-warm-cloud">[[ui.background_catalog]]</label>
               <label class="m3-switch"><input type="checkbox" role="switch" id="set-warm-cloud" disabled><span class="m3-switch-track"></span></label>
             </div>
           </div>
         </div>
         <div>
-          <h2 class="group-title">Приложение</h2>
+          <h2 class="group-title">[[ui.application]]</h2>
           <div class="m3-card simple-card">
             <details class="disclosure" id="upd-settings" hidden>
-              <summary><span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> Обновления</span>
+              <summary><span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> [[ui.updates]]</span>
                 <span class="m3-chip neutral" id="upd-status-chip"></span>
               </summary>
               <div class="inset">
-                <div class="between"><label for="set-auto-check">Проверять при запуске</label>
-                  <label class="m3-switch"><input type="checkbox" id="set-auto-check" aria-label="Проверять обновления при запуске" disabled><span class="m3-switch-track"></span></label>
+                <div class="between"><label for="set-auto-check">[[ui.check_at_startup]]</label>
+                  <label class="m3-switch"><input type="checkbox" id="set-auto-check" aria-label="[[ui.check_for_updates_at_startup]]" disabled><span class="m3-switch-track"></span></label>
                 </div>
-                <div class="between"><label for="set-auto-install">Скачивать автоматически и спрашивать об установке</label>
+                <div class="between"><label for="set-auto-install">[[ui.auto_download]]</label>
                   <label class="m3-switch"><input type="checkbox" id="set-auto-install" disabled><span class="m3-switch-track"></span></label>
                 </div>
                 <div class="copy-stack">
                   <div class="muted" id="upd-settings-sub"></div>
                   <div class="row">
-                    <button class="m3-btn tonal sm" id="btn-upd-check">Проверить сейчас</button>
-                    <button class="m3-btn filled sm" id="btn-upd-install-set" style="display:none;">Установить обновление</button>
+                    <button class="m3-btn tonal sm" id="btn-upd-check">[[ui.check_now]]</button>
+                    <button class="m3-btn filled sm" id="btn-upd-install-set" style="display:none;">[[ui.install_update]]</button>
                   </div>
-                  <details class="disclosure compact">
-                    <summary>Доступ к GitHub</summary>
-                    <div class="row copy-path">
-                      <input type="password" id="in-gh-token" placeholder="Токен GitHub" aria-label="Токен GitHub" autocomplete="off">
-                      <button class="m3-btn tonal sm" id="btn-save-gh-token">Сохранить</button>
-                      <button class="m3-btn sm" id="btn-clear-gh-token">Удалить токен</button>
-                    </div>
-                    <div class="muted" id="upd-token-hint"></div>
-                  </details>
                 </div>
               </div>
             </details>
             <details class="disclosure" id="install-settings" hidden>
-              <summary><span class="copy-label" id="windows-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3M8 20h8"/></svg> <span>Установка в Windows</span></span></summary>
+              <summary><span class="copy-label" id="windows-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3M8 20h8"/></svg> <span>[[ui.windows_installation]]</span></span></summary>
               <div id="install-slot"></div>
             </details>
             <div class="between">
-              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4M3 7h3m-3 5h3m-3 5h3"/></svg> Диагностика</span>
-              <button class="m3-btn tonal sm" data-jump="journal">Посмотреть журнал</button>
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4M3 7h3m-3 5h3m-3 5h3"/></svg> [[ui.diagnostics]]</span>
+              <button class="m3-btn tonal sm" data-jump="journal">[[ui.view_journal]]</button>
             </div>
           </div>
         </div>
@@ -1858,38 +1865,38 @@
 
       <section class="page" data-panel="journal">
         <div class="between">
-          <button class="m3-btn sm" data-jump="settings"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg> Настройки</button>
+          <button class="m3-btn sm" data-jump="settings"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg> [[ui.settings]]</button>
           <div class="row">
-            <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> Личные данные скрыты</span>
-            <button class="m3-btn tonal sm" id="log-export" type="button" title="Сохранить все события без фильтров и статистику iCloud за сеанс в JSON">
-              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Экспорт журнала
+            <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.personal_data_hidden]]</span>
+            <button class="m3-btn tonal sm" id="log-export" type="button" title="[[ui.export_hint]]">
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> [[ui.export_journal]]
             </button>
           </div>
         </div>
         <div class="m3-card simple-card">
           <div class="between" id="log-saved" hidden>
-            <span role="status">Журнал и статистика за сеанс сохранены</span>
-            <button class="m3-btn sm" id="log-reveal" type="button">Показать в папке</button>
+            <span role="status">[[ui.export_complete]]</span>
+            <button class="m3-btn sm" id="log-reveal" type="button">[[ui.show_in_folder]]</button>
           </div>
           <div class="row copy-filter">
-            <input type="search" id="log-search" aria-label="Поиск по журналу" placeholder="Поиск по журналу">
-            <select id="log-filter" aria-label="Уровень событий">
-              <option value="">Все события</option><option value="warning">Предупреждения</option><option value="error">Ошибки</option>
+            <input type="search" id="log-search" aria-label="[[ui.search_journal]]" placeholder="[[ui.search_journal]]">
+            <select id="log-filter" aria-label="[[ui.event_level]]">
+              <option value="">[[ui.all_events]]</option><option value="warning">[[ui.warnings]]</option><option value="error">[[ui.errors]]</option>
             </select>
-            <button class="m3-btn sm" id="log-refresh"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> Обновить</button>
+            <button class="m3-btn sm" id="log-refresh"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> [[ui.refresh]]</button>
           </div>
           <div id="log-notice" class="muted" role="status" hidden></div>
           <details class="disclosure" id="log-stages" hidden>
-            <summary>Статистика iCloud за сеанс <span class="m3-chip warn" id="log-503" hidden></span></summary>
+            <summary>[[ui.icloud_session_statistics]] <span class="m3-chip warn" id="log-503" hidden></span></summary>
             <p id="log-peaks" class="muted"></p>
             <div class="table-wrap">
-              <table aria-label="Статистика iCloud за сеанс">
+              <table aria-label="[[ui.icloud_session_statistics]]">
                 <thead><tr>
-                  <th>Этап</th><th>Запросов</th><th>В среднем</th>
-                  <th title="Сумма задержек перед запросами во всех потоках">Ожидание</th>
-                  <th>Ошибок</th><th title="HTTP-статус самого ответа">HTTP 503</th>
-                  <th title="Ошибка 503 внутри ответа с другим HTTP-статусом">503 внутри</th>
-                  <th title="Локальные отсрочки без запроса к Apple. В ошибки не входят">Отложено</th>
+                  <th>[[ui.stage]]</th><th>[[ui.requests]]</th><th>[[ui.average]]</th>
+                  <th title="[[ui.wait_hint]]">[[ui.wait_time]]</th>
+                  <th>[[ui.error_count]]</th><th title="[[ui.http_status_hint]]">HTTP 503</th>
+                  <th title="[[ui.nested_status_hint]]">[[ui.nested_503]]</th>
+                  <th title="[[ui.deferred_hint]]">[[ui.deferred]]</th>
                 </tr></thead>
                 <tbody id="log-stage-rows"></tbody>
               </table>
@@ -1906,40 +1913,40 @@
               <p id="log-last-audit" hidden></p>
             </div>
             <div id="log-limits" hidden>
-              <h3 class="m3-card-title">Загрузка по числу передач</h3>
+              <h3 class="m3-card-title">[[ui.uploads_by_transfer_limit]]</h3>
               <p class="muted" id="log-receipts"></p>
               <div class="table-wrap">
-                <table aria-label="Загрузка по числу передач">
+                <table aria-label="[[ui.uploads_by_transfer_limit]]">
                   <thead><tr>
-                    <th>Режим</th><th>Лимит</th><th>Время</th><th>Запросов</th>
-                    <th>Ошибок</th><th>HTTP 503</th><th>503 внутри</th>
-                    <th>Подтверждено</th><th>Полезная скорость</th>
+                    <th>[[ui.mode]]</th><th>[[ui.limit]]</th><th>[[ui.time]]</th><th>[[ui.requests]]</th>
+                    <th>[[ui.error_count]]</th><th>HTTP 503</th><th>[[ui.nested_503]]</th>
+                    <th>[[ui.confirmed]]</th><th>[[ui.effective_speed]]</th>
                   </tr></thead>
                   <tbody id="log-limit-rows"></tbody>
                 </table>
               </div>
-              <p class="muted">Лимит на момент ответа. Полезная скорость — объём подтверждённых файлов за время при этом лимите, включая ожидание после ошибок. Сверка каталога исключена.</p>
+              <p class="muted">[[ui.limit_hint]]</p>
             </div>
             <div id="log-intervals" hidden>
               <div id="log-throughput" hidden>
-                <h3 class="m3-card-title">Полезная скорость по интервалам</h3>
-                <p class="muted">Файл учитывается при подтверждении. Время включает ожидание после ошибок.</p>
+                <h3 class="m3-card-title">[[ui.effective_speed_by_interval]]</h3>
+                <p class="muted">[[ui.speed_hint]]</p>
                 <div class="table-wrap">
-                  <table aria-label="Полезная скорость по интервалам">
+                  <table aria-label="[[ui.effective_speed_by_interval]]">
                     <thead><tr>
-                      <th>Интервал</th><th>Время</th><th>Файлов</th><th>Объём</th><th>Полезная скорость</th>
+                      <th>[[ui.interval]]</th><th>[[ui.time]]</th><th>[[ui.files]]</th><th>[[ui.size]]</th><th>[[ui.effective_speed]]</th>
                     </tr></thead>
                     <tbody id="log-speed-rows"></tbody>
                   </table>
                 </div>
               </div>
-              <h3 class="m3-card-title">Запросы photosupload по интервалам</h3>
-              <p class="muted">Минимальный интервал при старте запроса. Локальные отсрочки исключены.</p>
+              <h3 class="m3-card-title">[[ui.photosupload_requests_by_interval]]</h3>
+              <p class="muted">[[ui.interval_hint]]</p>
               <div class="table-wrap">
-                <table aria-label="Запросы photosupload по интервалам">
+                <table aria-label="[[ui.photosupload_requests_by_interval]]">
                   <thead><tr>
-                    <th>Этап</th><th>Интервал</th><th>Запросов</th><th>Успешно</th>
-                    <th>HTTP 503</th><th>Доля HTTP 503</th><th>503 внутри</th>
+                    <th>[[ui.stage]]</th><th>[[ui.interval]]</th><th>[[ui.requests]]</th><th>[[ui.successful]]</th>
+                    <th>HTTP 503</th><th>[[ui.http_503_rate]]</th><th>[[ui.nested_503]]</th>
                   </tr></thead>
                   <tbody id="log-interval-rows"></tbody>
                 </table>
@@ -1960,11 +1967,11 @@
 <script>
 const TOKEN = "__LLLARGE_SESSION_TOKEN__";
 const PAGE_TITLES = {
-  jobs: "Задачи",
-  new: "Копирование",
-  account: "Аккаунт",
-  settings: "Настройки",
-  journal: "Журнал",
+  jobs: "[[js:ui.tasks]]",
+  new: "[[js:ui.copy]]",
+  account: "[[js:ui.account]]",
+  settings: "[[js:ui.settings]]",
+  journal: "[[js:ui.journal]]",
 };
 const state = {
   jobs: [],
@@ -1984,7 +1991,7 @@ const THEME_ICONS = {
   light: '<path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1Zm0 16a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0v-2a1 1 0 0 1 1-1Zm9-7a1 1 0 1 1 0 2h-2a1 1 0 1 1 0-2h2ZM5 11a1 1 0 1 1 0 2H3a1 1 0 1 1 0-2h2Zm13.36-5.36a1 1 0 0 1 0 1.41l-1.41 1.42a1 1 0 0 1-1.42-1.42l1.42-1.41a1 1 0 0 1 1.41 0ZM8.47 15.53a1 1 0 0 1 0 1.42l-1.42 1.41a1 1 0 0 1-1.41-1.41l1.41-1.42a1 1 0 0 1 1.42 0Zm9.89 2.83a1 1 0 0 1-1.41 0l-1.42-1.41a1 1 0 1 1 1.42-1.42l1.41 1.42a1 1 0 0 1 0 1.41ZM8.47 8.47a1 1 0 0 1-1.42 0L5.64 7.05a1 1 0 0 1 1.41-1.41l1.42 1.41a1 1 0 0 1 0 1.42Z"/>',
   dark: '<path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1Z"/>',
 };
-const THEME_LABELS = { system: "Авто (системная)", light: "Светлая", dark: "Тёмная" };
+const THEME_LABELS = { system: "[[js:ui.system_default]]", light: "[[js:ui.light]]", dark: "[[js:ui.dark]]" };
 const osDarkMedia = window.matchMedia("(prefers-color-scheme: dark)");
 
 function applyThemeAndScale() {
@@ -1999,7 +2006,7 @@ function applyThemeAndScale() {
   const iconSvg = document.getElementById("theme-icon-svg");
   if (iconSvg) iconSvg.innerHTML = THEME_ICONS[state.theme];
   const toggleBtn = document.getElementById("btn-theme-toggle");
-  if (toggleBtn) toggleBtn.title = `Тема: ${THEME_LABELS[state.theme]} (нажмите для смены)`;
+  if (toggleBtn) toggleBtn.title = `[[js:ui.theme_prefix]] ${THEME_LABELS[state.theme]} [[js:ui.click_to_change]]`;
 
   // Sync Settings segmented control
   document.querySelectorAll("#set-theme-seg button").forEach(btn => {
@@ -2015,15 +2022,15 @@ osDarkMedia.addEventListener("change", () => {
   if (state.theme === "system") applyThemeAndScale();
 });
 
-function fmtBytes(b, units = ["Б", "КБ", "МБ", "ГБ", "ТБ"]) {
-  if (!b) return "0 Б";
+function fmtBytes(b, units = ["[[js:ui.b]]", "[[js:ui.kb]]", "[[js:ui.mb]]", "[[js:ui.gb]]", "[[js:ui.tb]]"]) {
+  if (!b) return "[[js:ui.zero_bytes]]";
   let i = 0, v = b;
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return v.toFixed(i >= 3 ? 2 : 1).replace(".", ",") + " " + units[i];
+  return v.toFixed(i >= 3 ? 2 : 1).replace(".", "[[js:ui.decimal]]") + " " + units[i];
 }
 
 function fmtRate(bps) {
-  return fmtBytes(bps, ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ"]) + "/с";
+  return fmtBytes(bps, ["[[js:ui.b]]", "[[js:ui.kib]]", "[[js:ui.mib]]", "[[js:ui.gib]]", "[[js:ui.tib]]"]) + "[[js:ui.per_second]]";
 }
 
 function escapeHtml(value) {
@@ -2043,31 +2050,31 @@ function renderPages(id, {offset, limit, total}, go) {
     b.addEventListener("click", () => go(next));
     el.append(b);
   }
-  button("Назад", Math.max(0, offset - limit), !offset);
-  el.append(`${Math.min(offset + 1, total)}–${Math.min(total, offset + limit)} из ${total}`);
-  button("Далее", offset + limit, offset + limit >= total);
+  button("[[js:ui.back]]", Math.max(0, offset - limit), !offset);
+  el.append(`${Math.min(offset + 1, total)}–${Math.min(total, offset + limit)} [[js:ui.of]] ${total}`);
+  button("[[js:ui.next]]", offset + limit, offset + limit >= total);
 }
 
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
-let pageEntrance;
+const pageEntrance = [];
 function finishEntrance() {
-  pageEntrance?.progress(1);
-  pageEntrance = null;
+  for (const animation of pageEntrance.splice(0)) animation.cancel();
 }
 reduceMotion.addEventListener("change", finishEntrance);
 document.addEventListener("visibilitychange", finishEntrance);
 
 function animatePage(panel) {
   finishEntrance();
-  if (!panel || !window.gsap || reduceMotion.matches || document.hidden) return;
+  if (!panel?.animate || reduceMotion.matches || document.hidden) return;
   const groups = Array.from(panel.children).filter(el => el.getClientRects().length).slice(0, 5);
-  pageEntrance = window.gsap.timeline({defaults: {ease: "power2.out", clearProps: "opacity,transform"}});
-  pageEntrance.fromTo("#topbar-title", {y: 4, opacity: .45}, {y: 0, opacity: 1, duration: .17});
-  if (groups.length) {
-    pageEntrance.fromTo(groups, {y: 9, opacity: .35}, {
-      y: 0, opacity: 1, duration: .23, stagger: .026,
-    }, .018);
+  function enter(node, offset, opacity, duration, delay) {
+    pageEntrance.push(node.animate([
+      {transform: `translateY(${offset}px)`, opacity},
+      {transform: "translateY(0)", opacity: 1},
+    ], {duration, delay, easing: "cubic-bezier(.22,.61,.36,1)", fill: "backwards"}));
   }
+  enter(document.getElementById("topbar-title"), 4, .45, 170, 0);
+  groups.forEach((group, i) => enter(group, 9, .35, 230, 18 + i * 26));
 }
 
 // Capture the old segment before the click changes the active button.
@@ -2109,7 +2116,7 @@ async function api(path, opts = {}) {
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;
     try { const d = await r.json(); msg = d.detail || msg; } catch {}
-    throw Object.assign(new Error(typeof msg === "string" ? msg : "Проверьте введённые данные"), {status: r.status});
+    throw Object.assign(new Error(typeof msg === "string" ? msg : "[[js:ui.invalid_input]]"), {status: r.status});
   }
   return r.json();
 }
@@ -2143,13 +2150,13 @@ document.getElementById("btn-theme-toggle").addEventListener("click", () => {
   const order = ["system", "light", "dark"];
   state.theme = order[(order.indexOf(state.theme) + 1) % order.length];
   persistDisplayPrefs();
-  toast(`Тема: ${THEME_LABELS[state.theme]}`);
+  toast(`[[js:ui.theme_prefix]] ${THEME_LABELS[state.theme]}`);
 });
 document.querySelectorAll("#set-theme-seg button").forEach(btn => {
   btn.addEventListener("click", () => {
     state.theme = btn.dataset.themeOpt;
     persistDisplayPrefs();
-    toast(`Тема: ${THEME_LABELS[state.theme]}`);
+    toast(`[[js:ui.theme_prefix]] ${THEME_LABELS[state.theme]}`);
   });
 });
 
@@ -2159,8 +2166,8 @@ const passwordInput = document.getElementById("in-pass");
 const rememberLogin = document.getElementById("remember-login");
 function updateRememberHint() {
   document.getElementById("remember-hint").textContent = rememberLogin.checked
-    ? "При следующем запуске войдём автоматически, если сессия Apple ещё действует."
-    : "После закрытия приложения потребуется войти заново.";
+    ? "[[js:ui.remember_hint]]"
+    : "[[js:ui.session_only_hint]]";
 }
 rememberLogin.addEventListener("change", updateRememberHint);
 const codeError = document.getElementById("error-2fa");
@@ -2174,7 +2181,7 @@ function updateAuthControls() {
   clearTimeout(retryTimer);
   const seconds = Math.max(0, Math.ceil((retryAt - performance.now()) / 1000));
   authButtons.forEach(button => { button.disabled = authBusy; });
-  resendButton.firstElementChild.textContent = seconds ? `Повторить через ${seconds} с` : "Запросить новый код";
+  resendButton.firstElementChild.textContent = seconds ? `[[js:ui.try_again_in]] ${seconds} [[js:ui.seconds_short]]` : "[[js:ui.request_a_new_code]]";
   resendButton.disabled = authBusy || seconds > 0;
   codeInput.disabled = authBusy || !canVerify;
   document.getElementById("btn-2fa").disabled = codeInput.disabled;
@@ -2190,7 +2197,7 @@ async function loadAuthStatus() {
 
 function refreshAuth() {
   // An auth_updated event can arrive before the corresponding POST response.
-  if (!authBusy) loadAuthStatus().catch(() => toast("Не удалось обновить статус входа."));
+  if (!authBusy) loadAuthStatus().catch(() => toast("[[js:ui.auth_status_failed]]"));
 }
 
 function renderAuth(a) {
@@ -2213,48 +2220,48 @@ function renderAuth(a) {
   if (a.authenticated) {
     dot.className = "status-dot";
     ddot.className = "status-dot";
-    txt.textContent = a.backend_name === "mock" ? "Деморежим" : "iCloud";
+    txt.textContent = a.backend_name === "mock" ? "[[js:ui.demo_mode]]" : "iCloud";
     document.getElementById("acc-connected").style.display = "grid";
     document.getElementById("acc-login").style.display = "none";
     document.getElementById("acc-2fa").style.display = "none";
     document.getElementById("acc-email").textContent = a.account_hint || "Apple ID";
     document.getElementById("acc-warning").hidden = a.web_access_ok !== false;
     document.getElementById("acc-remember").textContent = a.backend_name === "mock"
-      ? "Деморежим" : a.remember ? "Автоматически" : "Только до закрытия";
+      ? "[[js:ui.demo_mode]]" : a.remember ? "[[js:ui.automatically]]" : "[[js:ui.until_the_app_closes]]";
     if (a.quota && a.quota.total_bytes > 0) {
       const pct = Math.min(100, Math.round((a.quota.used_bytes / a.quota.total_bytes) * 100));
       dbar.style.width = `${pct}%`;
-      dtxt.textContent = `Свободно ${fmtBytes(a.quota.available_bytes)} из ${fmtBytes(a.quota.total_bytes)}`;
+      dtxt.textContent = `[[js:ui.available]] ${fmtBytes(a.quota.available_bytes)} [[js:ui.of]] ${fmtBytes(a.quota.total_bytes)}`;
       document.getElementById("acc-quota-block").innerHTML = `
         <div class="m3-progress" style="margin:0.45rem 0;"><div class="m3-progress-bar ok" style="width:${pct}%;"></div></div>
-        <div class="muted"><strong>${fmtBytes(a.quota.available_bytes)} свободно</strong> из ${fmtBytes(a.quota.total_bytes)}</div>`;
+        <div class="muted"><strong>${fmtBytes(a.quota.available_bytes)} [[markup:ui.free]]</strong> [[markup:ui.of]] ${fmtBytes(a.quota.total_bytes)}</div>`;
     } else {
       dbar.style.width = "0%";
-      dtxt.textContent = "Место не проверено";
-      document.getElementById("acc-quota-block").textContent = "Не удалось узнать свободное место.";
+      dtxt.textContent = "[[js:ui.storage_not_checked]]";
+      document.getElementById("acc-quota-block").textContent = "[[js:ui.quota_failed]]";
     }
   } else if (a.requires_2fa) {
     dot.className = "status-dot warn";
     ddot.className = "status-dot warn";
-    txt.textContent = "Требуется 2FA";
-    dtxt.textContent = canVerify ? "Ожидается код 2FA" : "Запросите новый код";
+    txt.textContent = "[[js:ui.requires_2fa]]";
+    dtxt.textContent = canVerify ? "[[js:ui.waiting_for_a_2fa_code]]" : "[[js:ui.resend_prompt]]";
     dbar.style.width = "0%";
     const tips = {
-      trusted_device: "Проверьте уведомление на доверенном устройстве Apple. Если это ваш вход, нажмите «Разрешить» и введите код из 6 цифр.",
-      sms: "Код запрошен по SMS на доверенный номер. Проверьте «Сообщения», в том числе раздел «Неизвестные отправители».",
-      unknown: "Проверьте уведомления на доверенных устройствах Apple и SMS на доверенном номере.",
-      mock: "Деморежим. Уведомления и SMS не отправляются. Введите любые 6 цифр.",
+      trusted_device: "[[js:ui.trusted_device_hint]]",
+      sms: "[[js:ui.sms_hint]]",
+      unknown: "[[js:ui.verification_hint]]",
+      mock: "[[js:ui.demo_code_hint]]",
     };
     document.getElementById("delivery-2fa").textContent = tips[a.two_factor_delivery]
-      || "Запросите новый код или отмените вход и попробуйте заново.";
+      || "[[js:ui.expired_code_hint]]";
     document.getElementById("acc-connected").style.display = "none";
     document.getElementById("acc-login").style.display = "none";
     document.getElementById("acc-2fa").style.display = "flex";
   } else {
     dot.className = "status-dot err";
     ddot.className = "status-dot err";
-    txt.textContent = "Войти в iCloud";
-    dtxt.textContent = "Не выполнен вход";
+    txt.textContent = "[[js:ui.sign_in_to_icloud]]";
+    dtxt.textContent = "[[js:ui.signed_out]]";
     dbar.style.width = "0%";
     document.getElementById("acc-connected").style.display = "none";
     document.getElementById("acc-login").style.display = "flex";
@@ -2272,7 +2279,7 @@ function showAuthWait(button) {
   const timer = setInterval(() => {
     const seconds = Math.floor((performance.now() - started) / 1000);
     if (seconds < 5) return;
-    elapsed.textContent = `Ждём ответа · ${seconds} с`;
+    elapsed.textContent = `[[js:ui.waiting_for_a_response]] ${seconds} [[js:ui.seconds_short]]`;
     if (!elapsed.isConnected) button.closest(".m3-card").append(elapsed);
   }, 1000);
   return () => {
@@ -2289,7 +2296,7 @@ function onAuthAction(id, errorBox, action) {
     if (authBusy || button.disabled) return;
     loginError.textContent = codeError.textContent = "";
     if (id === "btn-2fa" && !/^[0-9]{6}$/.test(codeInput.value.trim())) {
-      codeError.textContent = "Введите шесть цифр кода.";
+      codeError.textContent = "[[js:ui.enter_the_six_digit_code]]";
       codeInput.focus();
       return;
     }
@@ -2300,7 +2307,7 @@ function onAuthAction(id, errorBox, action) {
     try {
       await action();
     } catch (e) {
-      const message = e instanceof TypeError ? "Нет ответа от приложения. Попробуйте ещё раз." : e.message;
+      const message = e instanceof TypeError ? "[[js:ui.app_unavailable]]" : e.message;
       if (errorBox) errorBox.textContent = message;
       else toast(message);
       // A failed verification or resend may have invalidated the current code.
@@ -2332,7 +2339,7 @@ onAuthAction("btn-resend-2fa", codeError, async () => {
   codeInput.value = "";
   const a = await api("/api/auth/2fa/resend", { method: "POST" });
   renderAuth(a);
-  if (a.backend_name !== "mock") toast("Новый код запрошен");
+  if (a.backend_name !== "mock") toast("[[js:ui.new_code_requested]]");
 });
 
 async function endSession() {
@@ -2346,11 +2353,11 @@ onAuthAction("btn-2fa", codeError, async () => {
   codeInput.value = "";
   const res = await api("/api/auth/2fa", { method: "POST", body: { code }});
   renderAuth(res.auth);
-  if (res.auth.authenticated) toast(res.resumed_jobs.length ? "2FA подтверждён, задачи продолжены" : "Вход выполнен ✓");
+  if (res.auth.authenticated) toast(res.resumed_jobs.length ? "[[js:ui.2fa_verified_tasks_resumed]]" : "[[js:ui.signed_in]]");
 });
 onAuthAction("btn-logout", null, async () => {
   await endSession();
-  toast("Сессия завершена");
+  toast("[[js:ui.signed_out_notice]]");
 });
 onAuthAction("btn-refresh-auth", null, loadAuthStatus);
 for (const [input, id] of [[passwordInput, "btn-login"], [codeInput, "btn-2fa"]]) {
@@ -2360,37 +2367,41 @@ for (const [input, id] of [[passwordInput, "btn-login"], [codeInput, "btn-2fa"]]
 }
 
 function statusChip(st, failed) {
-  const [cls, label] = failed ? ["err", `Ошибок: ${failed}`] : jdStatuses[st] || ["neutral", "Ожидание"];
+  const [cls, label] = failed ? ["err", `[[js:ui.errors_prefix]] ${failed}`] : jdStatuses[st] || ["neutral", "[[js:ui.wait_time]]"];
   return `<span class="m3-chip ${cls}">${escapeHtml(label)}</span>`;
 }
 
 const jdStatuses = {
-  draft: ["neutral", "Черновик"], scanning: ["info", "Проверка…"], ready: ["neutral", "К запуску"],
-  running: ["info", "В работе"], paused: ["warn", "На паузе"], paused_auth: ["err", "Нужен вход"],
-  completed: ["ok", "Готово"], cancelled: ["neutral", "Отменено"],
-  discovered: ["neutral", "Найдено"], queued: ["neutral", "В очереди"], in_progress: ["info", "Копирование"],
-  verifying: ["info", "Проверка"], retry_wait: ["warn", "Ждёт повтора"],
-  skipped: ["neutral", "Пропущено"], failed: ["err", "Ошибка"],
+  draft: ["neutral", "[[js:ui.draft]]"], scanning: ["info", "[[js:ui.checking]]"], ready: ["neutral", "[[js:ui.ready]]"],
+  running: ["info", "[[js:ui.running]]"], paused: ["warn", "[[js:ui.paused]]"], paused_auth: ["err", "[[js:ui.sign_in_required]]"],
+  completed: ["ok", "[[js:ui.done]]"], cancelled: ["neutral", "[[js:ui.canceled]]"],
+  discovered: ["neutral", "[[js:ui.found]]"], queued: ["neutral", "[[js:ui.queued]]"], in_progress: ["info", "[[js:ui.copy]]"],
+  verifying: ["info", "[[js:ui.checking_file]]"], retry_wait: ["warn", "[[js:ui.waiting_to_retry]]"],
+  skipped: ["neutral", "[[js:ui.skipped]]"], failed: ["err", "[[js:ui.error]]"],
 };
 const jdSkipReasons = {
-  in_batch_duplicate: "Повтор в подборке", already_uploaded_local: "Ранее загружено",
-  already_in_icloud: "Есть в iCloud", already_exists_local: "Есть на компьютере",
+  in_batch_duplicate: "[[js:ui.duplicate_in_selection]]", already_uploaded_local: "[[js:ui.uploaded_earlier]]",
+  already_in_icloud: "[[js:ui.already_in_icloud]]", already_exists_local: "[[js:ui.already_on_computer]]",
 };
 const jd = id => document.getElementById(id);
 const jdSelected = () => state.jobs.find(j => j.id === state.selectedJobId);
-const jdPlurals = new Intl.PluralRules("ru");
+const jdPlurals = new Intl.PluralRules("[[js:locale]]");
+function jdPlural(n) {
+  const form = jdPlurals.select(n);
+  return form === "other" ? "many" : form;
+}
 function jdFiles(n, genitive = false) {
-  const plural = jdPlurals.select(n);
-  const word = genitive ? (plural === "one" ? "файла" : "файлов")
-    : {one: "файл", few: "файла", many: "файлов"}[plural];
+  const plural = jdPlural(n);
+  const word = genitive ? (plural === "one" ? "[[js:ui.file_gen_one]]" : "[[js:ui.file_many]]")
+    : {one: "[[js:ui.file_one]]", few: "[[js:ui.file_few]]", many: "[[js:ui.file_many]]"}[plural];
   return `${n} ${word}`;
 }
 function jdTitle(job) {
   const upload = job.direction === "upload";
   const root = upload ? job.source_root : job.target_root;
-  const name = root.split(/[\\/]/).filter(Boolean).pop() || "Компьютер";
+  const name = root.split(/[\\/]/).filter(Boolean).pop() || "[[js:ui.computer]]";
   const multiple = name.match(/^(\d+) selected paths$/);
-  const local = multiple ? `Выбрано: ${multiple[1]}` : name;
+  const local = multiple ? `[[js:ui.selected]] ${multiple[1]}` : name;
   return upload ? `${local} → iCloud` : `iCloud → ${local}`;
 }
 
@@ -2420,7 +2431,7 @@ function watchJobLayout(frame, stack) {
     // Rows can survive removal of an earlier transfer. Move those rows along
     // with the queue instead of snapping them to their new vertical position.
     const rows = stack.querySelectorAll(
-      "#jd-eta:not([hidden]), #jd-activity-text:not([hidden]), .jd-transfer, .m3-banner:not([hidden])"
+      "#jd-eta, #jd-activity-text:not([hidden]), .jd-transfer, .m3-banner:not([hidden])"
     );
     const current = new Map(Array.from(rows, row => [row, row.offsetTop]));
     if (height && next !== height) {
@@ -2483,11 +2494,15 @@ async function refreshJobs() {
   try {
     data = await api("/api/jobs");
   } catch {
-    if (request === jobsRequest) toast("Не удалось обновить задачи. Откройте «Задачи» ещё раз.");
+    if (request === jobsRequest) toast("[[js:ui.jobs_refresh_failed]]");
     return;
   }
   if (request !== jobsRequest) return;
   state.jobs = data.jobs;
+  const activeIds = new Set(state.jobs.filter(keepsEstimate).map(j => j.id));
+  for (const id of jobEstimates.keys()) {
+    if (!activeIds.has(id)) jobEstimates.delete(id);
+  }
   jd("nav-jobs-count").textContent = String(state.jobs.length);
   jd("jobs-empty").hidden = state.jobs.length !== 0;
   if (!jdSelected()) selectJob(state.jobs[0]?.id ?? null);
@@ -2499,11 +2514,11 @@ async function refreshJobs() {
     const focus = document.activeElement?.dataset.jid;
     list.innerHTML = state.jobs.map(j => {
       const active = j.id === state.selectedJobId;
-      const time = new Date(j.created_at).toLocaleString("ru", {dateStyle: "short", timeStyle: "short"});
+      const time = new Date(j.created_at).toLocaleString("[[js:locale]]", {dateStyle: "short", timeStyle: "short"});
       const path = j.direction === "upload" ? j.source_root : j.target_root;
       return `<button class="job-card ${active ? "selected" : ""}" aria-pressed="${active}" data-jid="${escapeHtml(j.id)}">
         <span class="job-title" title="${escapeHtml(path)}">${escapeHtml(jdTitle(j))}</span>${statusChip(j.status, j.failed_items)}
-        <span class="muted">${time}</span><span class="muted">${j.completed_items} из ${j.total_items - j.skipped_items}</span>
+        <span class="muted">${time}</span><span class="muted">${j.completed_items} [[markup:ui.of]] ${j.total_items - j.skipped_items}</span>
       </button>`;
     }).join("");
     if (focus) Array.from(list.children).find(b => b.dataset.jid === focus)?.focus({preventScroll: true});
@@ -2521,7 +2536,7 @@ jd("jobs-list").addEventListener("click", event => {
 
 function jdProgress(pct, bytes, total) {
   jd("jd-percent").textContent = pct === null ? "—" : `${pct}%`;
-  jd("jd-prog-right").textContent = pct === null ? "" : `${fmtBytes(bytes)} из ${fmtBytes(total)}`;
+  jd("jd-prog-right").textContent = pct === null ? "" : `${fmtBytes(bytes)} [[js:ui.of]] ${fmtBytes(total)}`;
   jd("jd-progress").hidden = pct === null;
   jd("jd-progress").setAttribute("aria-valuenow", pct || 0);
   jd("jd-prog-fill").style.width = `${pct || 0}%`;
@@ -2531,7 +2546,7 @@ function jdActivity(name, bytes, total) {
   const node = jd("jd-activity-text");
   node.hidden = !name;
   node.textContent = name || "";
-  node.title = total ? `${fmtBytes(bytes)} из ${fmtBytes(total)}` : "";
+  node.title = total ? `${fmtBytes(bytes)} [[js:ui.of]] ${fmtBytes(total)}` : "";
   // Для одного большого файла показываем ход копирования до подтверждения результата.
   const j = jdSelected();
   if (name && total && j.total_items - j.skipped_items === 1 && !j.completed_items) {
@@ -2565,9 +2580,9 @@ function renderTransfers(j, files) {
     const total = f.total_bytes, done = f.bytes_done;
     const pct = total ? Math.min(100, Math.floor(100 * done / total)) : null;
     name.textContent = name.title = f.filename;
-    volume.textContent = total ? fmtBytes(done) + " из " + fmtBytes(total) + " · " + pct + "%" : fmtBytes(done);
-    rate.textContent = pct === 100 ? (j.direction === "upload" ? "Ждём iCloud" : "Проверка")
-      : f.speed_bps ? fmtRate(f.speed_bps) : done ? "0 Б/с" : "Подготовка";
+    volume.textContent = total ? fmtBytes(done) + " [[js:ui.of]] " + fmtBytes(total) + " · " + pct + "%" : fmtBytes(done);
+    rate.textContent = pct === 100 ? (j.direction === "upload" ? "[[js:ui.waiting_for_icloud]]" : "[[js:ui.checking_file]]")
+      : f.speed_bps ? fmtRate(f.speed_bps) : done ? "[[js:ui.zero_rate]]" : "[[js:ui.preparing]]";
     bar.hidden = pct === null;
     bar.setAttribute("aria-label", f.filename);
     bar.setAttribute("aria-valuenow", pct || 0);
@@ -2576,69 +2591,96 @@ function renderTransfers(j, files) {
 }
 
 function formatTimeLeft(seconds) {
-  if (seconds < 60) return "менее одной минуты";
+  if (seconds < 60) return "[[js:ui.less_than_a_minute]]";
   const totalMinutes = Math.round(seconds / 60);
   const hours = Math.floor(totalMinutes / 60), minutes = totalMinutes % 60;
   const parts = [];
   if (hours) {
-    const unit = {one:"час", few:"часа", many:"часов"}[jdPlurals.select(hours)];
+    const unit = {one:"[[js:ui.hour_one]]", few:"[[js:ui.hour_few]]", many:"[[js:ui.hour_many]]"}[jdPlural(hours)];
     parts.push(`${hours} ${unit}`);
   }
   if (minutes) {
-    const unit = {one:"минута", few:"минуты", many:"минут"}[jdPlurals.select(minutes)];
+    const unit = {one:"[[js:ui.minute_one]]", few:"[[js:ui.minute_few]]", many:"[[js:ui.minute_many]]"}[jdPlural(minutes)];
     parts.push(`${minutes} ${unit}`);
   }
-  return "примерно " + parts.join(" ");
+  return "[[js:ui.about]] " + parts.join(" ");
 }
 
 function jobTimeLeft(j, rt, files) {
   if (j.status !== "running" || rt.audit_phase || (rt.network_state && rt.network_state !== "online")) return "";
   const queued = j.queued_bytes ?? (j.transfer_bytes - j.transferred_bytes);
-  if (!queued || (!files.length && rt.awaiting_confirmation >= j.queued_items)) return "";
+  if (!queued || (!files.length && rt.awaiting_confirmation > 0 && rt.awaiting_confirmation >= j.queued_items)) return "";
   // File progress includes resume offsets. The average rate excludes these bytes.
   const inFlight = files.reduce((sum, f) => sum + f.bytes_done, 0);
-  const remaining = queued - inFlight;
-  if (remaining <= 0) return "";
-  if (!(rt.average_bps > 0)) return "Оцениваем время до завершения…";
-  return "До завершения — " + formatTimeLeft(remaining / rt.average_bps);
+  const seconds = (queued - inFlight) / rt.average_bps;
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  return "[[js:ui.time_remaining]] " + formatTimeLeft(seconds);
+}
+
+const ETA_REFRESH_MS = 30_000;
+const jobEstimates = new Map();
+const keepsEstimate = j => ["running", "paused", "paused_auth"].includes(j.status);
+
+function jobEstimateText(j, rt, files) {
+  if (!keepsEstimate(j)) {
+    jobEstimates.delete(j.id);
+    if (j.status === "cancelled") return "[[js:ui.canceled]]";
+    if (j.status === "completed") {
+      return j.failed_items ? "[[js:ui.completed_with_errors]]" : "[[js:ui.copy_complete]]";
+    }
+    return "[[js:ui.eta_after_start]]";
+  }
+  // Runtime events arrive twice a second. Only a usable sample starts the
+  // next interval, so a temporary outage cannot erase or delay an estimate.
+  const previous = jobEstimates.get(j.id);
+  const now = performance.now();
+  if (!previous || now - previous.at >= ETA_REFRESH_MS) {
+    const text = jobTimeLeft(j, rt, files);
+    if (text) {
+      jobEstimates.set(j.id, {at: now, text});
+      return text;
+    }
+  }
+  if (previous) return previous.text;
+  return j.status === "running" ? "[[js:ui.estimating_time_remaining]]" : "[[js:ui.eta_after_resume]]";
 }
 
 function jobHealth(j, rt) {
   if (j.status === "paused_auth" || (j.status === "running" && rt.network_state === "auth_expired")) {
-    return ["error", "Передача остановлена. Войдите в iCloud."];
+    return ["error", "[[js:ui.auth_stopped]]"];
   }
   if (j.status === "paused" && rt.worker_failed) {
-    return ["error", "Передача остановлена из-за внутренней ошибки. Нажмите «Продолжить»."];
+    return ["error", "[[js:ui.internal_error]]"];
   }
   if (j.status === "paused" && rt.audit_failed) {
-    return ["error", "Сверка не завершена. Нажмите «Продолжить», чтобы повторить проверку."];
+    return ["error", "[[js:ui.verify_interrupted]]"];
   }
   if (j.status === "completed") {
-    if (j.failed_items && !j.completed_items) return ["error", "Не удалось скопировать ни одного файла."];
-    if (j.failed_items) return ["warning", "Не удалось скопировать " + jdFiles(j.failed_items) + "."];
+    if (j.failed_items && !j.completed_items) return ["error", "[[js:ui.all_failed]]"];
+    if (j.failed_items) return ["warning", "[[js:ui.copy_failed_prefix]] " + jdFiles(j.failed_items) + "."];
     if (j.audit?.missing || j.audit?.different || j.audit?.unresolved) {
-      return ["warning", "Проверьте результат сверки с iCloud."];
+      return ["warning", "[[js:ui.review_audit]]"];
     }
-    return j.completed_items ? ["ok", "Копирование завершено."] : null;
+    return j.completed_items ? ["ok", "[[js:ui.copy_complete]]"] : null;
   }
   // A manual pause, a cancelled job or an unstarted queue has no live transfer.
   if (j.status !== "running") return null;
-  const code = rt.http_status ? " (код " + rt.http_status + ")" : "";
+  const code = rt.http_status ? " [[js:ui.code]] " + rt.http_status + ")" : "";
   if (rt.network_state === "server_wait") {
-    const reason = rt.http_status === 503 ? "iCloud" : "iCloud ограничил запросы";
-    const retry = rt.retry_in_sec > 0 ? "Повтор через " + Math.ceil(rt.retry_in_sec) + " с" : "Повторим автоматически";
+    const reason = rt.http_status === 503 ? "iCloud" : "[[js:ui.icloud_limited_requests]]";
+    const retry = rt.retry_in_sec > 0 ? "[[js:ui.retrying_in]] " + Math.ceil(rt.retry_in_sec) + " [[js:ui.seconds_short]]" : "[[js:ui.will_retry_automatically]]";
     return ["warning", reason + code + " · " + retry];
   }
   if (rt.network_state === "recovering") {
-    return ["warning", "Проверяем доступность iCloud одной передачей после ошибки 503."];
+    return ["warning", "[[js:ui.recovery_probe]]"];
   }
   if (rt.network_state === "offline") {
-    return ["warning", "Временная ошибка передачи" + code + ". Повторим автоматически."];
+    return ["warning", "[[js:ui.temporary_transfer_error]]" + code + "[[js:ui.retry_suffix]]"];
   }
-  if (j.failed_items) return ["warning", "Копирование продолжается. Ошибок в файлах — " + j.failed_items + "."];
-  if (rt.audit_phase) return ["ok", "Идёт сверка с iCloud."];
-  if (rt.awaiting_confirmation && !rt.transfers?.length) return ["ok", "Ждём подтверждения iCloud."];
-  return ["ok", "Копирование идёт штатно."];
+  if (j.failed_items) return ["warning", "[[js:ui.copy_warning]] " + j.failed_items + "."];
+  if (rt.audit_phase) return ["ok", "[[js:ui.checking_against_icloud]]"];
+  if (rt.awaiting_confirmation && !rt.transfers?.length) return ["ok", "[[js:ui.waiting_for_icloud_confirmation]]"];
+  return ["ok", "[[js:ui.healthy]]"];
 }
 
 const healthDot = jd("jd-health");
@@ -2653,12 +2695,11 @@ function renderRuntime(j) {
   const running = j.status === "running", rt = j.runtime || {};
   const files = running ? rt.transfers || [] : [];
   const awaiting = running && j.direction === "upload" && rt.awaiting_confirmation > 0;
-  const eta = jobTimeLeft(j, rt, files);
-  jd("jd-eta").hidden = !eta;
+  const eta = jobEstimateText(j, rt, files);
   if (jd("jd-eta-text").textContent !== eta) jd("jd-eta-text").textContent = eta;
   renderTransfers(j, files);
   if (running && rt.audit_phase) {
-    jdActivity(rt.audit_phase === "final" ? "Проверяем результат загрузки в iCloud…" : "Сверяем очередь с iCloud…");
+    jdActivity(rt.audit_phase === "final" ? "[[js:ui.verifying_icloud_uploads]]" : "[[js:ui.comparing_queue_with_icloud]]");
   } else {
     jdActivity(running && !awaiting && !files.length && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
   }
@@ -2670,8 +2711,8 @@ function renderRuntime(j) {
     }
   }
   if (running) {
-    const operation = j.direction === "upload" ? "Загрузка" : "Скачивание";
-    jd("jd-meta").textContent = operation + (rt.average_bps > 0 ? " · В среднем " + fmtRate(rt.average_bps) : "");
+    const operation = j.direction === "upload" ? "[[js:ui.uploading]]" : "[[js:ui.downloading]]";
+    jd("jd-meta").textContent = operation + (rt.average_bps > 0 ? " [[js:ui.average_speed_prefix]] " + fmtRate(rt.average_bps) : "");
   }
   const health = jobHealth(j, rt);
   healthDot.hidden = !health;
@@ -2692,7 +2733,7 @@ function renderSelectedJob() {
   const j = jdSelected();
   if (!j) return;
   const upload = j.direction === "upload", running = j.status === "running";
-  const copying = upload ? "Загрузка" : "Скачивание";
+  const copying = upload ? "[[js:ui.uploading]]" : "[[js:ui.downloading]]";
   const done = j.status === "completed", cancelled = j.status === "cancelled";
   const total = Math.max(0, j.total_items - j.skipped_items);
   const remaining = Math.max(0, total - j.completed_items - j.failed_items);
@@ -2704,28 +2745,28 @@ function renderSelectedJob() {
   jd("jd-audit").hidden = !report;
   if (report) {
     jd("jd-audit").className = "m3-banner " + (review ? "warn" : "calm");
-    const parts = ["Сверено по содержимому " + (report.verified || 0)];
-    if (report.unknown) parts.push("Без полной сверки " + report.unknown);
-    if (report.missing) parts.push("Пока нет в индексе " + report.missing);
-    if (report.different) parts.push("Отличаются " + report.different);
-    if (report.unresolved) parts.push("Не подтверждено " + report.unresolved);
-    parts.push(report.baseline ? "Новых копий " + report.copies : "Нет начального снимка");
-    if (report.incomplete) parts.push("В медиатеке без полного хеша " + report.incomplete);
+    const parts = ["[[js:ui.verified_by_content]] " + (report.verified || 0)];
+    if (report.unknown) parts.push("[[js:ui.not_fully_verified]] " + report.unknown);
+    if (report.missing) parts.push("[[js:ui.not_yet_indexed]] " + report.missing);
+    if (report.different) parts.push("[[js:ui.different]] " + report.different);
+    if (report.unresolved) parts.push("[[js:ui.unconfirmed]] " + report.unresolved);
+    parts.push(report.baseline ? "[[js:ui.new_copies]] " + report.copies : "[[js:ui.no_initial_snapshot]]");
+    if (report.incomplete) parts.push("[[js:ui.incomplete_library]] " + report.incomplete);
     jd("jd-audit-text").textContent = parts.join(" · ");
-    jd("jd-duplicates").textContent = report.baseline ? "Посмотреть дубли" : "Вся медиатека";
+    jd("jd-duplicates").textContent = report.baseline ? "[[js:ui.view_duplicates]]" : "[[js:ui.entire_library]]";
   }
   jd("job-detail-panel").setAttribute("data-result", success ? "success" : "");
   jd("jd-arrow").setAttribute("d", upload ? "M12 15V4m-5 5 5-5 5 5" : "M12 4v11m-5-5 5 5 5-5");
   jd("jd-title").textContent = jdTitle(j);
   jd("jd-title").title = upload ? j.source_root : j.target_root;
   jd("jd-meta").textContent = running ? copying
-    : done && j.failed_items ? "Завершено с ошибками" : jdStatuses[j.status]?.[1] || copying;
-  jd("jd-prog-left").textContent = !total && j.skipped_items ? "Только дубли" : `${j.completed_items} из ${jdFiles(total, true)}`;
+    : done && j.failed_items ? "[[js:ui.completed_with_errors]]" : jdStatuses[j.status]?.[1] || copying;
+  jd("jd-prog-left").textContent = !total && j.skipped_items ? "[[js:ui.duplicates_only]]" : `${j.completed_items} [[js:ui.of]] ${jdFiles(total, true)}`;
   jdProgress(pct, j.transferred_bytes, j.transfer_bytes);
   renderRuntime(j);
 
   jd("jd-toggle-btn").hidden = !["running", "ready", "paused"].includes(j.status) || (j.status === "ready" && !remaining);
-  jd("jd-toggle-label").textContent = running ? "Пауза" : j.status === "paused" ? "Продолжить" : "Начать";
+  jd("jd-toggle-label").textContent = running ? "[[js:ui.pause]]" : j.status === "paused" ? "[[js:ui.resume]]" : "[[js:ui.start]]";
   jd("jd-toggle-icon").setAttribute("d", running ? "M6 5h3v14H6zm9 0h3v14h-3z" : "M7 4v16l12-8z");
   jd("jd-cancel").hidden = done || cancelled;
   jd("jd-close").hidden = !done && !cancelled;
@@ -2733,9 +2774,9 @@ function renderSelectedJob() {
   if (done || cancelled) jd("jd-cancel-box").classList.remove("open");
   jd("jd-auth-banner").hidden = j.status !== "paused_auth";
   jd("jd-errors").hidden = !j.failed_items;
-  jd("jd-failed-count").textContent = `Не удалось скопировать ${jdFiles(j.failed_items)}`;
+  jd("jd-failed-count").textContent = `[[js:ui.copy_failed_prefix]] ${jdFiles(j.failed_items)}`;
   jd("btn-retry-all-q").hidden = !j.failed_items || cancelled || j.status === "paused_auth";
-  jd("btn-retry-all-q").textContent = `Повторить все (${j.failed_items})`;
+  jd("btn-retry-all-q").textContent = `[[js:ui.retry_count_prefix]]${j.failed_items})`;
   if (jd("jd-files").open) renderJobItems();
 }
 
@@ -2777,10 +2818,10 @@ async function renderJobItems() {
   const thead = jd("jd-thead"), tbody = jd("jd-tbody");
   const base = `/api/jobs/${encodeURIComponent(jid)}`;
   if (state.subtab === "report") {
-    thead.innerHTML = "<th>Отчёт о файлах и ошибках</th><th>Скачать</th>";
+    thead.innerHTML = "<th>[[markup:ui.file_and_error_report]]</th><th>[[markup:ui.download]]</th>";
     tbody.innerHTML = ["csv", "json"].map(format => `<tr>
-      <td>${format === "csv" ? "Таблица" : "Данные"}</td>
-      <td><a class="m3-btn tonal sm" href="${base}/report?format=${format}&amp;token=${encodeURIComponent(TOKEN)}">Скачать ${format.toUpperCase()}</a></td>
+      <td>${format === "csv" ? "[[markup:ui.spreadsheet]]" : "[[markup:ui.data]]"}</td>
+      <td><a class="m3-btn tonal sm" href="${base}/report?format=${format}&amp;token=${encodeURIComponent(TOKEN)}">[[markup:ui.download]] ${format.toUpperCase()}</a></td>
     </tr>`).join("");
     return;
   }
@@ -2792,7 +2833,7 @@ async function renderJobItems() {
   } catch {
     if (request !== itemRequest) return;
     jd("jd-pages").replaceChildren();
-    tbody.innerHTML = '<tr><td colspan="4">Не удалось загрузить файлы. <button class="m3-btn sm">Повторить</button></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4">[[markup:ui.files_failed]] <button class="m3-btn sm">[[markup:ui.retry]]</button></td></tr>';
     tbody.querySelector("button").addEventListener("click", renderJobItems);
     return;
   }
@@ -2802,43 +2843,43 @@ async function renderJobItems() {
     return renderJobItems();
   }
   renderPages("jd-pages", data, offset => { state.itemOffset = offset; renderJobItems(); });
-  const empty = label => `<tr><td colspan="4" class="muted">${search ? "Ничего не найдено" : label}</td></tr>`;
+  const empty = label => `<tr><td colspan="4" class="muted">${search ? "[[markup:ui.no_results]]" : label}</td></tr>`;
   if (state.subtab === "skips") {
-    thead.innerHTML = "<th>Пропущено</th><th>Причина</th><th>Оригинал</th>";
+    thead.innerHTML = "<th>[[markup:ui.skipped]]</th><th>[[markup:ui.reason]]</th><th>[[markup:ui.original]]</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
       <td>${escapeHtml(it.primary_path)}</td>
-      <td>${jdSkipReasons[it.skip_reason] || "Дубль"}</td>
+      <td>${jdSkipReasons[it.skip_reason] || "[[markup:ui.duplicate]]"}</td>
       <td class="muted">${escapeHtml(it.duplicate_of_path || "—")}</td>
-    </tr>`).join("") || empty("Дублей нет");
+    </tr>`).join("") || empty("[[markup:ui.no_duplicates]]");
   } else if (state.subtab === "quarantine") {
-    thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Что случилось</th><th>Действие</th>";
+    thead.innerHTML = "<th>[[markup:ui.file]]</th><th>[[markup:ui.file_size]]</th><th>[[markup:ui.what_happened]]</th><th>[[markup:ui.action]]</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
       <td>${escapeHtml(it.filename)}</td>
       <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
-      <td>${escapeHtml(it.last_error_user_message || "Ошибка копирования")}</td>
-      <td><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">Показать</button>
+      <td>${escapeHtml(it.last_error_user_message || "[[markup:ui.copy_error]]")}</td>
+      <td><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">[[markup:ui.show]]</button>
         ${it.upload_uncertain && it.last_error_code === "UploadUnconfirmed" && jdSelected()?.status !== "cancelled"
-          ? `<button class="m3-btn sm" data-resend="${it.id}">Отправить заново…</button>` : ""}
+          ? `<button class="m3-btn sm" data-resend="${it.id}">[[markup:ui.upload_again]]</button>` : ""}
       </td>
-    </tr>`).join("") || empty("Ошибок нет");
+    </tr>`).join("") || empty("[[markup:ui.no_errors]]");
     tbody.querySelectorAll("[data-resend]").forEach(b => b.addEventListener("click", () => {
       const item = data.items.find(it => it.id === Number(b.dataset.resend));
       if (!item || jid !== state.selectedJobId) return;
-      if (window.confirm(`Вы проверили iCloud и убедились, что копии нет?\n\n${item.last_error_user_message}\n\nОтправить заново? Если копия уже есть, может появиться дубль.`)) {
+      if (window.confirm(`[[js:ui.resend_confirmation]]\n\n${item.last_error_user_message}\n\n[[js:ui.resend_warning]]`)) {
         jdAction("retry-failed", {item_ids: [item.id], confirm_resend: true});
       }
     }));
     tbody.querySelectorAll("[data-reveal]").forEach(b =>
       b.addEventListener("click", () => revealFile(b.dataset.reveal)));
   } else {
-    thead.innerHTML = "<th>Файл</th><th>Размер</th><th>Статус</th><th>Дата съёмки</th>";
+    thead.innerHTML = "<th>[[markup:ui.file]]</th><th>[[markup:ui.file_size]]</th><th>[[markup:ui.status]]</th><th>[[markup:ui.date_taken]]</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td>${escapeHtml(it.filename)} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Live Photo</span>' : it.item_kind === "live_photo_video" ? '<span class="m3-chip neutral">Видео Live Photo</span>' : ""}</td>
+      <td>${escapeHtml(it.filename)} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Live Photo</span>' : it.item_kind === "live_photo_video" ? '<span class="m3-chip neutral">[[markup:ui.live_photo_video]]</span>' : ""}</td>
       <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
       <td class="nowrap">${statusChip(it.status)}${it.audit_status && jdSelected()?.audit ? "<br><small>" +
-        ({verified:"SHA-256 совпадает", missing:"Нет в индексе", different:"Отличается", unknown:"Нет полной сверки"}[it.audit_status] || "") + "</small>" : ""}</td>
+        ({verified:"[[markup:ui.sha_256_matches]]", missing:"[[markup:ui.not_indexed]]", different:"[[markup:ui.file_differs]]", unknown:"[[markup:ui.file_unverified]]"}[it.audit_status] || "") + "</small>" : ""}</td>
       <td class="muted">${escapeHtml(it.captured_at?.slice(0, 10) || "—")}</td>
-    </tr>`).join("") || empty("Очередь пуста");
+    </tr>`).join("") || empty("[[markup:ui.queue_is_empty]]");
   }
 }
 
@@ -2894,14 +2935,14 @@ async function jdAction(action, body) {
   const controls = ["jd-toggle-btn", "jd-cancel", "jd-cancel-yes", "btn-retry-all-q",
     "jd-close", "jd-close-yes"].map(jd);
   controls.forEach(b => { b.disabled = true; });
-  if (action === "pause") toast("Пауза после завершения текущих файлов");
+  if (action === "pause") toast("[[js:ui.pausing]]");
   try {
     const res = await api(`/api/jobs/${encodeURIComponent(j.id)}/${action}`, {method: "POST", body});
     if (action === "close") {
       if (j.id === state.selectedJobId) selectJob(null);
-      toast("Задача убрана из списка");
+      toast("[[js:ui.task_removed_from_list]]");
     }
-    if (action === "retry-failed") toast(`В очереди повторно: ${res.requeued}`);
+    if (action === "retry-failed") toast(`[[js:ui.requeued]] ${res.requeued}`);
     if (j.id === state.selectedJobId) jd("jd-cancel-box").classList.remove("open");
   } catch (e) {
     toast(e.message);
@@ -2931,7 +2972,7 @@ function clearCopySelection() {
   for (const id of ["up-path", "dl-search", "dl-target"]) ui(id).value = "";
   ui("dl-tbody").replaceChildren();
   ui("dl-pages").replaceChildren();
-  ui("dl-facets").replaceChildren(new Option("Все файлы", ""));
+  ui("dl-facets").replaceChildren(new Option("[[js:ui.all_files]]", ""));
   ui("new-upload").hidden = false;
   ui("new-download").hidden = true;
   ui("dir-seg").querySelector('[data-dir="upload"]').click();
@@ -2949,7 +2990,7 @@ function copyError(error) {
   box.hidden = !error;
   if (!error) return;
   box.querySelector("span").textContent = error.status === 401
-    ? "Чтобы продолжить, войдите в iCloud." : error.message;
+    ? "[[js:ui.sign_in_to_icloud_to_continue]]" : error.message;
   ui("copy-login").hidden = error.status !== 401;
 }
 async function copyAction(button, work) {
@@ -3018,11 +3059,11 @@ function updateCheckButton() {
 function renderSources(offset = 0) {
   const total = pickedPaths.length, limit = 50;
   ui("up-selection").hidden = !total;
-  ui("up-count").textContent = `Выбрано источников — ${total}`;
+  ui("up-count").textContent = `[[js:ui.selected_sources]] ${total}`;
   const list = ui("up-list");
   list.innerHTML = pickedPaths.slice(offset, offset + limit).map(path =>
     `<div class="between"><span>${escapeHtml(path)}</span>
-      <button class="m3-btn sm" aria-label="Убрать из списка ${escapeHtml(path)}">Убрать</button></div>`
+      <button class="m3-btn sm" aria-label="[[markup:ui.remove_from_list]] ${escapeHtml(path)}">[[markup:ui.remove]]</button></div>`
   ).join("");
   list.scrollTop = 0;
   list.querySelectorAll("button").forEach((button, i) => button.addEventListener("click", () => {
@@ -3076,23 +3117,23 @@ pick("btn-pick-dl-dir", "folder", true);
 
 function setAutoStart(enabled) {
   ui("up-auto-start").checked = enabled;
-  ui("btn-run-dryrun").textContent = enabled ? "Проверить и загрузить" : "Проверить";
+  ui("btn-run-dryrun").textContent = enabled ? "[[js:ui.check_and_upload]]" : "[[js:ui.check]]";
   ui("up-start-hint").textContent = enabled
-    ? "Только для этой проверки. Если возможны повторы в iCloud, сначала покажем план."
-    : "Сначала покажем план. Загрузка начнётся после подтверждения.";
+    ? "[[js:ui.quick_upload_hint]]"
+    : "[[js:ui.plan_hint]]";
 }
 ui("up-auto-start").addEventListener("change", () => setAutoStart(ui("up-auto-start").checked));
 setAutoStart(false);
 
 function duplicateSummary(count, bytes) {
-  if (count === 0) return '<span class="kpi-v" aria-label="Нет копий">—</span>';
+  if (count === 0) return '<span class="kpi-v" aria-label="[[markup:ui.no_copies]]">—</span>';
   return `<span class="kpi-v">${count}</span><span class="kpi-s">${fmtBytes(bytes)}</span>`;
 }
 
 document.getElementById("btn-run-dryrun").addEventListener("click", event => {
   if (copyBusy) return;
   addManualPaths();
-  if (!pickedPaths.length) return toast("Укажите папку или файлы");
+  if (!pickedPaths.length) return toast("[[js:ui.select_a_folder_or_files]]");
   const autoStart = ui("up-auto-start").checked;
   const revision = planRevision;
   return copyAction(event.currentTarget, () => {
@@ -3109,7 +3150,7 @@ async function analyzeUpload(autoStart = false, verifyContent = false) {
   setAutoStart(false);
   ui("dryrun-progress").hidden = false;
   ui("dr-step-fill").style.width = "0%";
-  ui("dr-step-label").textContent = autoStart ? "Проверяем файлы перед загрузкой…" : "Проверяем файлы…";
+  ui("dr-step-label").textContent = autoStart ? "[[js:ui.checking_files_before_upload]]" : "[[js:ui.checking_files]]";
   ui("dr-step-detail").textContent = "";
   try {
     const body = {paths: pickedPaths, preview: true, verify_content: verifyContent};
@@ -3119,7 +3160,7 @@ async function analyzeUpload(autoStart = false, verifyContent = false) {
     if (autoStart && s.catalog_refreshed && s.unverified_upload_files === 0 &&
         s.to_transfer_count > 0 && s.quota_sufficient &&
         s.quota_available_bytes != null && !s.unreadable_count) {
-      ui("dr-step-label").textContent = "Начинаем загрузку…";
+      ui("dr-step-label").textContent = "[[js:ui.starting_upload]]";
       ui("dr-step-detail").textContent = "";
       try {
         await startUploadPlan(s.job_id);
@@ -3131,7 +3172,7 @@ async function analyzeUpload(autoStart = false, verifyContent = false) {
     }
     ui("dryrun-result").hidden = false;
     if (autoStart && s.to_transfer_count > 0 && s.quota_sufficient) {
-      toast("Проверьте план перед загрузкой.");
+      toast("[[js:ui.review_the_plan_before_uploading]]");
     }
   } finally {
     ui("dr-step-fill").removeAttribute("data-scanning");
@@ -3143,15 +3184,15 @@ async function analyzeUpload(autoStart = false, verifyContent = false) {
 async function showSkipped(offset = 0) {
   const id = state.lastDryRunJobId, list = ui("dr-skip-list");
   if (!id || !ui("dr-duplicates").open) return;
-  list.textContent = "Загружаем список…";
+  list.textContent = "[[js:ui.loading_list]]";
   ui("dr-skip-pages").replaceChildren();
   try {
     const page = await api(`/api/jobs/${encodeURIComponent(id)}/items?tab=skips&limit=50&offset=${offset}`);
     if (id !== state.lastDryRunJobId) return;
     list.innerHTML = page.items.map(it => {
       const paths = [it.primary_path, it.companion_path].filter(Boolean).map(escapeHtml).join("<br>");
-      const reason = it.duplicate_of_path ? "Совпадает с " + escapeHtml(it.duplicate_of_path)
-        : jdSkipReasons[it.skip_reason] || "Повтор";
+      const reason = it.duplicate_of_path ? "[[js:ui.matches]] " + escapeHtml(it.duplicate_of_path)
+        : jdSkipReasons[it.skip_reason] || "[[js:ui.duplicate_file]]";
       return `<div>${paths}<br><span class="muted">${reason}</span></div>`;
     }).join("");
     list.scrollTop = 0;
@@ -3167,41 +3208,41 @@ function showPlan(s, verified = false) {
   const hasFiles = s.to_transfer_count > 0;
   ui("btn-start-from-dryrun").disabled = !s.quota_sufficient || !hasFiles;
   ui("dr-source").textContent = pickedPaths.length === 1
-    ? pickedPaths[0].split(/[\\/]/).filter(Boolean).pop() || pickedPaths[0] : `Источников — ${pickedPaths.length}`;
+    ? pickedPaths[0].split(/[\\/]/).filter(Boolean).pop() || pickedPaths[0] : `[[js:ui.sources]] ${pickedPaths.length}`;
   ui("dr-source").title = pickedPaths.length === 1 ? pickedPaths[0] : "";
   ui("dr-found").textContent = `${jdFiles(s.discovered_files)} · ${fmtBytes(s.discovered_bytes)}`;
-  if (s.catalog_refreshed) ui("dr-found").textContent += ` · В каталоге iCloud — ${s.catalog_total}`;
+  if (s.catalog_refreshed) ui("dr-found").textContent += ` [[js:ui.in_icloud_catalog]] ${s.catalog_total}`;
   ui("dr-total").textContent = hasFiles
-    ? jdFiles(s.to_transfer_count + s.live_pairs_to_transfer) : "Нет новых файлов";
+    ? jdFiles(s.to_transfer_count + s.live_pairs_to_transfer) : "[[js:ui.no_new_files]]";
   ui("dr-volume").textContent = hasFiles ? fmtBytes(s.to_transfer_bytes) : "";
   const quota = ui("dr-quota-badge");
   quota.hidden = !hasFiles;
   quota.className = "copy-status " + (!s.quota_sufficient ? "short" : s.quota_available_bytes == null ? "unknown" : "ok");
-  quota.querySelector("span").textContent = !s.quota_sufficient ? "В iCloud мало места"
-    : s.quota_available_bytes == null ? "Место не проверено" : "Места хватает";
-  quota.title = s.quota_available_bytes == null ? "" : `Свободно ${fmtBytes(s.quota_available_bytes)}`;
+  quota.querySelector("span").textContent = !s.quota_sufficient ? "[[js:ui.low_icloud_storage]]"
+    : s.quota_available_bytes == null ? "[[js:ui.storage_not_checked]]" : "[[js:ui.enough_space]]";
+  quota.title = s.quota_available_bytes == null ? "" : `[[js:ui.available]] ${fmtBytes(s.quota_available_bytes)}`;
   const previous = s.previous_duplicate_files ?? (s.remote_duplicate_count + s.local_db_duplicate_count);
   const local = s.in_batch_duplicate_files ?? s.in_batch_duplicate_count;
   const skipped = previous + local;
   ui("dr-duplicates").open = false;
   ui("dr-duplicates").hidden = !skipped;
-  const noun = {one:"копию", few:"копии", many:"копий"}[jdPlurals.select(skipped)];
-  ui("dr-skipped").textContent = `Пропустим ${skipped} ${noun}`;
+  const noun = {one:"[[js:ui.copy_one]]", few:"[[js:ui.copy_few]]", many:"[[js:ui.copy_many]]"}[jdPlural(skipped)];
+  ui("dr-skipped").textContent = `[[js:ui.will_skip]] ${skipped} ${noun}`;
   document.getElementById("dr-kpis").innerHTML = `
-    <div class="between">В подборке<span>${duplicateSummary(local, s.in_batch_duplicate_bytes)}</span></div>
-    <div class="between">В iCloud или истории загрузок<span>${duplicateSummary(previous, s.remote_duplicate_bytes + s.local_db_duplicate_bytes)}</span></div>`;
+    <div class="between">[[markup:ui.in_this_selection]]<span>${duplicateSummary(local, s.in_batch_duplicate_bytes)}</span></div>
+    <div class="between">[[markup:ui.in_icloud_or_upload_history]]<span>${duplicateSummary(previous, s.remote_duplicate_bytes + s.local_db_duplicate_bytes)}</span></div>`;
   const warnings = [];
-  if (!s.discovered_files) warnings.push("В подборке нет поддерживаемых фото и видео.");
-  if (hasFiles && !s.catalog_refreshed) warnings.push("Сверка с iCloud выключена. Возможны повторы.");
+  if (!s.discovered_files) warnings.push("[[js:ui.unsupported_files]]");
+  if (hasFiles && !s.catalog_refreshed) warnings.push("[[js:ui.cloud_check_disabled]]");
   if (s.unverified_upload_files) {
-    warnings.push(`Возможны повторы в iCloud. Под вопросом — ${jdFiles(s.unverified_upload_files)}.`);
-    warnings.push(verified ? "В каталоге не хватает данных. Проверьте копии вручную."
-      : "Сверка по содержимому прочитает оригиналы совпадающего размера из iCloud. Это расходует интернет-трафик.");
+    warnings.push(`[[js:ui.possible_duplicates]] ${jdFiles(s.unverified_upload_files)}.`);
+    warnings.push(verified ? "[[js:ui.incomplete_catalog]]"
+      : "[[js:ui.verification_cost]]");
   }
-  if (s.unreadable_count) warnings.push(`Не удалось прочитать ${jdFiles(s.unreadable_count)}. Откройте ошибки в задачах.`);
-  if (s.live_pairs_to_transfer) warnings.push("Фото и видео могут появиться в iCloud отдельно.");
-  if (ui("set-live").value === "still_only") warnings.push("Для Live Photos выбрано только фото.");
-  if (!s.quota_sufficient) warnings.push(`Свободно ${fmtBytes(s.quota_available_bytes)}. Выберите меньше файлов.`);
+  if (s.unreadable_count) warnings.push(`[[js:ui.unreadable_prefix]] ${jdFiles(s.unreadable_count)}[[js:ui.see_errors_in_tasks]]`);
+  if (s.live_pairs_to_transfer) warnings.push("[[js:ui.live_photo_hint]]");
+  if (ui("set-live").value === "still_only") warnings.push("[[js:ui.still_only_hint]]");
+  if (!s.quota_sufficient) warnings.push(`[[js:ui.available]] ${fmtBytes(s.quota_available_bytes)}[[js:ui.select_fewer_files]]`);
   ui("dr-extra").hidden = !warnings.length;
   ui("dr-warning").textContent = warnings.join(" ");
   ui("btn-verify-content").hidden = verified || !hasFiles || !s.unverified_upload_files;
@@ -3228,11 +3269,11 @@ function updateSelectionInfo() {
   ui("dl-still-only").hidden = ui("set-live").value !== "still_only";
   const n = state.selectedRemoteIds.size;
   const bytes = Array.from(state.selectedRemoteIds.values()).reduce((x, y) => x + y, 0);
-  ui("dl-info").textContent = n ? `Выбрано ${n} · ${fmtBytes(bytes)}`
-    : state.remoteTotal ? `Все результаты · ${state.remoteTotal}` : "Нет файлов";
+  ui("dl-info").textContent = n ? `[[js:ui.selection_count]] ${n} · ${fmtBytes(bytes)}`
+    : state.remoteTotal ? `[[js:ui.all_results]] ${state.remoteTotal}` : "[[js:ui.no_files]]";
   const start = ui("btn-start-download");
   start.disabled = remotePending || copyBusy || !state.remoteTotal;
-  start.querySelector("span").textContent = n || !state.remoteTotal ? "Скачать" : "Скачать все…";
+  start.querySelector("span").textContent = n || !state.remoteTotal ? "[[js:ui.download]]" : "[[js:ui.download_all]]";
 }
 function resetRemoteFilter() {
   state.dlOffset = 0;
@@ -3241,15 +3282,15 @@ function resetRemoteFilter() {
 }
 function renderFacets(f) {
   const select = ui("dl-facets");
-  select.replaceChildren(new Option(`Все файлы (${f.total})`, ""));
+  select.replaceChildren(new Option(`[[js:ui.all_files_prefix]]${f.total})`, ""));
   const add = (field, value, label) => {
     const option = new Option(label, value, false, state.dlFilter[field] === value);
     option.dataset.field = field;
     select.add(option);
   };
-  add("media_type", "photo", "Фото");
-  add("media_type", "video", `Видео (${f.videos})`);
-  for (const y of f.years) add("year", String(y.year), `${y.year} год (${y.count})`);
+  add("media_type", "photo", "[[js:ui.photo]]");
+  add("media_type", "video", `[[js:ui.video]]${f.videos})`);
+  for (const y of f.years) add("year", String(y.year), `${y.year} [[js:ui.year_count_prefix]]${y.count})`);
   for (const a of f.albums) add("album", a.album, `${a.album} (${a.count})`);
 }
 ui("dl-facets").addEventListener("change", event => {
@@ -3285,7 +3326,7 @@ async function refreshRemoteBrowser() {
         <td class="muted nowrap dl-date">${escapeHtml(it.created_at?.slice(0, 10) || "—")}</td>
         <td class="muted nowrap">${fmtBytes(bytes)}</td>
       </tr>`;
-    }).join("") || `<tr><td colspan="3" class="muted">${data.facets.total ? "Ничего не найдено" : "Нажмите «Обновить», чтобы получить каталог iCloud."}</td></tr>`;
+    }).join("") || `<tr><td colspan="3" class="muted">${data.facets.total ? "[[markup:ui.no_results]]" : "[[markup:ui.refresh_prompt]]"}</td></tr>`;
   } catch (error) {
     if (request !== remoteRequest) return;
     state.remoteTotal = 0;
@@ -3309,7 +3350,7 @@ ui("dl-tbody").addEventListener("change", event => {
 ui("dl-search").addEventListener("input", resetRemoteFilter);
 async function syncCatalog() {
   const r = await api("/api/remote/sync-index", {method: "POST"});
-  toast(`Каталог обновлён · ${r.indexed}`);
+  toast(`[[js:ui.catalog_refreshed]] ${r.indexed}`);
   state.dlFilter = {album: null, year: null, media_type: null};
   state.dlOffset = 0;
   state.selectedRemoteIds.clear();
@@ -3329,8 +3370,8 @@ ui("btn-verify-content").addEventListener("click", event => {
 
 function confirmAll(count, target) {
   const dialog = ui("confirm-download");
-  ui("dl-heading").textContent = `Скачать все результаты (${count})?`;
-  ui("dl-destination").textContent = `В папку «${target}»`;
+  ui("dl-heading").textContent = `[[js:ui.download_all_results]]${count})?`;
+  ui("dl-destination").textContent = `[[js:ui.to_folder]]${target}[[js:ui.folder_end]]`;
   dialog.returnValue = "cancel";
   dialog.showModal();
   return new Promise(resolve => dialog.addEventListener("close", () => {
@@ -3340,7 +3381,7 @@ function confirmAll(count, target) {
 ui("btn-start-download").addEventListener("click", event => copyAction(event.currentTarget, async () => {
   const target = ui("dl-target").value.trim();
   if (!target) {
-    toast("Сначала выберите папку на компьютере");
+    toast("[[js:ui.destination_required]]");
     return;
   }
   const selected = Array.from(state.selectedRemoteIds.keys());
@@ -3356,8 +3397,8 @@ ui("btn-start-download").addEventListener("click", event => copyAction(event.cur
       ...state.dlFilter,
     },
   });
-  if (!s.quota_sufficient) throw new Error(`Нужно ${fmtBytes(s.to_transfer_bytes)}, свободно ${fmtBytes(s.quota_available_bytes)}. Выберите другую папку.`);
-  if (!s.to_transfer_count) return toast(s.discovered_files ? "Эти файлы уже есть на компьютере" : "Нет файлов для скачивания");
+  if (!s.quota_sufficient) throw new Error(`[[js:ui.required]] ${fmtBytes(s.to_transfer_bytes)}[[js:ui.available_suffix]] ${fmtBytes(s.quota_available_bytes)}[[js:ui.choose_a_different_folder]]`);
+  if (!s.to_transfer_count) return toast(s.discovered_files ? "[[js:ui.already_downloaded]]" : "[[js:ui.no_files_to_download]]");
   await startPlan(s.job_id);
   state.selectedRemoteIds.clear();
   ui("dl-tbody").querySelectorAll("input").forEach(cb => cb.checked = false);
@@ -3378,7 +3419,7 @@ function renderInstallation() {
   if (settings) {
     ui("install-slot").append(installCard);
     ui("windows-label").lastElementChild.textContent = installation?.running_installed
-      ? "Ярлыки Windows" : "Установка в Windows";
+      ? "[[js:ui.windows_shortcuts]]" : "[[js:ui.windows_installation]]";
   } else if (installCard.parentElement !== installHome) {
     installHome.insertBefore(installCard, document.querySelector('[data-panel="jobs"]'));
   }
@@ -3390,32 +3431,32 @@ function renderInstallation() {
   const restarting = installation.will_restart;
   const busy = Boolean(installBusy || restarting);
   document.getElementById("install-title").textContent = installed
-    ? "lllarge установлен" : "Установить lllarge для Windows";
+    ? "[[js:ui.lllarge_installed]]" : "[[js:ui.install_lllarge_for_windows]]";
   const description = document.getElementById("install-description");
   if (restarting) {
-    description.textContent = "Ярлыки готовы. Закрываем переносную копию и открываем установленную.";
+    description.textContent = "[[js:ui.shortcuts_done]]";
   } else if (installBusy) {
-    description.textContent = "Проверяем файлы приложения и создаём ярлыки.";
+    description.textContent = "[[js:ui.creating_shortcuts]]";
   } else {
     if (!installed) {
-      description.textContent = "Создадим ярлыки на рабочем столе и в меню «Пуск». Приложение автоматически перезапустится из папки установки.";
+      description.textContent = "[[js:ui.install_description]]";
     } else if (installation.running_installed) {
-      description.textContent = "Запущена установленная версия. Если ярлыки пропали, их можно создать заново.";
+      description.textContent = "[[js:ui.installed_mode]]";
     } else {
-      description.textContent = "Сейчас открыта переносная копия. Проверим файлы и перезапустим приложение из папки установки.";
+      description.textContent = "[[js:ui.portable_mode]]";
     }
     if (!installation.running_installed && !rememberLogin.checked) {
-      description.textContent += " При перезапуске разовый вход завершится.";
+      description.textContent += " [[js:ui.session_restart_hint]]";
     }
   }
   const path = document.getElementById("install-path");
   path.style.display = settings && installation.path ? "block" : "none";
   path.textContent = installation.path || "";
   portableButton.style.display = settings || restarting ? "none" : "inline-flex";
-  portableButton.textContent = installed ? "Готово" : "Без установки";
+  portableButton.textContent = installed ? "[[js:ui.done]]" : "[[js:ui.skip_installation]]";
   installButton.style.display = !settings && installed && !restarting ? "none" : "inline-flex";
-  installButton.textContent = restarting ? "Перезапуск…" : installBusy ? "Установка…"
-    : !installed ? "Установить" : installation.running_installed ? "Восстановить ярлыки" : "Открыть установленную копию";
+  installButton.textContent = restarting ? "[[js:ui.restarting]]" : installBusy ? "[[js:ui.installing]]"
+    : !installed ? "[[js:ui.install]]" : installation.running_installed ? "[[js:ui.restore_shortcuts]]" : "[[js:ui.open_installed_app]]";
   installButton.setAttribute("aria-busy", String(busy));
   installButton.disabled = portableButton.disabled = busy;
 }
@@ -3423,7 +3464,7 @@ function renderInstallation() {
 installButton.addEventListener("click", async () => {
   if (installBusy || installation.will_restart) return;
   if (!installation.running_installed && (authBusy || document.getElementById("acc-2fa").style.display === "flex")) {
-    installError.textContent = "Сначала завершите или отмените вход в разделе «Аккаунт».";
+    installError.textContent = "[[js:ui.finish_auth]]";
     return;
   }
   installBusy = true;
@@ -3433,8 +3474,8 @@ installButton.addEventListener("click", async () => {
     const repair = installation.installed;
     installation = await api("/api/installation/install", { method: "POST" });
     installedNow = !repair && document.querySelector(".page.active")?.dataset.panel === "jobs";
-    if (installation.will_restart) toast("Открываем установленную копию…");
-    else toast(repair ? "Ярлыки восстановлены" : "Приложение установлено. Ярлыки созданы.");
+    if (installation.will_restart) toast("[[js:ui.opening_the_installed_app]]");
+    else toast(repair ? "[[js:ui.shortcuts_restored]]" : "[[js:ui.app_installed_and_shortcuts_created]]");
   } catch (e) {
     installError.textContent = e.message;
   } finally {
@@ -3452,7 +3493,7 @@ portableButton.addEventListener("click", async () => {
       return;
     }
     showInstallOffer = false;
-    toast("Установить приложение можно позже в настройках");
+    toast("[[js:ui.install_later]]");
   }
   installedNow = false;
   renderInstallation();
@@ -3465,56 +3506,56 @@ function storageStatus(text) {
   ui("storage-status").textContent = text;
 }
 function indexDate(iso) {
-  return iso ? new Date(iso).toLocaleString("ru-RU", {dateStyle:"short", timeStyle:"short"}) : "—";
+  return iso ? new Date(iso).toLocaleString("[[js:locale]]", {dateStyle:"short", timeStyle:"short"}) : "—";
 }
 function nextIndexCheck(s, now = Date.now()) {
-  if (!s.automatic) return "Вручную";
-  if (s.needs_login || copyAccount === null) return "После входа";
-  if (s.refreshing) return "После завершения";
-  if (s.deferred) return "После текущей операции";
+  if (!s.automatic) return "[[js:ui.manual]]";
+  if (s.needs_login || copyAccount === null) return "[[js:ui.after_sign_in]]";
+  if (s.refreshing) return "[[js:ui.when_complete]]";
+  if (s.deferred) return "[[js:ui.after_the_current_operation]]";
   if (!s.next_check_at) return "—";
   const minutes = Math.ceil((Date.parse(s.next_check_at) - now) / 60000);
-  return minutes < 1 ? "Сейчас" : minutes === 1 ? "Менее чем через минуту" : "Через " + minutes + " мин";
+  return minutes < 1 ? "[[js:ui.now]]" : minutes === 1 ? "[[js:ui.in_less_than_a_minute]]" : "[[js:ui.in]] " + minutes + " [[js:ui.min]]";
 }
 function renderIndex(s) {
   const login = s.needs_login || copyAccount === null;
   const busy = s.refreshing || manualRefresh;
   const current = s.confirmed && Date.now() - Date.parse(s.verified_at) < 3600000;
-  const [color, label] = busy ? ["info", s.verifying ? "Сверка" : "Индексация"]
-    : login ? ["warn", "Нужен вход"]
-    : s.unavailable ? ["err", "Нет данных"]
-    : s.failed ? ["err", "Ошибка"]
-    : s.deferred ? ["neutral", "Ожидание"]
-    : current ? ["ok", "Актуален"]
-    : !s.automatic ? ["neutral", "Вручную"]
-    : ["neutral", "Ожидание"];
-  const count = (s.processed || 0).toLocaleString("ru-RU");
+  const [color, label] = busy ? ["info", s.verifying ? "[[js:ui.verifying]]" : "[[js:ui.indexing]]"]
+    : login ? ["warn", "[[js:ui.sign_in_required]]"]
+    : s.unavailable ? ["err", "[[js:ui.no_data]]"]
+    : s.failed ? ["err", "[[js:ui.error]]"]
+    : s.deferred ? ["neutral", "[[js:ui.wait_time]]"]
+    : current ? ["ok", "[[js:ui.up_to_date]]"]
+    : !s.automatic ? ["neutral", "[[js:ui.manual]]"]
+    : ["neutral", "[[js:ui.wait_time]]"];
+  const count = (s.processed || 0).toLocaleString("[[js:locale]]");
   ui("storage-state").className = "m3-chip " + color;
   if (ui("storage-state").textContent !== label) ui("storage-state").textContent = label;
   ui("drawer-index-dot").className = "status-dot " + color;
   ui("drawer-index-label").textContent = busy
-    ? (s.verifying ? "Сверка · " + s.verifying : "Индексация · " + count)
-    : "Индекс · " + label;
+    ? (s.verifying ? "[[js:ui.verifying_progress]] " + s.verifying : "[[js:ui.index_progress]] " + count)
+    : "[[js:ui.index]] " + label;
   ui("storage-progress").hidden = !busy;
   ui("storage-refresh").disabled = !!busy;
-  ui("storage-refresh").textContent = busy ? "Обновление…" : login ? "Войти" : "Обновить сейчас";
+  ui("storage-refresh").textContent = busy ? "[[js:ui.refreshing_index]]" : login ? "[[js:ui.sign_in]]" : "[[js:ui.refresh_now]]";
   ui("storage-next").textContent = s.unavailable ? "—" : nextIndexCheck({...s, refreshing:busy});
-  storageStatus(busy ? (s.verifying ? "Сверяем содержимое · файл № " + s.verifying : "Обработано — " + count)
-    : login ? "Войдите в iCloud, чтобы обновить индекс."
-    : s.unavailable ? "Не удалось получить состояние индекса."
-    : s.failed ? (s.checked_at ? "Не удалось обновить каталог. Предыдущие данные сохранены."
-      : "Не удалось получить каталог iCloud.") : "");
+  storageStatus(busy ? (s.verifying ? "[[js:ui.verifying_file]] " + s.verifying : "[[js:ui.processed]] " + count)
+    : login ? "[[js:ui.sign_in_to_refresh]]"
+    : s.unavailable ? "[[js:ui.index_status_failed]]"
+    : s.failed ? (s.checked_at ? "[[js:ui.catalog_refresh_failed]]"
+      : "[[js:ui.catalog_load_failed]]") : "");
 }
 function showStorage(s) {
   storageData = s;
   ui("storage-index").textContent = (s.estimated && s.catalog_bytes ? "≈ " : "") + fmtBytes(s.catalog_bytes);
   ui("storage-database").textContent = fmtBytes(s.database_bytes);
-  const noun = {one:"объект", few:"объекта", many:"объектов"}[jdPlurals.select(s.objects)];
-  ui("storage-count").textContent = s.objects.toLocaleString("ru-RU") + " " + noun;
+  const noun = {one:"[[js:ui.item_one]]", few:"[[js:ui.item_few]]", many:"[[js:ui.item_many]]"}[jdPlural(s.objects)];
+  ui("storage-count").textContent = s.objects.toLocaleString("[[js:locale]]") + " " + noun;
   ui("storage-time").textContent = indexDate(s.verified_at);
   ui("storage-full").textContent = indexDate(s.checked_at);
-  ui("storage-note").textContent = (s.estimated ? "Размер индекса указан примерно. " : "") +
-    "Индекс входит в размер базы. В нём только сведения об объектах iCloud, без фото и видео.";
+  ui("storage-note").textContent = (s.estimated ? "[[js:ui.index_size_is_approximate]] " : "") +
+    "[[js:ui.database_size_hint]]";
   renderIndex(s);
 }
 async function refreshStorage() {
@@ -3544,23 +3585,23 @@ async function showDuplicates(jobId = "", deep = false, offset = 0) {
   const dialog = ui("duplicate-dialog"), summary = ui("duplicate-summary"), list = ui("duplicate-list");
   const next = ui("duplicate-next"), check = ui("duplicate-deep");
   const request = ++duplicateRequest;
-  ui("duplicate-heading").textContent = jobId ? "Новые копии с начала задачи" : "Дубли во всей медиатеке";
+  ui("duplicate-heading").textContent = jobId ? "[[js:ui.task_duplicates]]" : "[[js:ui.library_duplicates]]";
   next.hidden = check.hidden = true;
   if (!offset) list.replaceChildren();
-  summary.textContent = deep ? "Читаем оригиналы для сравнения…" : "Проверяем каталог…";
+  summary.textContent = deep ? "[[js:ui.reading_originals_for_comparison]]" : "[[js:ui.checking_catalog]]";
   if (!dialog.open) dialog.showModal();
   try {
     const query = new URLSearchParams({deep, offset});
     if (jobId) query.set("job_id", jobId);
     const result = await api("/api/remote/duplicates?" + query, {method: "POST"});
     if (request !== duplicateRequest || !dialog.open) return;
-    summary.textContent = "Групп " + result.total + " · Лишних копий " + result.copies + " · " + fmtBytes(result.bytes)
-      + (result.unknown ? " · Без полного хеша " + result.unknown : "");
+    summary.textContent = "[[js:ui.groups]] " + result.total + " [[js:ui.extra_copies]] " + result.copies + " · " + fmtBytes(result.bytes)
+      + (result.unknown ? " [[js:ui.without_a_full_hash]] " + result.unknown : "");
     for (const group of result.groups) {
       const article = document.createElement("article");
       article.innerHTML = "<strong>" + (group.live ? "Live Photo · " : "") + fmtBytes(group.bytes) + " × " + group.members.length + "</strong>"
-        + group.members.map(m => "<p>" + escapeHtml(m.name) + (m.before === null ? "" : m.before ? " · Была до начала" : " · Появилась позже")
-          + (m.job ? " · ID найден в задаче" : "") + "</p>").join("");
+        + group.members.map(m => "<p>" + escapeHtml(m.name) + (m.before === null ? "" : m.before ? " [[markup:ui.already_present]]" : " [[markup:ui.added_later]]")
+          + (m.job ? " [[markup:ui.id_found_in_task]]" : "") + "</p>").join("");
       list.appendChild(article);
     }
     const cursor = offset + result.groups.length;
@@ -3568,7 +3609,7 @@ async function showDuplicates(jobId = "", deep = false, offset = 0) {
     next.onclick = () => showDuplicates(jobId, deep, cursor);
     check.hidden = deep || !result.unknown;
     check.onclick = () => {
-      if (confirm("Для проверки совпадающих размеров приложение прочитает оригиналы из iCloud. Это расходует трафик. Продолжить?")) showDuplicates(jobId, true);
+      if (confirm("[[js:ui.verification_prompt]]")) showDuplicates(jobId, true);
     };
   } catch (err) {
     if (request === duplicateRequest) summary.textContent = err.message;
@@ -3586,7 +3627,7 @@ ui("storage-refresh").addEventListener("click", async () => {
   renderIndex({...storageData, processed:0, verifying:0});
   try {
     const r = await api("/api/remote/sync-index", {method:"POST"});
-    toast("Каталог обновлён · " + r.indexed);
+    toast("[[js:ui.catalog_refreshed]] " + r.indexed);
   } catch (err) {
     toast(err.message);
     if (err.status === 401) refreshAuth();
@@ -3598,6 +3639,7 @@ ui("storage-refresh").addEventListener("click", async () => {
 
 // Serialize small preference updates. A theme change must not reset other options.
 const preferences = {
+  "set-language": "language",
   "set-warm-cloud": "warm_cloud_catalog",
   "set-sleep": "prevent_sleep", "up-check-remote": "check_remote", "set-conc": "concurrency",
   "set-speed": "speed_limit_mbps", "set-live": "live_photo_mode",
@@ -3620,26 +3662,26 @@ async function refreshSettings() {
   refreshStorage();
   const revision = prefRevision;
   ui("settings-feedback").textContent = "";
-  api("/api/updates/status").then(renderUpdateInfo).catch(() => toast("Не удалось проверить состояние обновлений"));
+  api("/api/updates/status").then(renderUpdateInfo).catch(() => toast("[[js:ui.update_status_failed]]"));
   await settingsWrites;
   try {
     const settings = await api("/api/settings");
     if (revision === prefRevision) displaySettings(settings);
   } catch {
-    ui("settings-feedback").textContent = "Не удалось прочитать настройки. Откройте раздел ещё раз.";
+    ui("settings-feedback").textContent = "[[js:ui.settings_read_failed]]";
   }
 }
 function savePreference(change) {
   const revision = ++prefRevision;
   const feedback = ui("settings-feedback");
-  feedback.textContent = "Сохранение…";
+  feedback.textContent = "[[js:ui.saving]]";
   settingsWrites = settingsWrites.then(async () => {
     try {
       savedSettings = await api("/api/settings", {method: "PUT", body: change});
-      if (revision === prefRevision) feedback.textContent = "Сохранено";
+      if (revision === prefRevision) feedback.textContent = "[[js:ui.saved]]";
     } catch {
       if (revision === prefRevision && savedSettings) displaySettings(savedSettings);
-      feedback.textContent = "Не удалось сохранить настройки";
+      feedback.textContent = "[[js:ui.settings_write_failed]]";
       toast(feedback.textContent);
     }
   });
@@ -3649,7 +3691,7 @@ for (const [id, key] of Object.entries(preferences)) {
   const input = ui(id);
   input.addEventListener("change", async () => {
     if (!input.reportValidity()) {
-      ui("settings-feedback").textContent = "Укажите скорость от 0,5 до 1000 МиБ/с или оставьте поле пустым.";
+      ui("settings-feedback").textContent = "[[js:ui.invalid_speed]]";
       return;
     }
     const value = input.type === "checkbox" ? input.checked : id === "set-conc" && input.value === "auto"
@@ -3658,25 +3700,36 @@ for (const [id, key] of Object.entries(preferences)) {
     const affectsPlan = id === "set-live" || id === "up-check-remote";
     const recheck = affectsPlan && state.lastDryRunJobId;
     if (affectsPlan) resetPlan();
+    if (key === "language") input.disabled = true;
     await savePreference({[key]: value});
+    if (key === "language") {
+      input.disabled = false;
+      if (savedSettings?.language === value && value !== document.documentElement.lang) {
+        // Only reload the view. The transfer engine and queue stay running.
+        await settingsWrites;
+        history.replaceState(null, "", "#settings");
+        location.reload();
+      }
+      return;
+    }
     if (id === "set-warm-cloud") refreshStorage();
     if (id === "set-live" && !ui("new-download").hidden) resetRemoteFilter();
     if (recheck && pickedPaths.length && !copyBusy) {
-      toast("Параметры изменились. Проверьте файлы ещё раз.");
+      toast("[[js:ui.plan_invalidated]]");
     }
   });
 }
 
 // Diagnostics are built exclusively from the bounded, redacted journal.
 let journalItems = [];
-const dateFormat = new Intl.DateTimeFormat("ru-RU", {
+const dateFormat = new Intl.DateTimeFormat("[[js:locale]]", {
   day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit",
 });
 function renderJournal() {
   const query = ui("log-search").value.trim().toLowerCase();
   const level = ui("log-filter").value;
   const host = ui("log-entries");
-  const levels = {info: ["info", "Информация"], warning: ["warn", "Предупреждение"], error: ["err", "Ошибка"]};
+  const levels = {info: ["info", "[[js:ui.information]]"], warning: ["warn", "[[js:ui.warning]]"], error: ["err", "[[js:ui.error]]"]};
   host.replaceChildren();
   for (const row of journalItems) {
     const time = dateFormat.format(new Date(row.timestamp));
@@ -3695,7 +3748,7 @@ function renderJournal() {
   if (!host.childElementCount) {
     const empty = document.createElement("p");
     empty.className = "muted";
-    empty.textContent = journalItems.length ? "Совпадений нет" : "В журнале пока нет событий";
+    empty.textContent = journalItems.length ? "[[js:ui.no_matches]]" : "[[js:ui.no_journal_events_yet]]";
     host.append(empty);
   }
 }
@@ -3703,12 +3756,12 @@ function renderStageStats(stages = [], peaks = {}) {
   const table = ui("log-stage-rows");
   table.replaceChildren();
   ui("log-stages").hidden = !stages.length;
-  const number = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 2});
-  const duration = ms => ms < 1000 ? number.format(ms) + " мс" : number.format(ms / 1000) + " с";
-  const services = [["photosupload", "photosupload"], ["cloudkit", "CloudKit"], ["media", "Файлы"]]
+  const number = new Intl.NumberFormat("[[js:locale]]", {maximumFractionDigits: 2});
+  const duration = ms => ms < 1000 ? number.format(ms) + " [[js:ui.ms]]" : number.format(ms / 1000) + " [[js:ui.seconds_short]]";
+  const services = [["photosupload", "photosupload"], ["cloudkit", "CloudKit"], ["media", "[[js:ui.file_requests]]"]]
     .filter(([key]) => peaks[key] > 0)
     .map(([key, label]) => label + " " + number.format(peaks[key]));
-  ui("log-peaks").textContent = services.length ? "Пик запросов за 1 с · " + services.join(" · ") : "";
+  ui("log-peaks").textContent = services.length ? "[[js:ui.peak_requests_per_second]] " + services.join(" · ") : "";
   let http = 0, inner = 0;
   for (const stage of stages) {
     http += stage.http_503;
@@ -3723,12 +3776,12 @@ function renderStageStats(stages = [], peaks = {}) {
   const chip = ui("log-503");
   chip.hidden = !(http || inner);
   chip.textContent = [http && "HTTP 503 · " + number.format(http),
-                      inner && "503 внутри · " + number.format(inner)].filter(Boolean).join(" / ");
+                      inner && "[[js:ui.nested_503_prefix]] " + number.format(inner)].filter(Boolean).join(" / ");
 }
 function activeTime(ms) {
   const seconds = Math.floor(ms / 1000);
-  return seconds < 1 ? "< 1 с" : seconds < 60 ? seconds + " с"
-    : Math.floor(seconds / 60) + " мин " + seconds % 60 + " с";
+  return seconds < 1 ? "< [[js:ui.one_second]]" : seconds < 60 ? seconds + " [[js:ui.seconds_short]]"
+    : Math.floor(seconds / 60) + " [[js:ui.min]] " + seconds % 60 + " [[js:ui.seconds_short]]";
 }
 function renderLimitStats(limits = [], cache = {}) {
   const table = ui("log-limit-rows");
@@ -3736,12 +3789,12 @@ function renderLimitStats(limits = [], cache = {}) {
   ui("log-limits").hidden = !limits.length;
   if (!limits.length) return;
   ui("log-stages").hidden = false;
-  ui("log-receipts").textContent = "Отложенные регистрации · Сохранено " + (cache.saved || 0)
-    + " · Восстановлено " + (cache.restored || 0) + " · Просрочено " + (cache.expired || 0)
-    + (cache.evicted ? " · Вытеснено " + cache.evicted : "");
+  ui("log-receipts").textContent = "[[js:ui.deferred_registrations_saved]] " + (cache.saved || 0)
+    + " [[js:ui.restored]] " + (cache.restored || 0) + " [[js:ui.expired]] " + (cache.expired || 0)
+    + (cache.evicted ? " [[js:ui.evicted]] " + cache.evicted : "");
   for (const level of limits) {
     const row = table.insertRow();
-    for (const value of [level.mode === "auto" ? "Авто" : "Вручную", level.limit, activeTime(level.active_ms),
+    for (const value of [level.mode === "auto" ? "[[js:ui.auto]]" : "[[js:ui.manual]]", level.limit, activeTime(level.active_ms),
                          level.requests, level.errors, level.http_503, level.body_503,
                          level.confirmed_items + " · " + fmtBytes(level.confirmed_bytes),
                          fmtRate(level.confirmed_bps)]) {
@@ -3753,19 +3806,19 @@ function renderUploadIntervals(intervals = [], pending = {}, speeds = []) {
   const text = ui("log-pending");
   const counts = [pending.registration || 0, pending.confirmation || 0, pending.verification || 0];
   text.hidden = !counts.some(Boolean) && !intervals.length;
-  text.textContent = "В открытых задачах · Ждут регистрации " + counts[0]
-    + " · Подтверждения " + counts[1] + " · Сверки " + counts[2];
+  text.textContent = "[[js:ui.open_tasks_awaiting_registration]] " + counts[0]
+    + " [[js:ui.confirmation]] " + counts[1] + " [[js:ui.verification]] " + counts[2];
   const table = ui("log-interval-rows");
   table.replaceChildren();
   ui("log-intervals").hidden = !intervals.length;
   if (!text.hidden) ui("log-stages").hidden = false;
-  const number = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 2});
+  const number = new Intl.NumberFormat("[[js:locale]]", {maximumFractionDigits: 2});
   const speedRows = ui("log-speed-rows");
   speedRows.replaceChildren();
   ui("log-throughput").hidden = !speeds.length;
   for (const sample of speeds) {
     const row = speedRows.insertRow();
-    for (const value of [number.format(sample.gap_ms / 1000) + " с", activeTime(sample.active_ms),
+    for (const value of [number.format(sample.gap_ms / 1000) + " [[js:ui.seconds_short]]", activeTime(sample.active_ms),
                          sample.confirmed_items, fmtBytes(sample.confirmed_bytes),
                          sample.active_ms ? fmtRate(sample.confirmed_bps) : "—"]) {
       row.insertCell().textContent = value;
@@ -3774,7 +3827,7 @@ function renderUploadIntervals(intervals = [], pending = {}, speeds = []) {
   for (const group of intervals) {
     const row = table.insertRow();
     const share = group.count ? number.format(100 * group.http_503 / group.count) + "%" : "—";
-    for (const value of [group.label, number.format(group.gap_ms / 1000) + " с",
+    for (const value of [group.label, number.format(group.gap_ms / 1000) + " [[js:ui.seconds_short]]",
                          group.count, group.successes, group.http_503, share, group.body_503]) {
       row.insertCell().textContent = value;
     }
@@ -3789,52 +3842,52 @@ function renderUploadDiagnostics(data) {
   const count = group => Object.values(group || {}).reduce((sum, n) => sum + n, 0);
   const previous = count(data.pending_previous), added = count(data.pending_since_start);
   line("log-backlog", previous + added
-    ? "Из них ждали при запуске " + previous + " · Добавились за сеанс " + added : "");
+    ? "[[js:ui.already_pending_at_startup]] " + previous + " [[js:ui.added_this_session]] " + added : "");
   const reasons = data.verification_reasons || {};
-  const labels = {timeout:"истекло время подтверждения", conflict:"конфликт 409", unavailable:"сервис недоступен",
-                  network:"сбой сети", rate_limit:"лимит запросов", unconfirmed:"нет подтверждения", unknown:"причина неизвестна"};
+  const labels = {timeout:"[[js:ui.confirmation_timed_out]]", conflict:"[[js:ui.409_conflict]]", unavailable:"[[js:ui.service_unavailable]]",
+                  network:"[[js:ui.network_failure]]", rate_limit:"[[js:ui.request_limit]]", unconfirmed:"[[js:ui.no_confirmation]]", unknown:"[[js:ui.unknown_reason]]"};
   const parts = Object.entries(labels).filter(([key]) => reasons[key])
     .map(([key, label]) => label + " " + reasons[key]);
-  line("log-reasons", parts.length ? "Причины сверки · " + parts.join(" · ") : "");
+  line("log-reasons", parts.length ? "[[js:ui.reasons_for_verification]] " + parts.join(" · ") : "");
   const checks = data.registration_checks || {};
   line("log-checks", checks.scheduled || checks.verified || checks.unresolved
-    ? "Адресная проверка после 503 · Назначено " + (checks.scheduled || 0)
-      + " · Подтверждено " + checks.verified
-      + " · Отложено до сверки " + checks.unresolved
-      + (data.checksum_hints ? " · Подсказок по контрольной сумме " + data.checksum_hints : "") : "");
+    ? "[[js:ui.targeted_checks]] " + (checks.scheduled || 0)
+      + " [[js:ui.verified]] " + checks.verified
+      + " [[js:ui.deferred_to_final_check]] " + checks.unresolved
+      + (data.checksum_hints ? " [[js:ui.checksum_hints]] " + data.checksum_hints : "") : "");
   const replies = data.registration_503 || {};
-  const kinds = {pair:"Есть оба ID", missing:"Нет ID", partial:"Только один ID",
-                 invalid:"Некорректные ID", object:"Объект вместо списка",
-                 non_json:"Ответ без JSON", unexpected:"Другой формат"};
+  const kinds = {pair:"[[js:ui.both_ids]]", missing:"[[js:ui.no_ids]]", partial:"[[js:ui.one_id_only]]",
+                 invalid:"[[js:ui.invalid_ids]]", object:"[[js:ui.object_instead_of_list]]",
+                 non_json:"[[js:ui.non_json_response]]", unexpected:"[[js:ui.other_format]]"};
   const summary503 = Object.entries(kinds).filter(([key]) => replies[key])
     .map(([key, label]) => label + " " + replies[key]);
   line("log-registration-503", summary503.length
-    ? "Регистрация с кодом 503 · " + summary503.join(" · ") : "");
-  const types = {empty:"пусто", html:"HTML", json:"JSON", text:"текст", other:"прочее"};
+    ? "[[js:ui.registration_with_code_503]] " + summary503.join(" · ") : "");
+  const types = {empty:"[[js:ui.empty]]", html:"HTML", json:"JSON", text:"[[js:ui.text]]", other:"[[js:ui.other]]"};
   const responses = (data.photosupload_503 || []).map(row => {
-    const stage = row.stage === "register" ? "Регистрация" : "Адрес";
+    const stage = row.stage === "register" ? "[[js:ui.registration]]" : "[[js:ui.address]]";
     const size = row.min_bytes === row.max_bytes ? row.min_bytes : row.min_bytes + "–" + row.max_bytes;
-    return stage + " · " + types[row.kind] + " × " + row.count + " (" + size + " Б)";
+    return stage + " · " + types[row.kind] + " × " + row.count + " (" + size + " [[js:ui.bytes_suffix]]";
   });
-  line("log-responses-503", responses.length ? "Ответы HTTP 503 · " + responses.join(" · ") : "");
+  line("log-responses-503", responses.length ? "[[js:ui.http_503_responses]] " + responses.join(" · ") : "");
   const pending = data.audit_checks || {};
   line("log-audit-checks", pending.verified || pending.unresolved || pending.live_video
-    ? "Сверка спорных записей за сеанс · Подтверждено " + pending.verified
-      + " · Не подтверждено " + pending.unresolved + " · В очередь на отправку видео Live Photo " + pending.live_video : "");
+    ? "[[js:ui.audit_verified]] " + pending.verified
+      + " [[js:ui.audit_unconfirmed]] " + pending.unresolved + " [[js:ui.live_photo_videos_queued]] " + pending.live_video : "");
   const audit = data.last_audit;
   line("log-last-audit", audit
-    ? "Последняя итоговая сверка · Совпадают " + audit.verified + " · Не найдено " + audit.missing
-      + " · Отличаются " + audit.different + " · Без хеша " + audit.unknown
-      + " · Спорных " + audit.unresolved + " · Новых копий " + audit.copies : "");
+    ? "[[js:ui.last_final_check_matched]] " + audit.verified + " [[js:ui.missing]] " + audit.missing
+      + " [[js:ui.audit_different]] " + audit.different + " [[js:ui.without_hash]] " + audit.unknown
+      + " [[js:ui.unresolved]] " + audit.unresolved + " [[js:ui.audit_new_copies]] " + audit.copies : "");
   const a = data.confirmation_attempts || {};
-  const times = ms => (ms / 1000).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " с";
+  const times = ms => (ms / 1000).toLocaleString("[[js:locale]]", {maximumFractionDigits: 2}) + " [[js:ui.seconds_short]]";
   const summary = [];
   if (a.confirmed || a.timeout || a.deferred || a.failed) {
-    summary.push("Подтверждено за сеанс " + a.confirmed);
-    if (a.confirmed) summary.push("В среднем " + times(a.mean_ms), "Максимум " + times(a.max_ms));
-    summary.push("Таймаутов " + a.timeout, "Отложено " + a.deferred, "Ошибок " + a.failed);
+    summary.push("[[js:ui.confirmed_this_session]] " + a.confirmed);
+    if (a.confirmed) summary.push("[[js:ui.average]] " + times(a.mean_ms), "[[js:ui.maximum]] " + times(a.max_ms));
+    summary.push("[[js:ui.timeouts]] " + a.timeout, "[[js:ui.deferred]] " + a.deferred, "[[js:ui.error_count]] " + a.failed);
   }
-  if (summary.length || data.retried_bytes) summary.push("Повторно передано " + fmtBytes(data.retried_bytes || 0));
+  if (summary.length || data.retried_bytes) summary.push("[[js:ui.retransmitted]] " + fmtBytes(data.retried_bytes || 0));
   line("log-confirmations", summary.join(" · "));
 }
 async function refreshJournal() {
@@ -3852,10 +3905,10 @@ async function refreshJournal() {
     renderUploadDiagnostics(data);
     renderJournal();
     notice.hidden = data.persisted;
-    notice.textContent = "Журнал доступен только до закрытия приложения.";
+    notice.textContent = "[[js:ui.journal_memory_only]]";
   } catch {
     notice.hidden = false;
-    notice.textContent = "Не удалось обновить журнал. Попробуйте ещё раз.";
+    notice.textContent = "[[js:ui.journal_refresh_failed]]";
   } finally {
     setBusy(button, false);
   }
@@ -3867,8 +3920,8 @@ ui("log-refresh").addEventListener("click", refreshJournal);
 async function revealFile(path) {
   try {
     const result = await api("/api/fs/reveal", {method: "POST", body: {path}});
-    if (!result.ok) toast("Не удалось показать файл.");
-  } catch { toast("Не удалось показать файл."); }
+    if (!result.ok) toast("[[js:ui.reveal_failed]]");
+  } catch { toast("[[js:ui.reveal_failed]]"); }
 }
 
 let exportedJournalPath = null;
@@ -3885,7 +3938,7 @@ ui("log-export").addEventListener("click", async () => {
       ui("log-saved").hidden = false;
     }
   } catch (error) {
-    toast(error.status ? error.message : "Не удалось экспортировать журнал.");
+    toast(error.status ? error.message : "[[js:ui.export_failed]]");
   } finally {
     setBusy(button, false);
   }
@@ -3893,13 +3946,6 @@ ui("log-export").addEventListener("click", async () => {
 ui("log-reveal").addEventListener("click", () => revealFile(exportedJournalPath));
 
 // Updates UI
-const TOKEN_SOURCE_LABELS = {
-  keyring: "Токен сохранён в Windows Credential Manager ✓",
-  git_credential: "Автоматически подхвачен доступ из Git Credential Manager ✓",
-  env: "Используется переменная LLLARGE_GITHUB_TOKEN ✓",
-  none: "Токен не задан — вставьте Fine-Grained PAT (Contents: Read-only) для приватного репо.",
-};
-
 function showUpdateProgress(message) {
   for (const id of ["btn-upd-install-top", "btn-upd-install-set", "btn-upd-check"]) {
     setBusy(ui(id), Boolean(message));
@@ -3913,7 +3959,7 @@ let readyVersion = null;
 function askUpdate() {
   const dialog = ui("confirm-update");
   if (dialog.open || !readyVersion) return;
-  ui("update-heading").textContent = `Версия ${readyVersion} готова к установке`;
+  ui("update-heading").textContent = `[[js:ui.version]] ${readyVersion} [[js:ui.is_ready_to_install]]`;
   dialog.dataset.version = readyVersion;
   dialog.showModal();
 }
@@ -3928,56 +3974,53 @@ function renderUpdateInfo(u) {
   const chip = document.getElementById("upd-status-chip");
   const sub = document.getElementById("upd-settings-sub");
   const btnSet = document.getElementById("btn-upd-install-set");
-  const tokenHint = document.getElementById("upd-token-hint");
-
-  tokenHint.textContent = TOKEN_SOURCE_LABELS[u.token_source] || TOKEN_SOURCE_LABELS.none;
 
   if (u.update_available) {
     banner.style.display = "flex";
     document.getElementById("upd-banner-title").textContent =
-      `Доступно обновление v${u.latest_version} (текущая v${u.current_version})`;
+      `[[js:ui.update_available_v]]${u.latest_version} [[js:ui.current_v]]${u.current_version})`;
     document.getElementById("upd-banner-sub").textContent =
-      [u.asset_size ? fmtBytes(u.asset_size) : "", "Вы сможете выбрать время установки."].filter(Boolean).join(" · ");
-    document.getElementById("upd-notes-box").textContent = u.release_notes || "Описание релиза отсутствует.";
+      [u.asset_size ? fmtBytes(u.asset_size) : "", "[[js:ui.install_timing]]"].filter(Boolean).join(" · ");
+    document.getElementById("upd-notes-box").textContent = u.release_notes || "[[js:ui.no_release_notes_available]]";
     chip.className = "m3-chip info";
-    chip.textContent = `Доступна v${u.latest_version}`;
-    sub.textContent = `Текущая v${u.current_version} → доступна v${u.latest_version}`;
+    chip.textContent = `[[js:ui.available_v]]${u.latest_version}`;
+    sub.textContent = `[[js:ui.current_version]]${u.current_version} [[js:ui.available_version]]${u.latest_version}`;
     btnSet.style.display = "inline-flex";
-    if (u.state === "applying") showUpdateProgress("Перезапускаем приложение…");
+    if (u.state === "applying") showUpdateProgress("[[js:ui.restarting_app]]");
     if (u.state === "ready") {
       showUpdateProgress("");
       const first = u.is_frozen && readyVersion !== u.latest_version;
       if (u.is_frozen) readyVersion = u.latest_version;
       ui("update-on-exit").value = u.install_on_exit ? "cancel" : "on_exit";
-      ui("update-on-exit").textContent = u.install_on_exit ? "Отменить установку при выходе" : "Установить при выходе";
+      ui("update-on-exit").textContent = u.install_on_exit ? "[[js:ui.cancel_installation_on_exit]]" : "[[js:ui.install_on_exit]]";
       ui("update-help").textContent = u.install_on_exit
-        ? "Установка запланирована при полном выходе из приложения."
-        : "Обновление скачано и проверено. Установка начнётся только с вашего согласия.";
+        ? "[[js:ui.scheduled_update]]"
+        : "[[js:ui.update_needs_pause]]";
       sub.textContent = ui("upd-banner-sub").textContent = u.install_on_exit
-        ? "Установим при полном выходе из приложения." : "Обновление скачано и проверено.";
+        ? "[[js:ui.install_on_exit_hint]]" : "[[js:ui.update_downloaded_and_verified]]";
       if (first && !u.install_on_exit) askUpdate();
     }
     btnSet.textContent = ui("btn-upd-install-top").textContent =
-      u.install_on_exit ? "Изменить решение…" : readyVersion ? "Установить…" : "Скачать обновление";
+      u.install_on_exit ? "[[js:ui.change_options]]" : readyVersion ? "[[js:ui.install_options]]" : "[[js:ui.download_update]]";
     if (u.state === "error") {
       readyVersion = null;
-      btnSet.textContent = ui("btn-upd-install-top").textContent = "Обновить";
+      btnSet.textContent = ui("btn-upd-install-top").textContent = "[[js:ui.refresh]]";
       showUpdateProgress("");
-      sub.textContent = ui("upd-banner-sub").textContent = u.error || "Не удалось установить обновление.";
+      sub.textContent = ui("upd-banner-sub").textContent = u.error || "[[js:ui.install_failed]]";
     }
   } else {
     banner.style.display = "none";
     btnSet.style.display = "none";
     if (u.error) {
       chip.className = "m3-chip warn";
-      chip.textContent = "Ошибка проверки";
+      chip.textContent = "[[js:ui.update_check_failed]]";
       sub.textContent = u.error;
     } else {
       chip.className = "m3-chip neutral";
-      chip.textContent = `Версия ${u.current_version}`;
+      chip.textContent = `[[js:ui.version]] ${u.current_version}`;
       sub.textContent = u.checked_at
-        ? `Последняя проверка: ${u.checked_at.replace("T", " ").slice(0, 19)} UTC`
-        : "Обновления ещё не проверялись.";
+        ? `[[js:ui.last_update_check]] ${u.checked_at.replace("T", " ").slice(0, 19)} UTC`
+        : "[[js:ui.updates_unchecked]]";
     }
   }
 }
@@ -3986,15 +4029,15 @@ async function triggerUpdateInstall() {
   if (ui("btn-upd-install-set").disabled) return;
   if (readyVersion) return askUpdate();
   ui("upd-progress-bar").style.width = "0%";
-  showUpdateProgress("Скачиваем обновление…");
+  showUpdateProgress("[[js:ui.downloading_progress]]");
   try {
     const res = await api("/api/updates/install", { method: "POST" });
     if (res.confirm) {
       renderUpdateInfo(res.info);
     } else {
       showUpdateProgress("");
-      ui("upd-settings-sub").textContent = "Обновление скачано и проверено.";
-      toast(`Обновление скачано и проверено: ${res.downloaded_path}`);
+      ui("upd-settings-sub").textContent = "[[js:ui.update_downloaded_and_verified]]";
+      toast(`[[js:ui.downloaded_path]] ${res.downloaded_path}`);
     }
   } catch (e) {
     showUpdateProgress("");
@@ -4011,15 +4054,15 @@ ui("confirm-update").addEventListener("click", async event => {
   const version = dialog.dataset.version;
   dialog.close();
   if (!version || version !== readyVersion || !["restart", "on_exit", "cancel"].includes(choice)) return;
-  showUpdateProgress(choice === "restart" ? "Готовим установку…" : "Сохраняем выбор…");
+  showUpdateProgress(choice === "restart" ? "[[js:ui.preparing_installation]]" : "[[js:ui.saving_your_choice]]");
   try {
     const query = new URLSearchParams({action: choice, version});
     const res = await api("/api/updates/apply?" + query, {method:"POST"});
     if (res.will_restart) {
-      showUpdateProgress("Перезапускаем приложение…");
+      showUpdateProgress("[[js:ui.restarting_app]]");
     } else {
       renderUpdateInfo(res.info);
-      toast(res.info.install_on_exit ? "Обновление установится при выходе" : "Установка при выходе отменена");
+      toast(res.info.install_on_exit ? "[[js:ui.update_will_install_on_exit]]" : "[[js:ui.installation_on_exit_canceled]]");
     }
   } catch (e) {
     showUpdateProgress("");
@@ -4041,29 +4084,10 @@ document.getElementById("btn-upd-check").addEventListener("click", async event =
     const u = await api("/api/updates/check", { method: "POST" });
     renderUpdateInfo(u);
     if (u.error) toast(u.error);
-    else toast(u.update_available ? `Найдена версия v${u.latest_version}!` : "Установлена последняя версия ✓");
+    else toast(u.update_available ? `[[js:ui.found_version_v]]${u.latest_version}!` : "[[js:ui.you_re_up_to_date]]");
   } catch (e) { toast(e.message); }
   finally { setBusy(button, false); }
 });
-document.getElementById("btn-save-gh-token").addEventListener("click", async () => {
-  const tok = document.getElementById("in-gh-token").value.trim();
-  if (!tok) return toast("Введите GitHub токен");
-  try {
-    const u = await api("/api/updates/token", { method: "POST", body: { token: tok } });
-    document.getElementById("in-gh-token").value = "";
-    renderUpdateInfo(u);
-    toast("GitHub токен сохранён в Credential Manager ✓");
-  } catch (e) { toast(e.message); }
-});
-document.getElementById("btn-clear-gh-token").addEventListener("click", async () => {
-  try {
-    const u = await api("/api/updates/token", { method: "POST", body: { token: null } });
-    ui("in-gh-token").value = "";
-    renderUpdateInfo(u);
-    toast("Токен удалён из Credential Manager");
-  } catch (e) { toast(e.message); }
-});
-
 // SSE real-time updates
 function connectSSE() {
   let refreshTimer = null;
@@ -4084,8 +4108,8 @@ function connectSSE() {
     const {count, verifying} = JSON.parse(ev.data);
     indexProgress({count, verifying});
     if (ui("dryrun-progress").hidden) return;
-    ui("dr-step-label").textContent = verifying ? "Сверяем содержимое…" : "Обновляем каталог iCloud…";
-    ui("dr-step-detail").textContent = verifying ? `Файл № ${verifying}` : `Объектов — ${count}`;
+    ui("dr-step-label").textContent = verifying ? "[[js:ui.verifying_contents]]" : "[[js:ui.refreshing_icloud_catalog]]";
+    ui("dr-step-detail").textContent = verifying ? `[[js:ui.file_number]] ${verifying}` : `[[js:ui.items]] ${count}`;
     ui("dr-step-fill").setAttribute("data-scanning", "");
     ui("dr-step-fill").style.width = "33%";
   });
@@ -4093,7 +4117,7 @@ function connectSSE() {
     ui("dr-step-fill").removeAttribute("data-scanning");
     const d = JSON.parse(ev.data);
     const percent = Math.round(((d.step - 1) * 100 + d.percent) / 3);
-    ui("dr-step-label").textContent = ["", "Ищем файлы…", "Проверяем копии…", "Проверяем место…"][d.step];
+    ui("dr-step-label").textContent = ["", "[[js:ui.finding_files]]", "[[js:ui.checking_for_copies]]", "[[js:ui.checking_storage]]"][d.step];
     ui("dr-step-fill").style.width = `${percent}%`;
     ui("dr-step-detail").textContent = `${percent}%`;
   });
@@ -4111,14 +4135,15 @@ function connectSSE() {
     const d = JSON.parse(ev.data);
     const pct = d.total_bytes > 0 ? Math.min(100, Math.floor((d.bytes_done / d.total_bytes) * 100)) : 0;
     document.getElementById("upd-progress-bar").style.width = `${pct}%`;
-    showUpdateProgress(pct === 100 ? "Проверяем обновление и готовим установку…" : `Скачиваем обновление… ${pct}%`);
+    showUpdateProgress(pct === 100 ? "[[js:ui.preparing_update]]" : `[[js:ui.downloading_progress]] ${pct}%`);
   });
 }
 
 function startBootProgress() {
   const splash = document.getElementById("app-boot-splash");
-  if (location.hash === "#native-splash") {
-    // The one-file launcher already owns the entire startup animation.
+  if (location.hash === "#native-splash" || location.hash === "#settings") {
+    // No second splash after the native launcher or a language change.
+    if (location.hash === "#settings") openPage("settings");
     splash.remove();
     history.replaceState(null, "", location.pathname + location.search);
     return () => {};

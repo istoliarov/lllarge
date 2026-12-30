@@ -20,6 +20,8 @@ if __name__ == "__main__":
     from PyInstaller.archive.readers import CArchiveReader
 
     archive = CArchiveReader(sys.argv[1])
+    if "LICENSE" not in archive.toc:
+        raise ValueError("Missing lllarge license in the Windows bundle")
     modules = archive.open_embedded_archive("PYZ.pyz")
     verify(set(modules.toc))
     print("Windows bundle dependency check passed")

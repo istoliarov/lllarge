@@ -17,6 +17,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from lllarge.errors import PermanentAssetError
+from lllarge.i18n import tr
 
 logger = logging.getLogger("lllarge.updater")
 HELPER_TIMEOUT = 15.0
@@ -41,7 +42,7 @@ def notify_update_ready() -> None:
         finally:
             kernel.CloseHandle(handle)
     except OSError:
-        logger.warning("Не удалось подтвердить запуск после обновления.")
+        logger.warning(tr("msg.update_unconfirmed"))
 
 
 def _sha256(path: Path) -> str:
@@ -58,7 +59,7 @@ def schedule_update(
         target.is_symlink() or target.parent.is_symlink() or target.parent.is_junction()
         or downloaded.is_symlink() or target.samefile(downloaded)
     ):
-        raise PermanentAssetError("Не удалось подтвердить путь к приложению.")
+        raise PermanentAssetError(tr("msg.invalid_app_path"))
     target = target.resolve(strict=True)
     stage = Path(tempfile.mkdtemp(dir=target.parent, prefix=".lllarge-update-"))
     candidate = stage / "candidate.exe"
@@ -68,10 +69,10 @@ def schedule_update(
         # Consume only our verified release artifact. On the same drive this is
         # just a rename, so successful updates do not accumulate cached EXEs.
         if _sha256(downloaded) != expected_sha:
-            raise PermanentAssetError("Файл обновления изменился. Скачайте его ещё раз.")
+            raise PermanentAssetError(tr("msg.update_changed"))
         shutil.move(downloaded, candidate)
         if _sha256(candidate) != expected_sha:
-            raise PermanentAssetError("Не удалось проверить копию обновления.")
+            raise PermanentAssetError(tr("msg.invalid_update"))
 
         # Keep paths and CLI arguments out of the PowerShell code. In particular,
         # spaces, %, quotes and shell metacharacters must remain literal data.
@@ -93,6 +94,11 @@ def schedule_update(
             LLLARGE_UPDATE_ARGS=subprocess.list2cmdline(args),
             LLLARGE_UPDATE_RESTART="1" if restart else "0",
             LLLARGE_UPDATE_SILENT="1" if "--no-browser" in args else "0",
+            LLLARGE_UPDATE_MSG_SHUTDOWN=tr("update.shutdown"),
+            LLLARGE_UPDATE_MSG_BUSY=tr("update.busy"),
+            LLLARGE_UPDATE_MSG_STARTUP=tr("update.startup"),
+            LLLARGE_UPDATE_MSG_ROLLBACK=tr("update.rollback"),
+            LLLARGE_UPDATE_MSG_FAILED=tr("update.failed"),
         )
         process = subprocess.Popen(
             [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
@@ -106,7 +112,7 @@ def schedule_update(
                 return process
             time.sleep(0.05)
         raise PermanentAssetError(
-            "Не удалось запустить установщик. Проверьте доступ к Windows PowerShell."
+            tr("msg.installer_failed")
         )
     except Exception:
         # This process is still alive, so the helper cannot have begun replacing it.

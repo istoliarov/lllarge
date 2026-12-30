@@ -57,6 +57,16 @@ try {
         throw "Unexpected API response, version or database for the mock build"
     }
     if (!$ready.WaitOne(5000)) { throw "Missing startup signal for Windows update helper" }
+    foreach ($language in @("en-US", "ru-RU")) {
+        $body = ConvertTo-Json @{ language = $language }
+        $null = Invoke-RestMethod -Method Put -Uri "$base/api/settings" -Headers $headers `
+            -ContentType "application/json" -Body $body -TimeoutSec 5
+        $view = Invoke-WebRequest -UseBasicParsing -Uri "$base/" -TimeoutSec 5
+        if (!$view.Content.Contains('<html lang="' + $language + '"') -or
+            $view.Content.Contains('[[ui.')) {
+            throw "Missing or incomplete UI translation for $language"
+        }
+    }
     Write-Host "Smoke passed: startup signal and HTTP 200 for /, /api/health and /api/auth/status (mock v$Version)"
 } finally {
     $ready.Dispose()

@@ -22,13 +22,15 @@ from pyicloud_ipd.sms import _SMSParser
 
 from lllarge.backends.photos_http import check_status, parse_retry_after, trusted_url
 from lllarge.errors import AuthExpiredError, TransientNetworkError
+from lllarge.i18n import tr
 
 _LOGIN = "https://idmsa.apple.com/appleauth/auth"
 _SETUP = "https://setup.icloud.com/setup/ws/1/"
 _SESSION_FIELDS = {"client_id", "account_country", "session_token", "trust_token"}
 
 
-def _denied(message: str = "Apple не подтвердила вход. Войдите заново.") -> AuthExpiredError:
+def _denied(message: str | None = None) -> AuthExpiredError:
+    message = message or tr("msg.sign_in_denied")
     return AuthExpiredError(message, user_message=message, http_status=401)
 
 
@@ -98,7 +100,7 @@ class IpdSession(requests.Session):
             response = super().request(method, url, **kwargs)
         except requests.RequestException:
             if auth:
-                raise TransientNetworkError("Нет ответа от сервиса Apple.") from None
+                raise TransientNetworkError(tr("msg.apple_unreachable")) from None
             raise
         if not auth:
             return response
@@ -201,7 +203,7 @@ class IpdService:
             else:
                 raise _denied()
         except (PyiCloudException, ValueError, KeyError, TypeError, AttributeError):
-            raise _denied("Проверьте Apple ID и пароль и повторите вход.") from None
+            raise _denied(tr("msg.check_credentials")) from None
         self._refresh_account()
 
     def _refresh_account(self) -> None:
@@ -293,7 +295,7 @@ class IpdService:
 
     def validate_2fa_code(self, code: str) -> bool:
         if self.two_factor_delivery_method not in ("trusted_device", "sms"):
-            raise ChallengeExpiredError("Запросите новый код.")
+            raise ChallengeExpiredError(tr("msg.request_code"))
         data: dict[str, Any] = {"securityCode": {"code": code}}
         route = "trusteddevice"
         if self._phone_id is not None:
@@ -308,7 +310,7 @@ class IpdService:
         if (response.status_code in (404, 410) or security.get("securityCodeLocked")
                 or security.get("tooManyCodesValidated")):
             self.use_existing_trusted_device_code()
-            raise ChallengeExpiredError("Запросите новый код.")
+            raise ChallengeExpiredError(tr("msg.request_code"))
         if (response.status_code not in (200, 204, 409, 412) or body.get("hasError")
                 or body.get("serviceErrors")):
             return False
@@ -381,7 +383,7 @@ class IpdService:
         state = call("requestWebAccessState")
         if (not state or state.get("isWebAccessAllowed") is False
                 or state.get("error") or state.get("hasError")):
-            raise _denied("Разрешите веб-доступ к данным iCloud на устройстве Apple.")
+            raise _denied(tr("msg.allow_web"))
         if not state.get("isICDRSDisabled") and state.get("isDeviceConsentedForPCS") is not False:
             return
         if not state.get("isDeviceConsentedForPCS"):
@@ -391,7 +393,7 @@ class IpdService:
                 if call("requestWebAccessState").get("isDeviceConsentedForPCS"):
                     break
             else:
-                raise _denied("Подтвердите доступ к iCloud на устройстве Apple.")
+                raise _denied(tr("msg.approve_web"))
         self.session.get(_SETUP + "generateSessionIdToken", params=self.params)
         for attempt in range(11):
             if attempt:
@@ -402,7 +404,7 @@ class IpdService:
             )
             if result.get("status") == "success":
                 return
-        raise _denied("Apple не подтвердила доступ к фото iCloud.")
+        raise _denied(tr("msg.photos_access_denied"))
 
     @property
     def photos(self) -> Any:

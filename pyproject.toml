@@ -4,9 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lllarge"
-version = "0.15.8"
+version = "0.16.0"
 description = "Resilient cross-platform utility for bulk & single-file upload/download with iCloud Photos"
 readme = "README.md"
+authors = [{ name = "Igor Stolyarov" }]
+license = "LicenseRef-lllarge-Attribution"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.16"
 dependencies = [
     "fastapi>=0.115,<1.0",
@@ -18,6 +21,12 @@ dependencies = [
     "requests>=2.32,<3",
     "uvicorn>=0.32,<1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/istoliarov/lllarge"
+Documentation = "https://github.com/istoliarov/lllarge/tree/master/docs/guide"
+Issues = "https://github.com/istoliarov/lllarge/issues"
+Changelog = "https://github.com/istoliarov/lllarge/blob/master/CHANGELOG.md"
 
 [tool.uv.sources]
 # Platform wheels contain only the standalone CLI. Pin the importable Python distribution.

@@ -9,12 +9,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from platformdirs import user_data_dir
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from lllarge import i18n
 
 
 class UserSettings(BaseModel):
     """Persisted user preferences."""
 
+    language: i18n.Language = "ru-RU"
     concurrency: Literal["auto"] | Annotated[int, Field(ge=1, le=3)] = "auto"
     speed_limit_mbps: float | None = Field(default=None, ge=0.5, le=1000.0)
     prevent_sleep: bool = True
@@ -46,6 +49,11 @@ class UserSettings(BaseModel):
             ".aae",
         ]
     )
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def normalize_language(cls, value: object) -> object:
+        return i18n.LANGUAGES.get(value.lower(), value) if isinstance(value, str) else value
 
 
 class AppPaths:
@@ -82,13 +90,27 @@ class AppPaths:
 
 def load_settings(paths: AppPaths) -> UserSettings:
     paths.ensure()
-    if not paths.settings_path.exists():
-        return UserSettings()
     try:
         raw = json.loads(paths.settings_path.read_text(encoding="utf-8"))
-        return UserSettings.model_validate(raw)
-    except Exception:
-        return UserSettings()
+    except FileNotFoundError:
+        raw = {}
+    except (OSError, ValueError):
+        return UserSettings(language=i18n.detect_language())
+    if not isinstance(raw, dict):
+        return UserSettings(language=i18n.detect_language())
+    first_run = str(raw.get("language", "")).lower() not in i18n.LANGUAGES
+    if first_run:
+        raw["language"] = i18n.detect_language()
+    try:
+        settings = UserSettings.model_validate(raw)
+    except ValueError:
+        return UserSettings(language=raw["language"])
+    if first_run:
+        try:
+            save_settings(paths, settings)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not persist initial language")
+    return settings
 
 
 def save_settings(paths: AppPaths, settings: UserSettings) -> UserSettings:

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from lllarge.db.store import StateStore
 from lllarge.errors import AuthExpiredError
+from lllarge.i18n import tr
 from lllarge.models import ItemRecord, JobRecord
 from lllarge.platform.paths import to_os_path
 from lllarge.scanner.catalog import CatalogInterrupted, UploadCatalog, _resources
@@ -147,7 +148,7 @@ class UploadAudit:
                     # The plan can split a pair, but a running pair cannot send only its still.
                     self.store.update_item_status(
                         item.id, "failed", error_code="LivePhotoPlanChanged",
-                        error_user_message="Видео в iCloud. Повторите анализ для отправки фото.",
+                        error_user_message=tr("msg.video_uploaded"),
                     )
         self.store.update_plan_matches(changes)
 
@@ -174,7 +175,7 @@ class UploadAudit:
         else:
             self.store.update_item_status(
                 item.id, "failed", error_code="UploadUnconfirmed",
-                error_user_message="Копия не подтверждена. Проверьте iCloud перед повтором.",
+                error_user_message=tr("msg.copy_uncertain"),
             )
             return "unresolved"
         return "verified"

@@ -9,7 +9,7 @@ import pytest
 
 from lllarge.config import AppPaths
 from lllarge.db.store import StateStore
-from lllarge.updater import TokenStore
+from lllarge.i18n import render_ui
 
 
 @pytest.fixture(autouse=True)
@@ -19,6 +19,7 @@ def offline_tests(monkeypatch):
         pytest.fail("Unexpected real network or credential access in an offline test")
 
     original_connect = socket.socket.connect
+    monkeypatch.setattr("lllarge.i18n._system_locale", lambda: "ru_RU")
 
     def loopback_only(sock, address):
         # Windows asyncio creates a socketpair on loopback for its wake-up pipe.
@@ -30,8 +31,15 @@ def offline_tests(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", reject)
     monkeypatch.setattr("keyring.get_password", reject)
     monkeypatch.setattr("keyring.set_password", reject)
-    monkeypatch.setattr(TokenStore, "resolve", reject)
-    monkeypatch.setattr(TokenStore, "set_keyring_token", reject)
+    monkeypatch.setattr("keyring.delete_password", reject)
+
+
+@pytest.fixture
+def ru_ui(tmp_path: Path) -> Path:
+    template = Path(__file__).parents[1] / "src/lllarge/web/static/index.html"
+    path = tmp_path / "index.html"
+    path.write_text(render_ui(template.read_text("utf-8"), "ru-RU"), encoding="utf-8")
+    return path
 
 
 @pytest.fixture

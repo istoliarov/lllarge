@@ -7,11 +7,9 @@ from pathlib import Path
 
 import pytest
 
-UI = Path(__file__).resolve().parents[1] / "src/lllarge/web/static/index.html"
 
-
-def test_auth_actions_have_progress_labels_and_respect_reduced_motion():
-    html = UI.read_text(encoding="utf-8")
+def test_auth_actions_have_progress_labels_and_respect_reduced_motion(ru_ui):
+    html = ru_ui.read_text(encoding="utf-8")
     actions = set(re.findall(r'onAuthAction\("([^"]+)"', html))
     assert actions == {
         "btn-login", "btn-2fa", "btn-resend-2fa", "btn-cancel-2fa", "btn-refresh-auth", "btn-logout"
@@ -24,12 +22,12 @@ def test_auth_actions_have_progress_labels_and_respect_reduced_motion():
     assert "animation: auth-spin" in motion
 
 
-def test_auth_requests_with_virtual_time_and_delayed_responses():
+def test_auth_requests_with_virtual_time_and_delayed_responses(ru_ui):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is needed to exercise the browser handlers without a display")
     subprocess.run(
-        [node, str(Path(__file__).with_name("auth_feedback.cjs")), str(UI)],
+        [node, str(Path(__file__).with_name("auth_feedback.cjs")), str(ru_ui)],
         check=True,
         timeout=10,
     )

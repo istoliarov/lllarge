@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+from lllarge.i18n import use_language
 from lllarge.models import JobRecord
 from lllarge.platform.tray import WindowsTray, _tray_text
 
@@ -35,6 +36,17 @@ def test_close_hides_and_left_click_restores_unless_exiting():
     tray.icon.Dispose.assert_called_once()
 
 
+def test_tray_refresh_follows_the_settings_language():
+    tray = make_tray()
+    tray.state.ctx.settings = SimpleNamespace(language="en-US")
+    tray.refresh()
+    assert tray.quit.Text == "Quit lllarge"
+    tray.state.ctx.settings.language = "ru-RU"
+    tray.refresh()
+    assert tray.quit.Text == "Выйти из lllarge"
+    tray.dispose()
+
+
 def test_progress_text_matches_the_task_card_without_paths():
     job = JobRecord(
         id="j", direction="upload", service="mock", source_root="private", target_root="secret",
@@ -45,6 +57,13 @@ def test_progress_text_matches_the_task_card_without_paths():
     tip, notice = _tray_text(job, rt)
     assert tip == "2534 из 8887 файлов · ≈ 100 ч 22 мин"
     assert "Загрузка" in notice and "private" not in notice
+    with use_language("en-US"):
+        small_job = job.model_copy(update={
+            "total_items": 21, "skipped_items": 0, "completed_items": 1, "queued_items": 20,
+        })
+        tip, notice = _tray_text(small_job, rt)
+        assert tip == "1 of 21 files · ≈ 100 h 22 min"
+        assert "Upload" in notice and "private" not in notice
     assert _tray_text(job, {})[0] == "2534 из 8887 файлов"
     job.direction = "download"
     job.queued_bytes = 159

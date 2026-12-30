@@ -29,6 +29,7 @@ from lllarge.errors import (
     RequestDeferred,
     TransientNetworkError,
 )
+from lllarge.i18n import tr
 
 _ZONE = {"zoneName": "PrimarySync", "zoneType": "REGULAR_CUSTOM_ZONE"}
 _DATABASE = "/database/1/com.apple.photos.cloud/production/private"
@@ -173,7 +174,7 @@ class PhotosAPI(PhotosCatalog):
         if not isinstance(info, dict) or not info.get("url"):
             raise AuthExpiredError(
                 "Missing iCloud web service", http_status=403,
-                user_message="Проверьте доступ к данным iCloud через веб и войдите заново.",
+                user_message=tr("msg.check_web"),
             )
         return trusted_url(info["url"]).rstrip("/")
 

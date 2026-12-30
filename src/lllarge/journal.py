@@ -17,119 +17,119 @@ from typing import Any
 from lllarge import __version__
 from lllarge.config import AppPaths
 from lllarge.db.store import StateStore
+from lllarge.i18n import current_language, tr
 from lllarge.models import DryRunSummary
 
 _LIMIT = 200
 _STALE_TEMP_SECONDS = 24 * 60 * 60
 _STAGES = {
-    "reserve": "Получение адреса",
-    "bytes": "Отправка данных",
-    "register": "Регистрация",
-    "confirm": "Подтверждение",
-    "reconcile": "Сверка после сбоя",
-    "catalog": "Каталог",
-    "download": "Скачивание",
+    "reserve": "log.reserve",
+    "bytes": "log.bytes",
+    "register": "log.register",
+    "confirm": "log.confirm",
+    "reconcile": "log.reconcile",
+    "catalog": "log.catalog",
+    "download": "log.download",
 }
 # Append only. These indexes are stored in the numeric request_limit records.
 _ENDPOINTS = {
-    "reserve": "createUploadUrl", "bytes": "Отправка данных", "register": "putAsset",
-    "confirm": "records/lookup", "reconcile": "Сверка после сбоя",
-    "catalog": "Каталог", "download": "Скачивание",
+    "reserve": "createUploadUrl", "bytes": "log.bytes", "register": "putAsset",
+    "confirm": "records/lookup", "reconcile": "log.reconcile",
+    "catalog": "log.catalog", "download": "log.download",
 }
 _SERVICES = ("photosupload", "cloudkit", "media")
-_BODY_KINDS = {"empty": "Пустой", "html": "HTML", "json": "JSON", "text": "Текст",
-               "other": "Прочее"}
+_BODY_KINDS = {"empty": "log.empty", "html": "HTML", "json": "JSON", "text": "log.text",
+               "other": "log.other"}
 _GAPS = (500, 750, 1000, 2000, 4000)
 _AUDIT_FIELDS = ("verified", "missing", "different", "unknown", "unresolved", "copies")
 _CODES = (
     "", "THROTTLED", "TRY_AGAIN_LATER", "SERVICE_UNAVAILABLE", "AUTHENTICATION_REQUIRED",
     "AUTHENTICATION_FAILED", "ACCESS_DENIED", "INTERNAL_ERROR",
 )
-_START = "Версия {}.{}.{} · SQLite с WAL и SHM при запуске {:,} Б · Возвращено в очередь {}"
-_PLAN = "Найдено {} · К копированию {} ({:,} Б) · Пар Live Photos {} · Макс. размер {:,} Б"
-_JOB = "Скопировано {} из {} ({:,} Б) · Пропущено {} · Ошибок {}"
+_START = "log.startup"
+_PLAN = "log.plan"
+_JOB = "log.job"
 _AUTO_REASONS = {
-    "trial": ("info", "Проба дополнительной передачи не подтвердила прирост скорости на 8%"),
-    "plateau": ("info", "Дополнительная передача не дала прироста 8% за два замера подряд"),
-    "slow": ("info", "Общая скорость ниже прежней более чем на 30% два замера подряд"),
-    "memory": ("warning", "Мало свободной оперативной памяти"),
-    "network": ("warning", "Временная ошибка сети"),
-    "throttle": ("warning", "iCloud ограничил частоту запросов"),
-    "unavailable": ("warning", "Сервис iCloud временно недоступен"),
+    "trial": ("info", "log.trial"),
+    "plateau": ("info", "log.plateau"),
+    "slow": ("info", "log.slow"),
+    "memory": ("warning", "log.memory"),
+    "network": ("warning", "log.network_error"),
+    "throttle": ("warning", "log.throttle"),
+    "unavailable": ("warning", "log.unavailable"),
 }
 _PACE_REASONS = {
-    "faster": "Сокращён интервал запросов из-за ожидания в очереди",
-    "recovered": "Сокращён интервал после стабильной работы iCloud",
-    "slower": "Возвращён прежний интервал после двух замеров со снижением скорости",
+    "faster": "log.faster",
+    "recovered": "log.recovered",
+    "slower": "log.slower",
 }
 # Only these constants and validated integers may reach the file or the UI.
 _EVENTS = {
     **{
-        "auto_" + reason: (level, "Авто", message, "Лимит одновременных передач · {} → {}")
+        "auto_" + reason: (level, "log.auto", message, "log.concurrency")
         for reason, (level, message) in _AUTO_REASONS.items()
     },
     **{
         "pace_" + reason: (
-            "info", "Авто", message,
-            "photosupload · {} → {} мс · Скорость подтверждённых данных {:,} Б/с",
+            "info", "log.auto", message,
+            "log.pace",
         )
         for reason, message in _PACE_REASONS.items()
     },
-    "start": ("info", "Приложение", "Приложение запущено", "iCloud Photos · " + _START),
-    "demo": ("info", "Приложение", "Приложение запущено в деморежиме", _START),
-    "auth": ("info", "Аккаунт", "Вход выполнен", "Веб-доступ подтверждён"),
-    "auth_unknown": ("info", "Аккаунт", "Вход выполнен", "Веб-доступ не подтверждён"),
-    "code": ("info", "Аккаунт", "Требуется код подтверждения", "Двухфакторная проверка"),
-    "logout": ("info", "Аккаунт", "Выход выполнен", ""),
-    "auth_error": ("error", "Аккаунт", "Не удалось войти", ""),
-    "auth_expired": ("warning", "Аккаунт", "Для продолжения нужен повторный вход", ""),
-    "index": ("info", "Каталог", "Каталог обновлён", "Объектов в каталоге {}"),
-    "auto_growth": ("info", "Авто", "Увеличен лимит передач", "Одновременно до {}"),
-    "auto_hold": ("warning", "Авто", "Повторный 503 или отказ при повышенном лимите",
-                  "Лимит при сбое · {} · После восстановления до 2 передач на {} мин"),
-    "manual": ("info", "Копирование", "Выбран ручной режим", "Одновременно до {}"),
-    "automatic": ("info", "Копирование", "Включён автоматический режим", ""),
-    "pending": ("warning", "Копирование", "Ожидает итоговой сверки", "Файл №{}"),
-    "audit": ("info", "Каталог", "Итоговая сверка",
-              "Подтверждено {} · Не найдено {} · Отличаются {} · Без хеша {} · "
-              "Спорных {} · Новых копий {}"),
-    "index_error": ("error", "Каталог", "Не удалось обновить каталог", ""),
-    "warm_error": ("warning", "Каталог", "Не удалось обновить каталог в фоне", ""),
-    "empty_index": ("info", "Каталог", "Каталог пуст", "В каталоге нет объектов для сравнения"),
+    "start": ("info", "log.application", "log.started", _START),
+    "demo": ("info", "log.application", "log.demo", _START),
+    "auth": ("info", "log.account", "log.signed_in", "log.web_approved"),
+    "auth_unknown": ("info", "log.account", "log.signed_in", "log.web_denied"),
+    "code": ("info", "log.account", "log.code_required", "log.two_factor"),
+    "logout": ("info", "log.account", "log.signed_out", ""),
+    "auth_error": ("error", "log.account", "log.sign_in_failed", ""),
+    "auth_expired": ("warning", "log.account", "log.sign_in_again", ""),
+    "index": ("info", "log.catalog", "log.catalog_updated", "log.item_count"),
+    "auto_growth": ("info", "log.auto", "log.limit_raised", "log.limit"),
+    "auto_hold": ("warning", "log.auto", "log.hold",
+                  "log.hold_detail"),
+    "manual": ("info", "log.transfer", "log.manual", "log.limit"),
+    "automatic": ("info", "log.transfer", "log.automatic", ""),
+    "pending": ("warning", "log.transfer", "log.pending", "log.file"),
+    "audit": ("info", "log.catalog", "log.audit",
+              "log.audit_detail"),
+    "index_error": ("error", "log.catalog", "log.catalog_error", ""),
+    "warm_error": ("warning", "log.catalog", "log.background_error", ""),
+    "empty_index": ("info", "log.catalog", "log.empty_catalog", "log.nothing_to_compare"),
     "missing_hash": (
-        "info", "Каталог", "Доступность хешей iCloud", "Нет SHA-256 у {} из {} объектов",
+        "info", "log.catalog", "log.hashes", "log.missing_hash",
     ),
-    "uncertain": ("warning", "Каталог", "Возможны повторы в iCloud", "Файлов без сверки {}"),
-    "coverage": ("info", "Каталог", "Для сверки доступны все хеши", "Объектов с SHA-256 {}"),
+    "uncertain": ("warning", "log.catalog", "log.possible_copies", "log.unchecked"),
+    "coverage": ("info", "log.catalog", "log.hashes_ready", "log.hash_count"),
     "upload": (
-        "info", "Проверка", "Проверены файлы для копирования в iCloud",
-        _PLAN + " · Повторы в папке {} · В базе {} · В iCloud {}",
+        "info", "log.analysis", "log.upload_plan",
+        "log.upload_duplicates",
     ),
     "download": (
-        "info", "Проверка", "Проверены файлы для копирования на ПК",
-        _PLAN + " · Уже на диске {}",
+        "info", "log.analysis", "log.download_plan",
+        "log.already_on_disk",
     ),
-    "unreadable": ("warning", "Проверка", "Часть файлов недоступна", "Не прочитано {}"),
-    "space": ("warning", "Проверка", "Недостаточно места", "Нужно {:,} Б · Доступно {:,} Б"),
-    "read_error": ("error", "Проверка", "Не удалось прочитать исходные файлы", ""),
-    "running": ("info", "Копирование", "Копирование начато", _JOB),
-    "paused": ("info", "Копирование", "Копирование приостановлено", _JOB),
-    "cancelled": ("info", "Копирование", "Копирование отменено", _JOB),
-    "completed": ("info", "Копирование", "Копирование завершено", _JOB),
-    "partial": ("warning", "Копирование", "Копирование завершено с ошибками", _JOB),
-    "item_failed": ("error", "Копирование", "Не удалось скопировать файл", ""),
+    "unreadable": ("warning", "log.analysis", "log.files_unavailable", "log.unreadable"),
+    "space": ("warning", "log.analysis", "log.no_space", "log.space"),
+    "read_error": ("error", "log.analysis", "log.read_error", ""),
+    "running": ("info", "log.transfer", "log.started_transfer", _JOB),
+    "paused": ("info", "log.transfer", "log.paused", _JOB),
+    "cancelled": ("info", "log.transfer", "log.canceled", _JOB),
+    "completed": ("info", "log.transfer", "log.completed", _JOB),
+    "partial": ("warning", "log.transfer", "log.partial", _JOB),
+    "item_failed": ("error", "log.transfer", "log.copy_failed", ""),
     "network_offline": (
-        "warning", "Сеть", "Временный сбой. Повторим автоматически",
-        "Попытка {} · Ожидание {} мс",
+        "warning", "log.network", "log.retry",
+        "log.retry_delay",
     ),
-    "network_online": ("info", "Сеть", "Связь восстановлена", ""),
+    "network_online": ("info", "log.network", "log.online", ""),
     "service_wait": (
-        "warning", "Сеть", "Сервис iCloud временно недоступен",
-        "Пауза перед новыми передачами · {} с",
+        "warning", "log.network", "log.unavailable",
+        "log.wait",
     ),
     "confirmation_wait": (
-        "warning", "Сеть", "iCloud временно недоступен при проверке копии",
-        "Файл уже отправлен · Повтор проверки через {} с",
+        "warning", "log.network", "log.confirmation_wait",
+        "log.verify_later",
     ),
 }
 
@@ -165,7 +165,7 @@ class _StageStats:
 
     def snapshot(self, stage: str) -> dict[str, str | int]:
         return {
-            "stage": stage, "label": _STAGES[stage], "count": self.count,
+            "stage": stage, "label": tr(_STAGES[stage]), "count": self.count,
             "mean_ms": round(self.seconds * 1000 / self.count) if self.count else 0,
             "wait_ms": round(self.waited * 1000),
             "errors": self.errors, "http_503": self.http_503,
@@ -216,6 +216,11 @@ def _delay_field(value: Any) -> int:
     return 0
 
 
+def _label(value: str) -> str:
+    # Protocol identifiers such as putAsset and JSON stay unchanged.
+    return tr(value) if value.startswith("log.") else value
+
+
 def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
     index, service, status, nested, code, header, body, starts, gap = counts[:9]
     if len(counts) not in (9, 13, 14, 16):
@@ -223,36 +228,36 @@ def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
     if (index >= len(_ENDPOINTS) or service >= len(_SERVICES) or code >= len(_CODES)
             or status not in (409, 421, 429, 503) or (nested and not 100 <= nested <= 599)):
         raise ValueError
-    endpoint = tuple(_ENDPOINTS.values())[index]
-    message = f"{endpoint} · код {status}"
-    fields = [_SERVICES[service], f"HTTP {http}" if http else "Нет HTTP-ответа"]
+    endpoint = _label(tuple(_ENDPOINTS.values())[index])
+    message = tr("log.endpoint_code", endpoint, status)
+    fields = [_SERVICES[service], f"HTTP {http}" if http else tr("log.no_response")]
     if nested:
         fields.append(f"response.status {nested}")
     if code:
         fields.append(_CODES[code])
-    for label, delay in (("Retry-After", header), ("retryAfter в ответе", body)):
+    for label, delay in (("Retry-After", header), (tr("log.body_retry_after"), body)):
         if delay:
-            fields.append(f"{label} {(delay - 1) / 1000:g} с")
+            fields.append(tr("log.retry_seconds", label, f'{(delay - 1) / 1000:g}'))
     if status != 409 and not header and not body:
-        fields.append("Сервер не указал время ожидания")
-    fields.append(f"Запросов к сервису за 1 с при старте · {starts}")
+        fields.append(tr("log.no_delay"))
+    fields.append(tr("log.starts", starts))
     if len(counts) >= 13:
         serial, ten, minute, five = counts[9:13]
         if serial:
-            fields.append(f"Файл №{serial}")
-        fields.append(f"За 10 / 60 / 300 с · {ten} / {minute} / {five}")
+            fields.append(tr("log.serial", serial))
+        fields.append(tr("log.recent_counts", ten, minute, five))
     if len(counts) >= 14 and counts[13]:
-        fields.append(f"Интервал при старте · {counts[13]} мс")
+        fields.append(tr("log.start_interval", counts[13]))
     if gap:
         if len(counts) >= 14 and gap == counts[13]:
-            fields.append("Интервал сохранён")
+            fields.append(tr("log.unchanged"))
         else:
-            fields.append(f"Новый интервал · {gap} мс")
+            fields.append(tr("log.new_interval", gap))
     if len(counts) == 16:
         kind, length = counts[14:]
         if kind >= len(_BODY_KINDS):
             raise ValueError
-        fields.append(f"Ответ · {tuple(_BODY_KINDS.values())[kind]} · {length} Б")
+        fields.append(tr("log.response", _label(tuple(_BODY_KINDS.values())[kind]), length))
     return message, " · ".join(fields)
 
 
@@ -266,15 +271,23 @@ def _render(row: list[Any]) -> dict[str, str]:
         raise ValueError
     when = datetime.fromtimestamp(timestamp / 1000, UTC)
     if kind == "request_limit":
-        level, category = "warning", "Запрос"
+        level, category = "warning", tr("log.request")
         message, detail = _limit_text(http, counts)
     else:
-        level, category, message, template = _EVENTS[kind]
+        level, category_key, message_key, detail_key = _EVENTS[kind]
+        category, message = tr(category_key), tr(message_key)
+        template = tr(detail_key) if detail_key else ""
+        if kind == "start":
+            template = "iCloud Photos · " + template
+        elif kind in ("upload", "download"):
+            template = tr(_PLAN) + template
         if len(counts) != template.count("{"):
             raise ValueError
-        detail = template.format(*counts).replace(",", "\u202f")
+        detail = template.format(*counts)
+        if current_language() == "ru-RU":
+            detail = detail.replace(",", "\u202f")
         if http:
-            prefix = "Код" if http in (421, 429, 503) else "HTTP"
+            prefix = tr("log.code_label") if http in (421, 429, 503) else "HTTP"
             detail = f"{prefix} {http}" + (f" · {detail}" if detail else "")
     return {
         "timestamp": when.isoformat(timespec="milliseconds"),

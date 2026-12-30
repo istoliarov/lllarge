@@ -31,9 +31,10 @@ const download = {
   runtime: {current_file: "demo.mov", current_file_bytes: 40, current_file_total: 100},
 };
 const state = {jobs: []}, posts = [], bodies = [];
-let jobs = [], items = [], reads = 0, delayed = null;
+let jobs = [], items = [], reads = 0, delayed = null, nowMs = 0;
 const context = vm.createContext({
   state, TOKEN: "synthetic",
+  performance: {now: () => nowMs},
   document: {
     createElement() {
       return {
@@ -65,6 +66,33 @@ const end = html.indexOf('document.querySelectorAll("#dir-seg button")', start);
 assert.ok(start > 0 && end > start);
 vm.runInContext(html.slice(html.indexOf("function fmtBytes("), html.indexOf("function renderPages(")), context);
 vm.runInContext(html.slice(start, end), context);
+
+function testPageEntrance() {
+  const calls = [];
+  let onPreferenceChange;
+  const panel = {
+    getClientRects: () => [{}],
+    animate(frames, options) {
+      const animation = {frames, options, cancel() { this.cancelled = true; }};
+      calls.push(animation);
+      return animation;
+    },
+  };
+  panel.children = [panel, {getClientRects: () => []}, panel];
+  const preference = {matches:false, addEventListener(_, cb) { onPreferenceChange = cb; }};
+  const browser = vm.createContext({
+    matchMedia: () => preference,
+    document: {getElementById: () => panel, addEventListener() {}},
+  });
+  vm.runInContext(html.slice(html.indexOf("const reduceMotion ="), html.indexOf("// Capture the old segment")), browser);
+  browser.animatePage(panel);
+  assert.deepEqual(calls.map(a => a.options.delay), [0, 18, 44]);
+  preference.matches = true;
+  onPreferenceChange();
+  assert.ok(calls.every(a => a.cancelled));
+  browser.animatePage(panel);
+  assert.equal(calls.length, 3);
+}
 
 function testJobLayout() {
   let resize, observed, preferenceChanged;
@@ -119,8 +147,76 @@ function testJobLayout() {
   assert.equal(calls.length, 3, "returning to a hidden panel starts fresh");
 }
 
+async function testStableEstimate() {
+  const task = {...upload, id:"eta-upload", queued_bytes:600, queued_items:2, runtime:{}};
+  const other = {...download, id:"eta-download", queued_bytes:120, runtime:{}};
+  const estimate = expected => {
+    assert.ok(!element("jd-eta").hidden);
+    assert.equal(element("jd-eta-text").textContent, expected);
+  };
+  const tick = runtime => context.updateRuntime({job_id: task.id, runtime});
+  const first = "До завершения — примерно 10 минут";
+  assert.doesNotMatch(html, /id="jd-eta"[^>]*\bhidden\b/);
+  jobs = [task, other];
+  await context.refreshJobs();
+  estimate("Оцениваем время до завершения…");
+  tick({average_bps:1});
+  estimate(first);
+  nowMs = 29_999;
+  tick({average_bps:2});
+  estimate(first);
+  assert.match(element("jd-meta").textContent, /2,0 Б\/с/);
+  // An API refresh replaces the entire job object between progress events.
+  jobs[0] = {...task, runtime:{average_bps:4}};
+  await context.refreshJobs();
+  estimate(first);
+  nowMs = 30_000;
+  tick({average_bps:2});
+  const second = "До завершения — примерно 5 минут";
+  estimate(second);
+  nowMs = 60_000;
+  for (const runtime of [
+    {network_state:"offline"}, {network_state:"server_wait", http_status:503},
+    {network_state:"recovering"}, {audit_phase:"final"}, {awaiting_confirmation:2},
+    {average_bps:0}, {average_bps:NaN}, {},
+  ]) {
+    tick(runtime);
+    estimate(second);
+  }
+  for (const status of ["paused", "paused_auth"]) {
+    jobs[0] = {...task, status, runtime:{}};
+    await context.refreshJobs();
+    estimate(second);
+  }
+  context.selectJob(other.id);
+  await context.refreshJobs();
+  estimate("Оцениваем время до завершения…");
+  context.updateRuntime({job_id:other.id, runtime:{average_bps:1}});
+  estimate("До завершения — примерно 2 минуты");
+  context.selectJob(task.id);
+  jobs[0] = {...task, runtime:{}};
+  await context.refreshJobs();
+  estimate(second);
+  tick({average_bps:20});
+  estimate("До завершения — менее одной минуты");
+  for (const [status, text] of [
+    ["completed", "Копирование завершено."], ["cancelled", "Отменено"],
+    ["ready", "Оценка времени появится после запуска"],
+    ["paused", "Оценка времени появится после возобновления"],
+    ["running", "Оцениваем время до завершения…"],
+  ]) {
+    jobs[0] = {...task, status, runtime:{}};
+    await context.refreshJobs();
+    estimate(text);
+  }
+  jobs = [];
+  await context.refreshJobs();
+}
+
 async function test() {
+  testPageEntrance();
   testJobLayout();
+  await testStableEstimate();
   assert.equal(context.formatTimeLeft(0.2), "менее одной минуты");
   assert.equal(context.formatTimeLeft(59.99), "менее одной минуты");
   assert.equal(context.formatTimeLeft(60), "примерно 1 минута");
@@ -179,7 +275,7 @@ async function test() {
   const host = element("jd-transfers");
   const update = runtime => context.updateRuntime({job_id:upload.id, runtime});
   update({transfers:[first, second], speed_bps:1572864, average_bps:3072});
-  assert.equal(element("jd-eta").hidden, false);
+  assert.ok(!element("jd-eta").hidden);
   assert.equal(element("jd-eta-text").textContent, "До завершения — менее одной минуты");
   assert.equal(host.children.length, 2);
   const [a,b] = host.children;
@@ -213,8 +309,8 @@ async function test() {
   assert.equal(element("jd-percent").textContent, "60%");
   assert.equal(element("jd-meta").textContent, "Загрузка");
   update({transfers:[], network_state:"server_wait", http_status:503, retry_in_sec:14.6});
-  assert.equal(element("jd-eta").hidden, true);
-  assert.equal(element("jd-eta-text").textContent, "");
+  assert.ok(!element("jd-eta").hidden);
+  assert.equal(element("jd-eta-text").textContent, "До завершения — менее одной минуты");
   assert.equal(element("jd-meta").textContent, "Загрузка");
   assert.ok(host.hidden && !host.children.length);
   checkHealth("warning", /код 503.*15 с/);
@@ -237,7 +333,8 @@ async function test() {
   update({audit_phase:"final"});
   checkHealth("ok", /сверка/);
   assert.match(element("jd-activity-text").textContent, /Проверяем результат/);
-  assert.ok(element("jd-eta").hidden);
+  assert.ok(!element("jd-eta").hidden);
+  assert.equal(element("jd-eta-text").textContent, "До завершения — менее одной минуты");
   const show = (status, runtime = {}, extra = {}) => context.renderRuntime({...upload, status, runtime, ...extra});
   for (const status of ["ready", "paused", "cancelled"]) {
     show(status, {network_state:"server_wait", http_status:503});

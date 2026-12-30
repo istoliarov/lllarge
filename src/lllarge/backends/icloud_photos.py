@@ -57,6 +57,7 @@ from lllarge.errors import (
     ServiceUnavailableError,
     TransientNetworkError,
 )
+from lllarge.i18n import tr
 from lllarge.models import AuthState, RemoteAsset, ServiceName, StorageQuota, TwoFactorDelivery
 from lllarge.platform.paths import to_os_path
 
@@ -72,10 +73,10 @@ _reconciling = ContextVar("reconciling", default=False)
 def _check_download_status(resp: requests.Response) -> None:
     status = resp.status_code
     if status in (401, 403):
-        raise AuthExpiredError("Сессия истекла при скачивании.", http_status=status)
+        raise AuthExpiredError(tr("msg.download_expired"), http_status=status)
     if status in (421, 429):
         raise RateLimitError(
-            "Ограничение скорости Apple при скачивании.",
+            tr("msg.download_limited"),
             retry_after=parse_retry_after(resp.headers.get("Retry-After")) or 30.0,
             http_status=status,
         )
@@ -84,9 +85,9 @@ def _check_download_status(resp: requests.Response) -> None:
             "HTTP 503", retry_after=parse_retry_after(resp.headers.get("Retry-After"))
         )
     if status >= 500 or status == 408:
-        raise TransientNetworkError("Ошибка сервера Apple.", http_status=status)
+        raise TransientNetworkError(tr("msg.apple_server_error"), http_status=status)
     if status not in (200, 206):
-        raise PermanentAssetError("Не удалось скачать объект.", http_status=status)
+        raise PermanentAssetError(tr("msg.download_failed"), http_status=status)
 
 
 def _download_bounds(resp: requests.Response, offset: int, expected: int) -> tuple[int, int, int]:
@@ -126,11 +127,11 @@ def _login_error(exc: Exception) -> LLLargeError:
     """Never expose account details, verification codes or Apple response bodies."""
     error = _classify_icloud_exception(exc)
     if isinstance(error, RateLimitError):
-        error.user_message = "Apple временно ограничила запросы. Повторите попытку позже."
+        error.user_message = tr("msg.apple_limited")
         return error
     if isinstance(error, (TransientNetworkError, AuthExpiredError)):
         return error
-    return _auth_error("Не удалось завершить проверку Apple. Попробуйте войти заново.", 502)
+    return _auth_error(tr("msg.verification_failed"), 502)
 
 
 def _classify_icloud_exception(exc: Exception) -> Exception:
@@ -348,8 +349,8 @@ class ICloudPhotosBackend:
         # request method reuses that challenge without sending a duplicate.
         if not api.request_2fa_code():
             if api.two_factor_delivery_method == "security_key":
-                raise _auth_error("Вход с аппаратным ключом Apple пока не поддерживается.")
-            raise _auth_error("Apple не предложила способ отправки кода. Войдите заново.")
+                raise _auth_error(tr("msg.unsupported_key"))
+            raise _auth_error(tr("msg.no_code_delivery"))
         method = api.two_factor_delivery_method
         return method if method in ("trusted_device", "sms") else "unknown"
 
@@ -371,7 +372,7 @@ class ICloudPhotosBackend:
                 )
                 delivery = self._request_code(api) if api.requires_2fa else None
                 if not delivery and not api.is_trusted_session:
-                    raise _auth_error("Apple не подтвердила вход. Попробуйте войти заново.")
+                    raise _auth_error(tr("msg.sign_in_unconfirmed"))
                 if not remember:
                     self._forget_saved_session()
                 self._release_session()
@@ -398,14 +399,14 @@ class ICloudPhotosBackend:
 
     def _pending_2fa(self) -> Any:
         if self._api is None or not self._api.requires_2fa:
-            raise _auth_error("Нет активной проверки. Войдите в аккаунт заново.", 409)
+            raise _auth_error(tr("msg.no_challenge_sign_in"), 409)
         return self._api
 
     async def resend_2fa_code(self) -> AuthState:
         def _resend() -> AuthState:
             api = self._pending_2fa()
             if wait := self._retry_after():
-                raise _auth_error(f"Новый код можно запросить через {wait} с.", 429)
+                raise _auth_error(tr("msg.resend_delay", wait), 429)
             self._next_request = time.monotonic() + RESEND_INTERVAL
             # Retire the pending prompt first. Otherwise the service reports success
             # for the existing request. Never validate against the interim route.
@@ -435,23 +436,23 @@ class ICloudPhotosBackend:
         def _do_2fa() -> AuthState:
             api = self._pending_2fa()
             if self._delivery is None:
-                raise _auth_error("Сначала запросите новый код.", 409)
+                raise _auth_error(tr("msg.request_code_first"), 409)
             cleaned = code.strip()
             if not re.fullmatch("[0-9]{6}", cleaned):
-                raise _auth_error("Введите шесть цифр кода.", 400)
+                raise _auth_error(tr("msg.six_digits"), 400)
             try:
                 ok = api.validate_2fa_code(cleaned)
                 if not ok:
-                    raise _auth_error("Код не принят. Проверьте его или запросите новый.")
+                    raise _auth_error(tr("msg.code_rejected"))
                 if not api.is_trusted_session:
                     api.trust_session()
                 if api.requires_2fa or not api.is_trusted_session:
-                    raise _auth_error("Apple не подтвердила вход. Войдите заново.")
+                    raise _auth_error(tr("msg.sign_in_denied"))
                 self._delivery = None
                 return self._build_auth_state_sync()
             except ChallengeExpiredError as exc:
                 self._delivery = None
-                raise _auth_error("Этот код больше не действует. Запросите новый.") from exc
+                raise _auth_error(tr("msg.code_expired")) from exc
             except AuthExpiredError:
                 raise
             except Exception as exc:
@@ -500,7 +501,7 @@ class ICloudPhotosBackend:
     def _require_api(self) -> Any:
         self._try_restore_session_sync()
         if self._api is None or self._api.requires_2fa or not self._api.is_trusted_session:
-            raise AuthExpiredError("Сессия iCloud не активна или требует 2FA.", http_status=401)
+            raise AuthExpiredError(tr("msg.session_inactive"), http_status=401)
         return self._api
 
     def _cache_photo(self, asset_id: str, photo: Any) -> None:
@@ -786,7 +787,7 @@ class ICloudPhotosBackend:
                 # Blind retries could submit the same file repeatedly.
                 error = PermanentAssetError(
                     "iCloud did not confirm asset ID and original size",
-                    user_message="iCloud не подтвердил загрузку. Проверьте файл перед повтором.",
+                    user_message=tr("msg.upload_unverified"),
                 )
                 error.upload_uncertain = True
                 raise error
@@ -872,7 +873,7 @@ class ICloudPhotosBackend:
             photo = self._lookup_photo(remote_asset_id)
             if photo is None:
                 raise PermanentAssetError(
-                    f"Объект {remote_asset_id} не найден в iCloud Photos.", http_status=404
+                    tr("msg.item_missing", remote_asset_id), http_status=404
                 )
 
             resource = "original_video" if live_video else "original"
@@ -881,15 +882,15 @@ class ICloudPhotosBackend:
             if expected_fingerprint and expected_fingerprint != fingerprint:
                 raise PermanentAssetError(
                     "Original changed after scan",
-                    user_message="Объект изменился. Обновите каталог iCloud и повторите анализ.",
+                    user_message=tr("msg.item_changed"),
                 )
             url = photo.download_url(resource)
             if not url:
                 raise PermanentAssetError(
                     "Original resource unavailable", http_status=404,
                     user_message=(
-                        "У Live Photo отсутствует оригинал видео. Обновите каталог iCloud."
-                        if live_video else "У объекта отсутствует ссылка на оригинал."
+                        tr("msg.live_video_missing")
+                        if live_video else tr("msg.original_link_missing")
                     ),
                 )
 

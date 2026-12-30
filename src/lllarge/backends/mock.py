@@ -17,6 +17,7 @@ from lllarge.errors import (
     RateLimitError,
     TransientNetworkError,
 )
+from lllarge.i18n import tr
 from lllarge.models import AuthState, RemoteAsset, ServiceName, StorageQuota
 from lllarge.platform.paths import to_os_path
 
@@ -160,7 +161,7 @@ class MockFaultInjectionBackend:
 
     async def login(self, apple_id: str, password: str, *, remember: bool = True) -> AuthState:
         if not apple_id or not password:
-            raise AuthExpiredError("Неверный Apple ID или пароль.", http_status=401)
+            raise AuthExpiredError(tr("msg.bad_credentials"), http_status=401)
         self._account_hint = apple_id
         self._remember = remember
         if self._require_2fa_on_login:
@@ -173,14 +174,14 @@ class MockFaultInjectionBackend:
 
     async def resend_2fa_code(self) -> AuthState:
         if not self._requires_2fa:
-            raise AuthExpiredError("Нет активной проверки.", http_status=409)
+            raise AuthExpiredError(tr("msg.no_challenge"), http_status=409)
         return await self.get_auth_state()
 
     async def submit_2fa_code(self, code: str) -> AuthState:
         if not self._requires_2fa:
-            raise AuthExpiredError("Нет активной проверки.", http_status=409)
+            raise AuthExpiredError(tr("msg.no_challenge"), http_status=409)
         if len(code.strip()) != 6 or not code.strip().isascii() or not code.strip().isdigit():
-            raise AuthExpiredError("Код 2FA должен состоять из 6 цифр.", http_status=401)
+            raise AuthExpiredError(tr("msg.invalid_2fa"), http_status=401)
         self._authenticated = True
         self._requires_2fa = False
         return await self.get_auth_state()
@@ -201,7 +202,7 @@ class MockFaultInjectionBackend:
 
     async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
         if not self._authenticated:
-            raise AuthExpiredError("Требуется авторизация iCloud.")
+            raise AuthExpiredError(tr("msg.sign_in_first"))
         for asset in list(self.remote_assets.values()):
             yield asset
 
@@ -226,7 +227,7 @@ class MockFaultInjectionBackend:
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult:
         if not self._authenticated:
-            raise AuthExpiredError("Сессия истекла.")
+            raise AuthExpiredError(tr("msg.session_expired"))
         self.upload_calls.append(source_path.name)
         self._maybe_trigger_fault(source_path.name)
 
@@ -281,7 +282,7 @@ class MockFaultInjectionBackend:
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult:
         if not self._authenticated:
-            raise AuthExpiredError("Сессия истекла.")
+            raise AuthExpiredError(tr("msg.session_expired"))
         s_size = to_os_path(still_path).stat().st_size
         v_size = to_os_path(video_path).stat().st_size
         combined_total = s_size + v_size
@@ -319,7 +320,7 @@ class MockFaultInjectionBackend:
         on_progress: ProgressCallback | None = None,
     ) -> int:
         if not self._authenticated:
-            raise AuthExpiredError("Сессия истекла.")
+            raise AuthExpiredError(tr("msg.session_expired"))
         label = remote_asset_id + (":video" if live_video else "")
         self.download_calls.append((label, resume_offset))
         rule = self._maybe_trigger_fault(label)

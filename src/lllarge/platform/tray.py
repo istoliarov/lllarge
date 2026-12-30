@@ -5,62 +5,81 @@ from __future__ import annotations
 import asyncio
 import logging
 from concurrent.futures import Future
+from functools import wraps
 from typing import Any
 
+from lllarge.i18n import Language, current_language, tr, use_language
 from lllarge.models import JobRecord
 
 logger = logging.getLogger("lllarge.tray")
 
 
-_IDLE = ("lllarge — нет активных передач", "Сейчас нет активных передач.")
-_UNAVAILABLE = ("lllarge — iCloud Photos", "Приложение остаётся в трее.")
+def _idle() -> tuple[str, str]:
+    return (tr("tray.idle_title"), tr("tray.idle"))
+
+
+def _unavailable() -> tuple[str, str]:
+    return ("lllarge — iCloud Photos", tr("tray.background"))
 
 
 def _short_eta(seconds: float) -> str:
     if seconds < 60:
-        return "< 1 мин"
+        return tr("tray.less_minute")
     hours, minutes = divmod(int(seconds / 60 + 0.5), 60)
     if not hours:
-        return f"≈ {minutes} мин"
-    return f"≈ {hours} ч" + (f" {minutes} мин" if minutes else "")
+        return tr("tray.minutes", minutes)
+    return tr("tray.hours", hours) + (tr("tray.extra_minutes", minutes) if minutes else "")
 
 
 def _tray_text(job: JobRecord | None, rt: dict[str, Any]) -> tuple[str, str]:
     """Return short hover text and a contextual message without file names."""
     if not job or job.status == "cancelled":
-        return _IDLE
+        return _idle()
     total = max(0, job.total_items - job.skipped_items)
     if not total and job.skipped_items:
-        return "lllarge — нет новых файлов", "Все файлы уже скопированы или пропущены."
-    count = f"{job.completed_items} из {total}"
+        return tr("tray.empty_title"), tr("tray.empty")
+    count = tr("tray.count", job.completed_items, total)
     if job.status == "paused_auth":
-        return f"{count} · Нужен вход", "Для продолжения войдите в iCloud."
+        return tr("tray.auth", count), tr("tray.auth_hint")
     if job.status == "paused":
-        return f"{count} · Пауза", f"Копирование приостановлено. Передано {count}."
+        return tr("tray.paused", count), tr("tray.paused_hint", count)
     if job.status == "completed":
         if job.failed_items:
-            return f"{count} · Есть ошибки", f"Передано {count}. Проверьте ошибки в задаче."
-        return f"{count} · Готово", f"Копирование завершено. Передано {count}."
+            return tr("tray.errors", count), tr("tray.errors_hint", count)
+        return tr("tray.done", count), tr("tray.done_hint", count)
     if job.status != "running":
-        return _IDLE
+        return _idle()
     if rt.get("audit_phase"):
-        message = ("Проверяем результат загрузки." if rt["audit_phase"] == "final"
-                   else "Сверяем очередь с iCloud.")
-        return f"{count} · Сверка", message
+        message = (tr("tray.verify_upload") if rt["audit_phase"] == "final"
+                   else tr("tray.verify_queue"))
+        return tr("tray.verifying", count), message
     if rt.get("network_state") == "offline":
-        return f"{count} · Нет связи", "Ждём восстановления связи. Повторим автоматически."
+        return tr("tray.offline", count), tr("tray.offline_hint")
     if rt.get("network_state") in ("server_wait", "recovering"):
-        return f"{count} · Ждём iCloud", "Ждём ответа iCloud. Продолжим автоматически."
+        return tr("tray.waiting", count), tr("tray.waiting_hint")
     files = rt.get("transfers", [])
     remaining = job.queued_bytes - sum(f["bytes_done"] for f in files)
     rate = rt.get("average_bps", 0)
     waiting = rt.get("awaiting_confirmation", 0)
     if remaining <= 0 or (not files and waiting and waiting >= job.queued_items):
-        return f"{count} · Проверка", f"Передано {count}. Проверяем результат."
-    operation = "Загрузка" if job.direction == "upload" else "Скачивание"
-    unit = "файла" if total % 10 == 1 and total % 100 != 11 else "файлов"
+        return tr("tray.checking", count), tr("tray.checking_hint", count)
+    operation = tr("tray.upload") if job.direction == "upload" else tr("log.download")
+    singular = total == 1
+    if current_language() == "ru-RU":
+        singular = total % 10 == 1 and total % 100 != 11
+    unit = tr("tray.file" if singular else "tray.files")
     eta = f" · {_short_eta(remaining / rate)}" if rate > 0 else ""
-    return f"{count} {unit}{eta}", f"{operation} продолжается в фоне. Передано {count}{eta}."
+    return f"{count} {unit}{eta}", tr("tray.progress", operation, count, eta)
+
+
+def _localized(callback):
+    """WinForms callbacks run outside the server's language context."""
+    @wraps(callback)
+    def wrapped(self, *args, **kwargs):
+        with use_language(self._language):
+            return callback(self, *args, **kwargs)
+
+    return wrapped
 
 
 class WindowsTray:
@@ -80,9 +99,11 @@ class WindowsTray:
             self.icon.Icon = form.Icon
             if self.icon.Icon is None:
                 raise RuntimeError("Missing window icon")
-            self.icon.Text = _UNAVAILABLE[0]
-            self.menu.Items.Add("Открыть lllarge").Click += self.show
-            self.quit = self.menu.Items.Add("Выйти из lllarge")
+            self.icon.Text = _unavailable()[0]
+            with use_language(self._language):
+                self.open_item = self.menu.Items.Add(tr("tray.open"))
+                self.quit = self.menu.Items.Add(tr("tray.quit"))
+            self.open_item.Click += self.show
             self.quit.Click += self.exit
             self.icon.ContextMenuStrip = self.menu
             self.icon.MouseClick += self.clicked
@@ -98,12 +119,19 @@ class WindowsTray:
             self.dispose()
             raise
 
+    def _language(self) -> Language:
+        settings = getattr(self.state.ctx, "settings", None)
+        return getattr(settings, "language", "ru-RU")
+
+    @_localized
     def refresh(self, *_: Any) -> None:
         if self._disposed or self._pending is not None or not self.quit.Enabled:
             return
+        self.open_item.Text = tr("tray.open")
+        self.quit.Text = tr("tray.quit")
         loop = getattr(self.state, "loop", None)
         if loop is None or loop.is_closed():
-            self._display(_UNAVAILABLE)
+            self._display(_unavailable())
             return
         self._pending = asyncio.run_coroutine_threadsafe(self._read_progress(), loop)
 
@@ -114,12 +142,12 @@ class WindowsTray:
             self._previous = job
             rt = ctx.engine.get_runtime_stats(job.id) if job and job.status == "running" else {}
             if (not job or job.status != "running") and ctx.engine.catalog_busy():
-                text = ("lllarge — обновляем каталог", "Обновляем каталог iCloud в фоне.")
+                text = (tr("tray.catalog_title"), tr("tray.catalog"))
             else:
                 text = _tray_text(job, rt)
         except Exception:
             logger.debug("Tray status unavailable", exc_info=True)
-            text = _UNAVAILABLE
+            text = _unavailable()
         if not self._disposed and not self.form.IsDisposed:
             try:
                 self.form.BeginInvoke(self.action(lambda: self._display(text)))
@@ -128,6 +156,7 @@ class WindowsTray:
                 self._pending = None
                 logger.debug("Tray window unavailable", exc_info=True)
 
+    @_localized
     def _display(self, text: tuple[str, str]) -> None:
         self._pending = None
         if self._disposed or not self.quit.Enabled:
@@ -140,7 +169,7 @@ class WindowsTray:
         if self._notify:
             self._notify = False
             self.icon.ShowBalloonTip(
-                3500, "lllarge свёрнуто в трей", message, self.forms.ToolTipIcon.Info,
+                3500, tr("tray.minimized"), message, self.forms.ToolTipIcon.Info,
             )
 
     def dispose(self, *_: Any) -> None:
@@ -177,11 +206,12 @@ class WindowsTray:
             self.quit.Enabled = False
             self._request(False)
 
+    @_localized
     def _request(self, confirmed: bool) -> None:
         if confirmed:
-            self.icon.Text = "lllarge — сохраняем прогресс…"
+            self.icon.Text = tr("tray.saving")
             self.icon.ShowBalloonTip(
-                3500, "Подготовка к выходу", "Завершаем текущие файлы и сохраняем очередь.",
+                3500, tr("tray.exiting"), tr("tray.finishing"),
                 self.forms.ToolTipIcon.Info,
             )
 
@@ -192,26 +222,25 @@ class WindowsTray:
 
         asyncio.run_coroutine_threadsafe(check(), self.state.loop)
 
+    @_localized
     def _respond(self, result: str) -> None:
         f = self.forms
         if result == "closing":
-            self.icon.Text = "lllarge — сохраняем прогресс…"
+            self.icon.Text = tr("tray.saving")
             return
         if result == "confirm":
             answer = f.MessageBox.Show(
-                "Идёт копирование. Закрыть lllarge?\n\n"
-                "Приложение завершит текущие файлы и поставит очередь на паузу. "
-                "Продолжить можно после следующего запуска.",
-                "Выход из lllarge", f.MessageBoxButtons.YesNo, f.MessageBoxIcon.Question,
+                tr("tray.confirm_exit"),
+                tr("tray.exit_title"), f.MessageBoxButtons.YesNo, f.MessageBoxIcon.Question,
                 f.MessageBoxDefaultButton.Button2,
             )
             if answer == f.DialogResult.Yes:
                 self._request(True)
                 return
         elif result == "failed":
-            f.MessageBox.Show("Не удалось сохранить очередь. Выход отменён.", "lllarge")
+            f.MessageBox.Show(tr("tray.save_failed"), "lllarge")
         else:
-            f.MessageBox.Show("Дождитесь завершения текущей операции и повторите выход.", "lllarge")
+            f.MessageBox.Show(tr("tray.busy"), "lllarge")
         self.quit.Enabled = True
         self.refresh()
 

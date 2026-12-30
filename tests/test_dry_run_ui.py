@@ -7,9 +7,8 @@ from pathlib import Path
 import pytest
 
 
-def test_empty_and_nonempty_duplicate_summaries():
-    ui = Path(__file__).resolve().parents[1] / "src/lllarge/web/static/index.html"
-    html = ui.read_text(encoding="utf-8")
+def test_empty_and_nonempty_duplicate_summaries(ru_ui):
+    html = ru_ui.read_text(encoding="utf-8")
     cards = html.split('getElementById("dr-kpis")', 1)[1].split("`;", 1)[0]
     assert cards.count("duplicateSummary(") == 2
     assert "−" not in cards
@@ -32,13 +31,12 @@ def test_empty_and_nonempty_duplicate_summaries():
     subprocess.run([node, "-"], input=script.encode("utf-8"), timeout=10, check=True)
 
 
-def test_copy_confirmation_and_plan_lifecycle():
+def test_copy_confirmation_and_plan_lifecycle(ru_ui):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is required to run the mocked UI")
-    ui = Path(__file__).resolve().parents[1] / "src/lllarge/web/static/index.html"
     subprocess.run(
-        [node, str(Path(__file__).with_name("copy_ui.cjs")), str(ui)],
+        [node, str(Path(__file__).with_name("copy_ui.cjs")), str(ru_ui)],
         timeout=10,
         check=True,
     )

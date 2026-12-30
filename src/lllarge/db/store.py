@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lllarge.i18n import tr
 from lllarge.models import (
     AttemptRecord,
     Direction,
@@ -378,7 +379,7 @@ class StateStore:
                     "SELECT 1 FROM jobs WHERE id = ? AND closed_at IS NULL", (job_id,)
                 ).fetchone():
                     raise KeyError(job_id)
-                raise ValueError("Сначала завершите или отмените задачу.")
+                raise ValueError(tr("msg.finish_task"))
 
     def latest_transfer(self, previous: JobRecord | None = None) -> JobRecord | None:
         """Prefer the running transfer, otherwise the last visible transfer."""
@@ -530,7 +531,7 @@ class StateStore:
         """Keep only IDs, never a second copy of the catalog. Preserve them across pauses."""
         with self.transaction() as conn:
             if not self.catalog_stamp(job.service, account):
-                raise ValueError("Каталог аккаунта изменился.")
+                raise ValueError(tr("msg.catalog_changed"))
             if capture and conn.execute(
                 "UPDATE jobs SET baseline_ready=1 WHERE id=? AND baseline_ready IS NULL",
                 (job.id,),
@@ -796,7 +797,7 @@ class StateStore:
         with self.transaction() as conn:
             if confirm_resend:
                 if not item_ids or len(item_ids) != 1:
-                    raise ValueError("Подтвердите отправку одного файла.")
+                    raise ValueError(tr("msg.confirm_single"))
                 cur = conn.execute(
                     """
                     UPDATE items SET status = 'queued', retry_count = 0, next_retry_at = NULL,

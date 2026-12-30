@@ -12,6 +12,7 @@ from typing import Any
 from lllarge.config import UserSettings
 from lllarge.db.store import StateStore
 from lllarge.errors import format_error
+from lllarge.i18n import tr
 from lllarge.models import DryRunSummary, JobRecord, RemoteAsset, ServiceName
 from lllarge.platform.paths import (
     download_filename,
@@ -259,7 +260,7 @@ def run_upload_dry_run(
     source_label = str(sources[0]) if len(sources) == 1 else f"{len(sources)} selected paths"
     # --- Step 1: Scan & Pair ---
     if on_progress:
-        on_progress(1, "Сканирование папки", 10.0, f"Обход {source_label}…")
+        on_progress(1, tr("scan.folder"), 10.0, tr("scan.scanning", source_label))
 
     raw_files, catalog = prepared or (collect_upload_files(sources, settings), None)
     units = _group_live_photos(raw_files, settings.live_photo_mode)
@@ -284,14 +285,14 @@ def run_upload_dry_run(
     if on_progress:
         on_progress(
             1,
-            "Сканирование папки",
+            tr("scan.folder"),
             100.0,
-            f"Найдено {discovered_files} файлов ({len(units)} элементов)",
+            tr("scan.found", discovered_files, len(units)),
         )
 
     # --- Step 2: Hash & Deduplicate (In-Batch + Local DB) ---
     if on_progress:
-        on_progress(2, "Поиск локальных дублей", 5.0, "Вычисление потоковых SHA-256…")
+        on_progress(2, tr("scan.duplicates"), 5.0, tr("scan.hashing"))
 
     readable: list[_CandidateUnit] = []
     refresh = len(sources) > 1 or catalog is not None
@@ -341,7 +342,7 @@ def run_upload_dry_run(
 
         if on_progress and (idx % 25 == 0 or idx == len(units)):
             pct = round(idx * 100.0 / total_units, 1)
-            on_progress(2, "Поиск локальных дублей", pct, f"Проверено {idx} / {len(units)}")
+            on_progress(2, tr("scan.duplicates"), pct, tr("scan.checked", idx, len(units)))
 
         readable.append(u)
 
@@ -444,7 +445,7 @@ def run_upload_dry_run(
 
     # --- Step 3: Persist & Quota Check ---
     if on_progress:
-        on_progress(3, "Сверка с iCloud Photos", 50.0, "Сохранение очереди и проверка квоты…")
+        on_progress(3, tr("scan.cloud"), 50.0, tr("scan.saving"))
 
     del readable
     store.add_items_bulk(items_to_insert)
@@ -457,32 +458,31 @@ def run_upload_dry_run(
     if catalog is not None:
         total, missing = catalog.total, catalog.missing
         if uncertain:
-            warnings.append(f"Не удалось исключить повторы в iCloud для {uncertain} файлов.")
+            warnings.append(tr("scan.uncertain", uncertain))
     elif check_remote and to_transfer_count:
         total, missing = store.remote_hash_coverage(service, account_key)
         if not total:
-            warnings.append("Каталог iCloud пуст. Обновите его для сверки с облаком.")
+            warnings.append(tr("scan.empty_catalog"))
         elif missing:
             warnings.append(
-                f"У {missing} из {total} объектов каталога нет сопоставимого SHA-256. "
-                "Возможны повторы."
+                tr("scan.missing_hash", missing, total)
             )
     if unreadable:
-        warnings.append(f"Не удалось прочитать элементов: {unreadable}. См. карантин ошибок.")
+        warnings.append(tr("scan.unreadable", unreadable))
     if live_pairs_to_transfer:
         warnings.append(
-            "Фото и MOV отправляются отдельно. Объединение в Live Photo в iCloud не гарантировано."
+            tr("scan.live_photo")
         )
     quota_sufficient = True
     if quota_available_bytes is not None and to_transfer_bytes > quota_available_bytes:
         quota_sufficient = False
         warnings.append(
-            f"Недостаточно места в iCloud: требуется {to_transfer_bytes / (1024**3):.2f} ГБ, "
-            f"свободно {quota_available_bytes / (1024**3):.2f} ГБ."
+            tr("scan.quota", f"{to_transfer_bytes / 1024**3:.2f}",
+               f"{quota_available_bytes / 1024**3:.2f}")
         )
 
     if on_progress:
-        on_progress(3, "Сверка с iCloud Photos", 100.0, "Анализ завершён")
+        on_progress(3, tr("scan.cloud"), 100.0, tr("scan.complete"))
 
     refreshed_job = store.get_job(job.id)
     assert refreshed_job is not None
@@ -671,8 +671,8 @@ def run_download_dry_run(
     quota_sufficient = free_disk >= to_transfer_bytes
     if not quota_sufficient:
         warnings.append(
-            f"Недостаточно места на диске {resolved_target}: нужно "
-            f"{to_transfer_bytes / (1024**3):.2f} ГБ, свободно {free_disk / (1024**3):.2f} ГБ."
+            tr("scan.disk_space", resolved_target, f"{to_transfer_bytes / 1024**3:.2f}",
+               f"{free_disk / 1024**3:.2f}")
         )
 
     refreshed_job = store.get_job(job.id)

@@ -7,6 +7,8 @@ import os
 import sys
 import traceback
 
+from lllarge.i18n import detect_language, tr, use_language
+
 
 def _ensure_std_streams() -> None:
     """Guard against sys.stdout/stderr being None in Windows --windowed builds."""
@@ -28,7 +30,7 @@ def _show_fatal_error(message: str) -> None:
         try:
             import ctypes
 
-            ctypes.windll.user32.MessageBoxW(0, message, "lllarge — Ошибка запуска", 0x10)
+            ctypes.windll.user32.MessageBoxW(0, message, tr("msg.startup_title"), 0x10)
         except Exception:
             pass
 
@@ -45,5 +47,6 @@ if __name__ == "__main__":
     except Exception as exc:
         logging.getLogger("lllarge.cli").exception("Unhandled fatal startup error")
         if "--mock" not in sys.argv or "--no-browser" not in sys.argv:
-            _show_fatal_error(f"Не удалось запустить lllarge:\n\n{exc}\n\n{traceback.format_exc()}")
+            with use_language(detect_language()):
+                _show_fatal_error(tr("msg.startup_error", exc, traceback.format_exc()))
         raise SystemExit(1) from exc

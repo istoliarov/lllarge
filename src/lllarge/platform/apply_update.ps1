@@ -125,11 +125,11 @@ if (-not $success) {
     if ($env:LLLARGE_UPDATE_SILENT -ne '1') {
         Add-Type -AssemblyName System.Windows.Forms
         $message = switch ($reason) {
-            'shutdown-timeout' { 'Приложение ещё работает. Закройте его и повторите обновление.' }
-            'busy' { 'Не удалось заменить приложение. Закройте все окна lllarge и повторите обновление.' }
-            'startup-timeout' { 'Запуск не подтверждён. Предыдущая версия сохранена рядом с приложением.' }
-            'rollback-failed' { 'Не удалось восстановить приложение. Резервная копия сохранена рядом с ним.' }
-            default { 'Обновление не установлено. Снова откройте lllarge и повторите установку в настройках.' }
+            'shutdown-timeout' { $env:LLLARGE_UPDATE_MSG_SHUTDOWN }
+            'busy' { $env:LLLARGE_UPDATE_MSG_BUSY }
+            'startup-timeout' { $env:LLLARGE_UPDATE_MSG_STARTUP }
+            'rollback-failed' { $env:LLLARGE_UPDATE_MSG_ROLLBACK }
+            default { $env:LLLARGE_UPDATE_MSG_FAILED }
         }
         $null = [Windows.Forms.MessageBox]::Show($message, 'lllarge', 'OK', 'Warning')
     }

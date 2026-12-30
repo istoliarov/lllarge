@@ -40,6 +40,8 @@ jobs:
           uv run --no-sync coverage run --source=lllarge -m pytest -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           uv run --no-sync coverage report -m
+      - name: Verify README coverage and publish the measured percentage in the job summary
+        run: uv run --no-sync python scripts/coverage_badge.py --check
       - name: Verify documentation
         run: uv run --no-sync zensical build --strict
       - name: Check direct dependency policy

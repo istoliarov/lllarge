@@ -13,6 +13,8 @@ from tempfile import TemporaryDirectory
 
 import platformdirs
 
+from lllarge.i18n import tr
+
 
 class InstallationError(Exception):
     """A safe, user-facing installation failure."""
@@ -31,11 +33,11 @@ def _target() -> Path:
 
 def _regular_file(path: Path) -> bool:
     if path.is_symlink() or path.is_junction():
-        raise InstallationError("Путь установки занят символической ссылкой или точкой соединения.")
+        raise InstallationError(tr("install.link"))
     if not path.exists():
         return False
     if not path.is_file():
-        raise InstallationError("Путь для файла приложения или ярлыка уже занят.")
+        raise InstallationError(tr("install.occupied"))
     return True
 
 
@@ -84,7 +86,7 @@ if ($check.TargetPath -ine $target -or $check.Arguments -or
 def _shortcut(path: Path, target: Path, *, create: bool) -> None:
     shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     if not shell.is_absolute():
-        raise InstallationError("Не удалось найти системный Windows PowerShell.")
+        raise InstallationError(tr("install.powershell"))
     result = subprocess.run(
         [str(shell), "-NoProfile", "-NonInteractive", "-Command", _SHORTCUT_SCRIPT],
         cwd=shell.parent,
@@ -101,9 +103,9 @@ def _shortcut(path: Path, target: Path, *, create: bool) -> None:
         timeout=15,
     )
     if not create and result.returncode == 2:
-        raise InstallationError("Ярлык lllarge уже занят. Переименуйте его и повторите установку.")
+        raise InstallationError(tr("install.shortcut_exists"))
     if result.returncode or not _regular_file(path):
-        raise InstallationError("Windows не удалось создать или проверить ярлык lllarge.")
+        raise InstallationError(tr("install.shortcut_error"))
 
 
 def _digest(path: Path) -> bytes:
@@ -119,20 +121,19 @@ def _stage_file(stack: ExitStack, dest: Path) -> Path:
 
 def _install(source: Path, target: Path) -> None:
     if target.parent.is_symlink() or target.parent.is_junction():
-        raise InstallationError("Каталог установки lllarge занят ссылкой. Установка отменена.")
+        raise InstallationError(tr("install.folder_link"))
     with ExitStack() as cleanup:
         staged: list[tuple[Path, Path]] = []
         if _regular_file(target):
             if source.resolve() != target.resolve() and _digest(target) != _digest(source):
                 raise InstallationError(
-                    "В папке установки уже есть другой lllarge.exe. Файл сохранён без изменений. "
-                    "Для обновления используйте настройки установленной версии."
+                    tr("install.existing_file")
                 )
         else:
             copy = _stage_file(cleanup, target)
             shutil.copyfile(source, copy)
             if _digest(copy) != _digest(source):
-                raise InstallationError("Не удалось проверить контрольную сумму копии lllarge.")
+                raise InstallationError(tr("install.checksum"))
             staged.append((copy, target))
 
         # Ask Windows for the current user's desktop and Start menu, including
@@ -157,12 +158,12 @@ def install_for_current_user() -> dict[str, bool | str | None]:
     """Copy once and repair missing shortcuts without moving the portable original."""
     source = _running_executable()
     if source is None:
-        raise InstallationError("Установка доступна только в собранном EXE для Windows.")
+        raise InstallationError(tr("install.exe_only"))
     try:
         _install(source, _target())
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         raise InstallationError(
-            "Установка не завершена. Проверьте права на запись и свободное место, затем повторите."
+            tr("install.incomplete")
         ) from exc
     return install_status()
 
@@ -171,7 +172,7 @@ def launch_installed(*, data_dir: Path | None, port: int, browser: bool, no_brow
     """Start an independent one-file process after the portable server has shut down."""
     source = _running_executable()
     if source is None:
-        raise InstallationError("Запуск установленной копии доступен только в Windows EXE.")
+        raise InstallationError(tr("install.windows_only"))
     try:
         target = _target()
         # Do not trust a path from the UI or a file replaced since installation.
@@ -183,7 +184,7 @@ def launch_installed(*, data_dir: Path | None, port: int, browser: bool, no_brow
             or source.resolve() == target.resolve()
             or _digest(source) != _digest(target)
         ):
-            raise InstallationError("Не удалось подтвердить подлинность установленной копии.")
+            raise InstallationError(tr("install.invalid_copy"))
         args = [str(target)]
         if data_dir is not None:
             args.extend(["--data-dir", str(data_dir.resolve())])
@@ -201,6 +202,5 @@ def launch_installed(*, data_dir: Path | None, port: int, browser: bool, no_brow
         )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise InstallationError(
-            "Windows не удалось запустить установленную копию. "
-            "Попробуйте открыть lllarge через меню «Пуск»."
+            tr("install.launch_failed")
         ) from exc

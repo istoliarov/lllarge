@@ -1,5 +1,8 @@
-site_name: lllarge — документация проекта
-site_description: Надёжная кроссплатформенная утилита для массовой и поштучной загрузки/скачивания больших медиаархивов в iCloud и из iCloud
+site_name: lllarge · iCloud Photos
+site_description: Руководство пользователя и документация lllarge · User guide for copying photos and videos between Windows and iCloud Photos.
+repo_name: istoliarov/lllarge
+repo_url: https://github.com/istoliarov/lllarge
+edit_uri: edit/master/docs/
 docs_dir: docs
 site_dir: site
 
@@ -58,7 +61,9 @@ markdown_extensions:
       custom_checkbox: true
 
 nav:
-  - Обзор: index.md
+  - lllarge: index.md
+  - Руководство пользователя: guide/ru.md
+  - English user guide: guide/en.md
   - Выпуск версии Windows: releases.md
   - Груминг:
       - grooming/index.md

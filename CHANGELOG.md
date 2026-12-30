@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-30
+
+### Интерфейс и обновления
+
+- Добавлены русский и английский интерфейсы. При первом запуске язык выбирается автоматически. Изменить его можно в настройках.
+- Прогноз времени остаётся под индикатором прогресса и обновляется не чаще раза в 30 секунд.
+- Проверка и загрузка публичных обновлений больше не требуют доступа к аккаунту GitHub. Ранее сохранённые учётные данные не используются и не удаляются.
+- Добавлены [руководство на русском](https://github.com/istoliarov/lllarge/blob/v0.16.0/docs/guide/ru.md) и [English user guide](https://github.com/istoliarov/lllarge/blob/v0.16.0/docs/guide/en.md).
+- Для новой версии действует [lllarge Attribution License](https://github.com/istoliarov/lllarge/blob/v0.16.0/LICENSE). При изменении программы сохраняйте имя автора и ссылку на исходный репозиторий.
+
+### Переход с предыдущих версий
+
+Поставьте задачи на паузу и выйдите из приложения через трей. Запустите новый EXE с прежним каталогом данных. Задачи и настройки сохранятся. Если вы использовали `--data-dir`, укажите тот же путь. В локальном API удалены `POST /api/updates/token` и поля состояния авторизации GitHub. Удалите обращения к ним из своих интеграций.
+
+### English
+
+Choose English or Russian in **Settings → Appearance → Language**. The time estimate stays visible and refreshes at most every 30 seconds. Public updates work without GitHub sign-in. To upgrade, pause transfers, quit from the tray and run the new EXE with the same data directory.
+
 ## [0.15.8] - 2026-12-30
 
 ### Загрузка после 503 и сверка с iCloud

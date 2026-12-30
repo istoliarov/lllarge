@@ -31,7 +31,9 @@ uv run --no-sync python scripts/package_windows.py `
     --splash $splash `
     --name $exeBaseName `
     --paths src `
+    --add-data "LICENSE;." `
     --add-data "src\lllarge\web\static;lllarge\web\static" `
+    --add-data "src\lllarge\locales;lllarge\locales" `
     --add-data "src\lllarge\platform\apply_update.ps1;lllarge\platform" `
     --exclude-module pyicloud `
     --exclude-module pyicloud_ipd.cmdline `

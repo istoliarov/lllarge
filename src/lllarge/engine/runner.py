@@ -46,6 +46,7 @@ from lllarge.errors import (
     TransientNetworkError,
     format_error,
 )
+from lllarge.i18n import tr
 from lllarge.models import ItemRecord, JobRecord
 from lllarge.platform.paths import download_filename, normalize_path_key, to_os_path
 from lllarge.platform.power import SleepInhibitor
@@ -66,7 +67,7 @@ def _check_part(path: Path, original: os.stat_result | None = None) -> os.stat_r
     ):
         raise PermanentAssetError(
             "Unsafe partial file",
-            user_message="Временный файл изменился. Повторите анализ папки.",
+            user_message=tr("msg.temp_changed"),
         )
     return current
 
@@ -97,7 +98,7 @@ def _publish_download(
             if moved.st_size != original.st_size or moved.st_mtime_ns != original.st_mtime_ns:
                 raise PermanentAssetError(
                     "Partial changed during verification",
-                    user_message="Временный файл изменился. Повторите анализ папки.",
+                    user_message=tr("msg.temp_changed"),
                 )
             # Adjust the timestamp before exposing the name to other programs.
             if captured_at:
@@ -115,7 +116,7 @@ def _publish_download(
     except FileExistsError as exc:
         raise PermanentAssetError(
             "Destination already exists",
-            user_message="Файл уже существует. Повторите анализ для выбора свободного имени.",
+            user_message=tr("msg.file_exists"),
         ) from exc
     finally:
         try:
@@ -309,7 +310,7 @@ class TransferEngine:
 
     def close_job(self, job_id: str) -> None:
         if self.is_running(job_id):
-            raise ValueError("Дождитесь завершения передачи.")
+            raise ValueError(tr("msg.wait_transfer"))
         self.store.close_job(job_id)
         self._tasks.pop(job_id, None)
         self._stop_flags.pop(job_id, None)
@@ -374,7 +375,7 @@ class TransferEngine:
         if job is None:
             raise KeyError(f"Job not found: {job_id}")
         if job.service != self.backend.service_name:
-            raise ValueError("Эта задача создана для другого сервиса.")
+            raise ValueError(tr("msg.wrong_service"))
         account_key = json.loads(job.config_json).get("account_key")
         if not account_key:
             return
@@ -382,12 +383,12 @@ class TransferEngine:
             include_quota=job.direction == "upload" and job.status == "ready"
         )
         if not auth.authenticated or auth.account_key != account_key:
-            raise ValueError("Войдите в аккаунт, для которого была создана задача.")
+            raise ValueError(tr("msg.wrong_account"))
         if (
             job.direction == "upload" and job.status == "ready" and auth.quota
             and job.transfer_bytes > auth.quota.available_bytes
         ):
-            raise ValueError("Недостаточно места в iCloud. Уменьшите объём или освободите место.")
+            raise ValueError(tr("msg.storage_full"))
 
     async def start_job(self, job_id: str) -> None:
         await self._validate_account(job_id)
@@ -396,9 +397,9 @@ class TransferEngine:
         job = self.store.get_job(job_id)
         assert job is not None
         if self.catalog_busy() or (self.audit and self.has_running_jobs()):
-            raise ValueError("Дождитесь завершения сверки или приостановите текущую задачу.")
+            raise ValueError(tr("msg.wait_verification"))
         if job.status not in ("ready", "paused", "paused_auth", "completed"):
-            raise ValueError("Эту задачу сейчас нельзя запустить.")
+            raise ValueError(tr("msg.cannot_start"))
 
         if not self.has_running_jobs() and not self.service_wait() and not self._unavailable_streak:
             self._adaptive = self._new_adaptive(time.monotonic())
@@ -460,9 +461,9 @@ class TransferEngine:
         await self._validate_account(job_id)
         job = self.store.get_job(job_id)
         if job is None or job.status == "cancelled" or self._cancel_flags.get(job_id):
-            raise ValueError("Задача отменена. Создайте новую задачу копирования.")
+            raise ValueError(tr("msg.canceled"))
         if self.audit and (self.has_running_jobs() or self.catalog_busy()):
-            raise ValueError("Приостановите передачу и дождитесь завершения сверки.")
+            raise ValueError(tr("msg.pause_and_wait"))
         count = self.store.requeue_failed_items(job_id, item_ids, confirm_resend=confirm_resend)
         if count > 0 and not self.is_running(job_id):
             await self.start_job(job_id)
@@ -893,7 +894,7 @@ class TransferEngine:
                     "failed",
                     retry_count=attempt_no,
                     error_code=fmt.code,
-                    error_user_message=f"{fmt.user_message} (после {attempt_no} попыток).",
+                    error_user_message=tr("msg.after_attempts", fmt.user_message, attempt_no),
                     error_message=fmt.technical_detail,
                 )
                 self.events.publish(
@@ -1019,7 +1020,7 @@ class TransferEngine:
             if expected and cached != expected:
                 raise PermanentAssetError(
                     "Source changed after scan",
-                    user_message="Файл изменился после анализа. Повторите анализ папки.",
+                    user_message=tr("msg.file_changed"),
                 )
         if not can_send():
             raise ConfirmationDeferred
@@ -1085,7 +1086,7 @@ class TransferEngine:
         ):
             error = PermanentAssetError(
                 "Unconfirmed upload or metadata mismatch",
-                user_message="Загрузка не подтверждена. Проверьте оригинал в облаке.",
+                user_message=tr("msg.upload_unconfirmed"),
             )
             error.upload_uncertain = True
             raise error
@@ -1116,7 +1117,7 @@ class TransferEngine:
             if not stable:
                 error = PermanentAssetError(
                     "Upload source changed during transfer",
-                    user_message="Исходник изменился при копировании. Проверьте копию в iCloud.",
+                    user_message=tr("msg.source_changed"),
                 )
                 error.upload_uncertain = True
                 raise error
@@ -1157,8 +1158,7 @@ class TransferEngine:
                     "No verified original after interruption",
                     code="UploadUnconfirmed",
                     user_message=(
-                        f"После сбоя не удалось подтвердить копию «{path.name}». "
-                        "Проверьте iCloud. «Повторить все» повторит только проверку этого файла."
+                        tr("msg.recovery_failed", path.name)
                     ),
                 )
             if len(sources) == 1 or video_pending:
@@ -1208,7 +1208,7 @@ class TransferEngine:
         if os.path.lexists(dest):
             raise PermanentAssetError(
                 "Destination already exists",
-                user_message="Файл уже существует. Повторите анализ для выбора свободного имени.",
+                user_message=tr("msg.file_exists"),
             )
         try:
             guard = part_path.open("xb")
@@ -1230,7 +1230,7 @@ class TransferEngine:
             elif not part.st_ino or not self.store.owns_download_part(item.id, identity):
                 raise PermanentAssetError(
                     "Unknown partial file",
-                    user_message="Найдена чужая часть загрузки. Повторите анализ папки.",
+                    user_message=tr("msg.foreign_partial"),
                 )
             resume_offset = part.st_size if part.st_size < item.total_size_bytes else 0
 
@@ -1283,7 +1283,7 @@ class TransferEngine:
         ):
             raise PermanentAssetError(
                 "Download target changed during transfer",
-                user_message="Путь назначения изменился. Повторите анализ папки.",
+                user_message=tr("msg.target_changed"),
             )
         _publish_download(part_path, dest, received, item.captured_at)
         if digest and item.remote_fingerprint and not comparable:

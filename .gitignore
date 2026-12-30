@@ -6,6 +6,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .coverage
+.coverage.*
+coverage.json
 coverage.xml
 htmlcov/
 
@@ -23,6 +25,13 @@ site/
 .env.*
 !.env.example
 *.log
+*.jsonl
+lllarge-journal-*.json
+settings.json
+reports/
+*.sqlite-journal
+*.db-wal
+*.db-shm
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite3-wal

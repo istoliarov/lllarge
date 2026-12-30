@@ -21,6 +21,7 @@ from lllarge import __version__
 from lllarge.backends.icloud_photos import ICloudPhotosBackend
 from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import AppPaths, configure_logging, load_settings
+from lllarge.i18n import detect_language, tr, use_language
 from lllarge.platform import installation, tray, windows_update
 from lllarge.platform.paths import detect_system_dark_mode, enable_windows_dpi_awareness
 from lllarge.web.app import STATIC_DIR, create_app
@@ -214,6 +215,12 @@ def _build_uvicorn_config(app, host: str, port: int) -> uvicorn.Config:
 
 
 def _finish_run(app: Any, args: argparse.Namespace) -> int:
+    settings = getattr(app.state.ctx, "settings", None)
+    with use_language(getattr(settings, "language", "ru-RU")):
+        return _finish_localized(app, args)
+
+
+def _finish_localized(app: Any, args: argparse.Namespace) -> int:
     """Never start a second owner of the database while the first one is closing."""
     ctx = app.state.ctx
     if (
@@ -229,7 +236,7 @@ def _finish_run(app: Any, args: argparse.Namespace) -> int:
             import ctypes
 
             ctypes.windll.user32.MessageBoxW(
-                0, "Не удалось установить обновление. Повторите попытку в настройках.",
+                0, tr("msg.update_failed"),
                 "lllarge", 0x30,
             )
         return 1
@@ -238,8 +245,7 @@ def _finish_run(app: Any, args: argparse.Namespace) -> int:
     try:
         if not ctx.shutdown_complete:
             raise installation.InstallationError(
-                "Приложение не завершило работу штатно. После закрытия запустите lllarge "
-                "из меню «Пуск»."
+                tr("msg.abnormal_exit")
             )
         installation.launch_installed(
             data_dir=ctx.paths.root if args.data_dir else None,
@@ -252,23 +258,31 @@ def _finish_run(app: Any, args: argparse.Namespace) -> int:
         if sys.platform == "win32" and not args.no_browser:
             import ctypes
 
-            ctypes.windll.user32.MessageBoxW(0, str(exc), "lllarge — Запуск после установки", 0x30)
+            ctypes.windll.user32.MessageBoxW(0, str(exc), tr("msg.launch_title"), 0x30)
         return 1
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if "--help" in arguments or "-h" in arguments:
+        with use_language(detect_language()):
+            return _main(arguments)
+    return _main(arguments)
+
+
+def _main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="lllarge",
-        description="Копирование фото и видео в iCloud Photos и на компьютер",
+        description=tr("cli.description"),
     )
-    parser.add_argument("--port", type=int, default=0, help="Порт на 127.0.0.1 (0 = авто)")
+    parser.add_argument("--port", type=int, default=0, help=tr("cli.port"))
     parser.add_argument(
-        "--no-browser", action="store_true", help="Запустить только локальный сервер"
+        "--no-browser", action="store_true", help=tr("cli.server")
     )
-    parser.add_argument("--browser", action="store_true", help="Открыть в браузере вместо окна")
-    parser.add_argument("--mock", action="store_true", help="Запуск с локальным mock-бэкендом")
-    parser.add_argument("--data-dir", type=Path, default=None, help="Каталог хранения state.sqlite")
+    parser.add_argument("--browser", action="store_true", help=tr("cli.browser"))
+    parser.add_argument("--mock", action="store_true", help=tr("cli.mock"))
+    parser.add_argument("--data-dir", type=Path, default=None, help=tr("cli.data_dir"))
     args = parser.parse_args(argv)
 
     enable_windows_dpi_awareness()

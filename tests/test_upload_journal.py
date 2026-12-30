@@ -5,7 +5,6 @@ import json
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -155,11 +154,11 @@ def test_stage_snapshot_is_validated_and_requires_local_token(app_paths):
         assert "private" not in json.dumps(reply.json())
 
 
-def test_export_button_saves_once_and_reveals_only_a_completed_export():
+def test_export_button_saves_once_and_reveals_only_a_completed_export(ru_ui):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is needed for the synthetic UI test")
-    html = (Path(__file__).parents[1] / "src/lllarge/web/static/index.html").read_text("utf-8")
+    html = ru_ui.read_text("utf-8")
     for name in ("log-export", "log-saved", "log-reveal"):
         assert f'id="{name}"' in html
     script = """
@@ -207,11 +206,11 @@ def test_export_button_saves_once_and_reveals_only_a_completed_export():
     subprocess.run([node, "-"], input=script.encode("utf-8"), timeout=10, check=True)
 
 
-def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
+def test_stage_disclosure_renders_session_counts_and_clears_old_rows(ru_ui):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is needed for the synthetic UI test")
-    html = (Path(__file__).parents[1] / "src/lllarge/web/static/index.html").read_text("utf-8")
+    html = ru_ui.read_text("utf-8")
     assert "renderStageStats(data.upload_stages, data.service_peaks)" in html
     start = html.index("function renderStageStats(")
     script = html[start:html.index("async function refreshJournal", start)]
