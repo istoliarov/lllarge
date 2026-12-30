@@ -1,76 +1,81 @@
-# AGENTS.md — Правила работы с репозиторием `lllarge`
+# AGENTS.md — Contributor guide for `lllarge`
 
-Этот файл задаёт обязательные правила разработки, тестирования, документации и выпуска релизов для всех участников и AI-агентов, работающих с репозиторием `lllarge`.
-
----
-
-## 1. Git и ветвление
-
-- **Ветка по умолчанию — `master`** (никогда не использовать `main`).
-- Все CI-воркфлоу, релизы и ссылки в документации должны быть выровнены на `master`.
-- Коммиты оформлять в стиле Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `build:`).
-- **Никогда не коммитить:**
-  - секреты, пароли Apple ID, cookies/токены сессий (`sessions/`, `cookies/`, `.env`);
-  - локальные базы данных и логи (`*.sqlite`, `*.db`, `*.log`);
-  - артефакты сборок и окружение (`.venv/`, `dist/`, `build/`, `*.spec`, `site/`),
-  - личные пути, идентификаторы аккаунтов и примеры из частного архива. Для истории Git используйте адрес GitHub `noreply`.
+All contributors and AI agents working on `lllarge` must follow these rules for development, testing, documentation, and releases.
 
 ---
 
-## 2. Структура проекта
+## 1. Git and branching
+
+- **Use `master` as the default branch.** Never use `main`.
+- Use `master` in CI workflows, releases, and documentation links.
+- Follow Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `build:`).
+- Use your GitHub `noreply` email address for Git history.
+
+**Never commit any of the following**
+
+- Secrets, Apple ID passwords, session cookies, or tokens (`sessions/`, `cookies/`, `.env`)
+- Local databases or logs (`*.sqlite`, `*.db`, `*.log`)
+- Build artifacts or local environments (`.venv/`, `dist/`, `build/`, `*.spec`, `site/`)
+- Personal file paths, account identifiers, or examples from private archives
+
+---
+
+## 2. Project layout
 
 ```text
 src/lllarge/
-├── cli.py                 # Точка входа `lllarge` и запуск окна приложения
-├── config.py              # AppPaths, UserSettings, ротируемые логи
-├── models.py              # Pydantic-модели (Job, Item, RemoteAsset, DryRunSummary)
-├── errors.py              # Таксономия ошибок + человеческие формулировки (RU)
-├── platform/              # Windows/macOS адаптеры (длинные пути, NFC, anti-sleep)
-├── db/store.py            # SQLite WAL StateStore (jobs, items, attempts, remote_index, hash cache)
-├── scanner/               # Потоковый SHA-256, EXIF/QuickTime/Live Photos, 3-уровневая дедупликация
-├── backends/              # Контракт CloudBackend, ICloudPhotosBackend, MockFaultInjectionBackend
-├── engine/                # TransferEngine (backoff, Retry-After, PAUSED_AUTH, Range resume) и EventBus
-└── web/                   # FastAPI (127.0.0.1 + токен сессии) + статический UI (static/index.html)
+├── cli.py                 # lllarge entry point and application window startup
+├── config.py              # AppPaths, UserSettings, and rotating logs
+├── models.py              # Pydantic models (JobRecord, ItemRecord, RemoteAsset, DryRunSummary)
+├── errors.py              # Error categories and localized user-facing messages
+├── platform/              # Windows/macOS adapters for long paths, NFC, and sleep prevention
+├── db/store.py            # SQLite StateStore in WAL mode (jobs, items, attempts, remote_index, hash cache)
+├── scanner/               # Streaming SHA-256, EXIF, QuickTime, Live Photos, and three-level deduplication
+├── backends/              # CloudBackend interface, ICloudPhotosBackend, and MockFaultInjectionBackend
+├── engine/                # TransferEngine (backoff, Retry-After, PAUSED_AUTH, HTTP Range) and EventBus
+└── web/                   # FastAPI on 127.0.0.1 with a session token and UI assets under static/
 
-tests/                     # Автотесты pytest (unit + integration + fault-injection)
-docs/                      # Документация Zensical с mkdocs.yml (ADR, архитектура, требования, прототип UI)
-scripts/build_windows.ps1  # Воспроизводимая сборка standalone Windows .exe (PyInstaller)
-.github/workflows/         # CI (тесты/линтер/MkDocs) и Release Windows .exe
+tests/                     # pytest unit, integration, and fault injection tests
+docs/                      # Zensical docs configured in mkdocs.yml (ADRs, architecture, requirements, UI prototype)
+scripts/build_windows.ps1  # Reproducible standalone Windows executable build with PyInstaller
+.github/workflows/         # CI (tests, linting, Zensical) and Windows releases
 ```
 
 ---
 
-## 3. Неприкосновенные инженерные инварианты
+## 3. Engineering requirements
 
-Нельзя нарушать при любых изменениях:
+Every change must preserve these guarantees.
 
-1. **Строго Read-Only для исходных папок пользователя:** при загрузке в iCloud файлы открываются только на чтение; исходники никогда не изменяются, не перемещаются и не удаляются.
-2. **Модель «Remote Drive» (0 лишнего места на диске при загрузке):**
-   - потоковое чтение чанками фиксированного размера (`O(1)` RAM);
-   - никаких копий видео/фото в `%TEMP%` или staging-папки;
-   - никакого дискового кэша миниатюр;
-   - служебные файлы (`state.sqlite`, ротируемые логи) хранятся отдельно в каталоге данных приложения.
-3. **Атомарность скачивания:** загрузка идёт в `<target>.lllarge.part` прямо в целевой папке с поддержкой докачки (`HTTP Range`), переименование через `os.replace` только после проверки размера, затем восстановление `mtime` по дате съёмки.
-4. **Безопасность:** локальный сервер слушает только `127.0.0.1` и защищён одноразовым токеном (`X-LLLarge-Token`). Пароль Apple ID **никогда** не сохраняется на диск и не попадает в логи.
-5. **Изоляция транспорта:** `TransferEngine`, `StateStore` и UI не должны зависеть от деталей `icloudpd` и веб-протоколов iCloud — всё взаимодействие идёт через контракт `CloudBackend`.
-6. **Отказоустойчивость:** сетевые ошибки и `421`/`429` уходят в `retry_wait` с backoff + `Retry-After`, истечение сессии — в `paused_auth` (без потери прогресса), битые файлы — в карантин (`failed`) без остановки остальной очереди.
+1. **Keep source folders read-only.** When uploading to iCloud, open source files only for reading. Never modify, move, or delete them.
+2. **Follow the Remote Drive model.** Uploads must use no extra disk space for media.
+   - Stream files in fixed-size chunks using `O(1)` memory.
+   - Never copy photos or videos to `%TEMP%` or a staging directory.
+   - Never cache thumbnails on disk.
+   - Keep `state.sqlite` and rotating logs in the application's own data directory.
+3. **Make downloads atomic.** Write to `<target>.lllarge.part` in the destination directory. Support resuming with `HTTP Range`. Verify the file size before renaming it with `os.replace`, then set `mtime` to the capture time.
+4. **Protect the local server and credentials.** Bind the server only to `127.0.0.1` and protect it with a unique token for each session (`X-LLLarge-Token`). **Never** write the Apple ID password to disk or include it in logs.
+5. **Isolate the transport layer.** Route all cloud operations through the `CloudBackend` interface. Keep `TransferEngine`, `StateStore`, and the UI independent of `icloudpd` internals and iCloud web protocols.
+6. **Preserve progress when failures occur.** On network errors or HTTP `421`/`429` responses, move the item to `retry_wait`, apply backoff, and honor `Retry-After`. If the session expires, switch to `paused_auth` without losing progress. Mark corrupt files as `failed` and continue processing the rest of the queue.
 
 ---
 
-## 4. Ежедневный цикл разработки и обязательные проверки
+## 4. Development workflow and required checks
 
-Управление окружением — строго через `uv` (Python 3.12+):
+Use `uv` exclusively to manage the Python 3.12+ environment.
 
 ```powershell
-# Установка всех групп зависимостей
+# Install all dependency groups
 uv sync --locked --group dev --group docs --group build
 
-# Запуск приложения (реальный iCloud / локальный mock-режим)
+# Launch the application with iCloud
 uv run lllarge
+
+# Launch the application with the local mock backend
 uv run lllarge --mock
 ```
 
-**Перед каждым коммитом и пушем в `master` обязательны линтер, тесты с покрытием, строгая сборка документации и сверка зависимостей.**
+**Run all checks before every commit and before pushing to `master`.** These checks cover linting, tests with coverage, a strict documentation build, and dependency verification.
 
 ```powershell
 uv run --no-sync ruff check src tests scripts
@@ -80,35 +85,46 @@ uv run --no-sync zensical build --strict
 uv run --no-sync python scripts/check_dependencies.py --offline
 ```
 
-### Требования к тестам и документации
-- Для прямых зависимостей и подключаемых действий CI обязательны не менее 1 000 звёзд на GitHub, открытый для разработки репозиторий и коммит в основной ветке или выпуск за последние 30 дней. При смене пакетов обновите [аудит](docs/research/dependencies.md), включая вложенные зависимости. В CI на `master` выполняется проверка метрик GitHub.
-- Любая новая фича или багфикс должны сопровождаться детерминированными автотестами в `tests/`. Используйте только синтетические данные в `tmp_path`, `MockFaultInjectionBackend` и фейковые объекты клиента iCloud. Никогда не используйте для проверок личные фото и видео, рабочую базу, токены или сессию iCloud.
-- При изменении схемы SQLite, REST/SSE API, поведения UI или архитектурных решений обязательно обновлять соответствующие разделы в `docs/` и фиксировать крупные решения новым ADR в `docs/adr/`.
+### Dependencies, tests, and documentation
+
+- Each direct dependency and each GitHub Action used in CI must have at least 1,000 GitHub stars, a repository open for development, and either a commit on its default branch or a release within the last 30 days. When packages change, update the [dependency audit](docs/research/dependencies.md), including transitive dependencies. CI checks GitHub metrics on `master`.
+- Add deterministic tests in `tests/` for every feature and bug fix. Use only synthetic data in `tmp_path`, `MockFaultInjectionBackend`, and fake iCloud clients. Never test with personal photos or videos, a live database, real tokens, or an active iCloud session.
+- Update the relevant sections of `docs/` whenever you change the SQLite schema, REST or SSE APIs, UI behavior, or architecture. Record each major decision in a new architecture decision record (ADR) under `docs/adr/`.
 
 ---
 
-## 5. Сборка и проверка Windows `.exe`
+## 5. Building and verifying the Windows executable
 
-Локальная сборка одного автономного файла (`dist/lllarge-v<VERSION>-windows-x64.exe` и `dist/SHA256SUMS.txt`):
+Run the build locally to produce a single standalone executable (`dist/lllarge-v<VERSION>-windows-x64.exe`) and its checksum file (`dist/SHA256SUMS.txt`).
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
 ```
 
-### Особенности PyInstaller, о которых нужно помнить
-- Статика UI (`src/lllarge/web/static/index.html`) должна загружаться с учётом `sys._MEIPASS` (см. `_resolve_static_dir()` в `src/lllarge/web/app.py`).
-- Если добавляются новые зависимости с data-файлами (как `fido2/public_suffix_list.dat`, `certifi`, `tzdata`, `keyring`), их нужно явно включить флагами `--collect-data` / `--collect-all` в `scripts/build_windows.ps1`.
-- Скрипт сборки вызывает `scripts/smoke_windows.ps1`. Он сверяет SHA-256, запускает EXE с `--mock --no-browser --port 18765 --data-dir <temp_dir>`, проверяет ответы `200 OK` от `/`, `/api/health` и `/api/auth/status`, версию и изоляцию базы. Затем завершает тестовый процесс. Пропускать этот шаг нельзя.
+### PyInstaller and smoke tests
+
+- Resolve UI assets, including `src/lllarge/web/static/index.html`, relative to `sys._MEIPASS` when running the packaged application. See `_resolve_static_dir()` in `src/lllarge/web/templates.py`.
+- If a new dependency includes data files, explicitly bundle them with `--collect-data` or `--collect-all` in `scripts/build_windows.ps1`. Examples include `fido2/public_suffix_list.dat` and data bundled with `certifi`, `tzdata`, and `keyring`.
+- **Never skip the smoke test.** The build script calls `scripts/smoke_windows.ps1` to verify the SHA-256 checksum and launch the executable with `--mock --no-browser --port 18765 --data-dir <temp_dir>`. The test checks for `200 OK` responses from `/`, `/api/health`, and `/api/auth/status`, verifies the application version and database isolation, then stops the test process.
 
 ---
 
-## 6. Когда и как выпускать релизы
+## 6. Release policy and procedure
 
-Полная процедура и действия при ошибке приведены в [правилах выпуска](docs/releases.md).
+See the [release guide](docs/releases.md) for the full procedure and recovery steps.
 
-- Выпускайте обновления по готовности. Риск потери файлов, сломанный запуск или блокировка переноса требуют срочного исправления после проверок. Совместимые исправления объединяйте в патч. Новые функции выпускайте минорной версией. Документация, тесты и внутренние правки без изменений для пользователя сами по себе релиза не требуют.
-- При запросе на выпуск доведите работу до опубликованного GitHub Release с проверенными файлами. Обычный коммит или пуш в `master` сам по себе выпуск не запускает.
-- До 1.0 применяйте схему `0.Y.Z`. Для исправлений увеличивайте `Z`, для новых функций и несовместимых изменений увеличивайте `Y` и сбрасывайте `Z`. Для несовместимости обязательно опишите переход. После 1.0 применяйте SemVer к публичным контрактам.
-- Синхронизируйте `pyproject.toml`, `src/lllarge/__init__.py` и `uv.lock`. Опишите пользовательские изменения и ограничения в `CHANGELOG.md` под заголовком `## [X.Y.Z] - YYYY-MM-DD`.
-- Выполните проверки из разделов 4 и 5, проверьте состав коммита. Запушьте `master` и дождитесь успешного CI именно на этом SHA. Создайте аннотированный тег `vX.Y.Z` на том же коммите и отправьте только этот тег.
-- Дождитесь `Release Windows Executable` и сверьте тег, `releases/latest`, два вложения и хеш опубликованного EXE. Ссылку на релиз и результат проверок сообщите владельцу. При сбое используйте процедуру восстановления. Никогда не перемещайте опубликованные теги и не подменяйте выпущенные файлы.
+### When to release
+
+- Ship updates when they are ready. If a defect risks file loss, prevents startup, or blocks transfers, release a fix as soon as it passes the required checks.
+- Group compatible fixes into a patch release. Use a minor release for new features. Documentation, tests, and internal changes alone do not require a release if users see no change in behavior.
+- When asked to publish a release, follow the process through publication on GitHub and verify the published files. A commit or push to `master` alone does not trigger a release.
+
+### How to release
+
+1. **Choose the version.** Before 1.0, use `0.Y.Z`. Increment `Z` for fixes. For new features or breaking changes, increment `Y` and reset `Z` to zero. Document migration steps for every breaking change. From 1.0 onward, apply Semantic Versioning (SemVer) to public contracts.
+2. **Update the version and changelog.** Keep `pyproject.toml`, `src/lllarge/__init__.py`, and `uv.lock` in sync. Document user-visible changes and limitations in `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD`.
+3. **Verify the commit.** Run the checks in sections 4 and 5 and review the contents of the commit. Push `master` and wait for CI to pass on that exact commit SHA.
+4. **Tag the verified commit.** Create an annotated `vX.Y.Z` tag on the same commit and push only that tag.
+5. **Verify the published release.** Wait for the `Release Windows Executable` workflow to finish. Verify the tag, `releases/latest`, both release assets, and the SHA-256 checksum of the published executable. Send the release link and verification results to the repository owner.
+
+If a step fails, follow the recovery procedure in the release guide. **Never move a published tag or replace a published release asset.**
