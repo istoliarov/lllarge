@@ -2,11 +2,11 @@
   <img src="assets/lllarge-icon.png" width="92" height="92" alt="lllarge">
 </p>
 
-<h1 align="center">lllarge</h1>
+<h1 align="center">lllarge · iCloud Photos transfer for Windows</h1>
 
 <p align="center">
-  <strong>Фото и видео между Windows и iCloud Photos без синхронизации папок</strong><br>
-  Copy photos and videos between Windows and iCloud Photos in either direction.
+  <strong>Загружайте фото и видео в iCloud с компьютера и скачивайте оригиналы на любой диск.</strong><br>
+  Upload folders to iCloud Photos or download originals in bulk without syncing your PC.
 </p>
 
 <p align="center">
@@ -19,32 +19,40 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/istoliarov/lllarge/releases/latest"><strong>Скачать для Windows · Download</strong></a>
-  &nbsp; · &nbsp; <a href="docs/guide/ru.md">Руководство</a>
-  &nbsp; · &nbsp; <a href="docs/guide/en.md">English guide</a>
+  <a href="https://github.com/istoliarov/lllarge/releases/latest"><strong>Скачать lllarge · Download for Windows x64</strong></a>
+  &nbsp; · &nbsp; <a href="https://istoliarov.github.io/lllarge/guide/ru/">Как пользоваться</a>
+  &nbsp; · &nbsp; <a href="https://istoliarov.github.io/lllarge/guide/en/">English guide</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">Что нового</a>
 </p>
 
 ---
 
-**Архив на 500 ГБ? Освобождать 500 ГБ на диске C не нужно.** Выберите папки на внешнем диске, проверьте, какие файлы уже есть в iCloud, и запустите копирование. lllarge читает оригиналы прямо с диска. Для обратной передачи выберите папку на компьютере.
+**lllarge** — бесплатная программа для массового переноса фото и видео между Windows и «Фото iCloud». Вы сами выбираете папки и направление копирования. Если потом удалить файл из исходной папки, это не удалит его копию в iCloud.
 
-| Загрузить в iCloud | Скачать на компьютер | Продолжить позже |
+| [Загрузить фото в iCloud с ПК](docs/guide/ru.md#upload) | [Скачать оригиналы из iCloud](docs/guide/ru.md#download) | [Продолжить передачу](docs/guide/ru.md#resume) |
 | --- | --- | --- |
-| Соберите файлы с разных дисков в одну задачу. До отправки проверьте объём и возможные дубли. | Выберите отдельные оригиналы или все результаты поиска. При обрыве возможна докачка. | Поставьте задачу на паузу или сверните приложение в трей. Очередь сохраняется на компьютере. |
+| Добавьте папки с нескольких дисков. Перед отправкой проверьте объём и возможные дубли. | Выберите отдельные фото и видео или все результаты поиска. Сохраните их сразу на внешний диск. | Поставьте задачу на паузу или сверните приложение в трей. Очередь сохраняется на компьютере. |
 
-**lllarge is free to use.** Upload from multiple drives without a second local copy of the archive. Download originals to a folder you choose, pause a task and resume it later. [Get started in English](docs/guide/en.md).
+**Using Windows with an external drive?** [Upload photos and videos to iCloud](docs/guide/en.md#upload) straight from the drive, or [download iCloud Photos to your PC](docs/guide/en.md#download). The free desktop app checks for duplicates and lets you [pause and resume transfers](docs/guide/en.md#resume). You don't need iCloud for Windows or a second copy of the library on C.
 
 > Независимое приложение для «Фото iCloud». Для работы не требуется «iCloud для Windows». Доступ к медиатеке зависит от веб-сервисов Apple. Перед большой передачей проверьте несколько фото и видео и сохраните резервную копию.
 
-## Быстрый старт в Windows
+## Как загрузить фото в iCloud с компьютера
 
 1. Откройте [последний выпуск](https://github.com/istoliarov/lllarge/releases/latest) и скачайте `lllarge-v<версия>-windows-x64.exe` из **Assets**. Можно установить приложение или запустить его без установки.
 2. Откройте **Аккаунт**, войдите с Apple ID и подтвердите вход. Сменить язык можно в **Настройки → Оформление → Язык** или **Settings → Appearance → Language**.
-3. Выберите **Новая задача → В iCloud → Добавить папку → Проверить → Загрузить**. Для обратного направления выберите **На компьютер → Обновить**, отметьте файлы и укажите папку.
+3. Выберите **Новая задача → В iCloud → Добавить папку → Проверить**. Посмотрите, сколько файлов будет пропущено, и нажмите **Загрузить**.
 4. Откройте **Задачи** для проверки прогресса. Крестик сворачивает окно в трей. Через меню значка можно полностью выйти из приложения.
 
-[Загрузка и дубли](docs/guide/ru.md#upload) · [Скачивание](docs/guide/ru.md#download) · [Пауза и продолжение](docs/guide/ru.md#resume) · [Ошибки и журнал](docs/guide/ru.md#help)
+## Как скачать фото и видео из iCloud на внешний диск
+
+После входа откройте **Новая задача → На компьютер → Обновить**. Отметьте нужные файлы, нажмите **Выбрать папку** и укажите папку на внешнем диске. Нажмите **Скачать**. Для всей выборки снимите отметки, проверьте фильтры и выберите **Скачать все…**.
+
+### Что делать, если на диске C мало места?
+
+Архив на 500 ГБ можно отправить прямо с внешнего диска без промежуточной копии на C. Для работы программы, базы задач и журнала понадобится немного свободного места. [Служебные данные тоже можно хранить на другом диске](docs/guide/ru.md#storage).
+
+[Проверка дублей](docs/guide/ru.md#upload) · [Пауза и продолжение](docs/guide/ru.md#resume) · [Ошибки и журнал](docs/guide/ru.md#help)
 
 ## Сравнение с конкурентами
 

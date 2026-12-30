@@ -1,5 +1,10 @@
-site_name: lllarge · iCloud Photos
-site_description: Руководство пользователя и документация lllarge · User guide for copying photos and videos between Windows and iCloud Photos.
+site_name: lllarge
+site_description: Перенос фото и видео между iCloud и Windows без синхронизации папок. Bulk uploads and downloads for iCloud Photos on Windows.
+exclude_docs: |
+  _config.yml
+  _layouts/
+  assets/guide.css
+  sitemap.xml
 repo_name: istoliarov/lllarge
 repo_url: https://github.com/istoliarov/lllarge
 edit_uri: edit/master/docs/

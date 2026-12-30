@@ -1,10 +1,17 @@
-# User guide
+---
+title: Upload and download iCloud Photos on Windows
+description: Upload photos and videos from a PC to iCloud Photos or download originals to an external drive with lllarge. Check for duplicates and resume paused transfers.
+lang: en
+permalink: /guide/en/
+---
+
+# How to transfer photos and videos between Windows and iCloud
 
 <div lang="en-US" markdown="1">
 
 [Русский](ru.md) · [Download for Windows x64](https://github.com/istoliarov/lllarge/releases/latest) · [Home](../index.md)
 
-lllarge copies photos and videos between your computer and iCloud Photos. Choose a direction and start a task. Later edits and deletions in the source folder do not automatically propagate to the cloud. The app works with your Photos library. It does not manage iCloud Drive.
+Use lllarge to [upload folders to iCloud Photos](#upload) or [download originals to your PC](#download). Each task runs when you start it. Later edits and deletions in the source folder do not automatically propagate to the cloud. The app works with your Photos library. It does not manage iCloud Drive.
 
 **For your first transfer**, try a few photos and a short video. Open the originals on another device when the transfer finishes. Keep an independent backup before transferring a large archive.
 
@@ -18,7 +25,9 @@ lllarge copies photos and videos between your computer and iCloud Photos. Choose
 4. Open **Account**. Enter your Apple ID and password. Clear **Remember me on this computer** on a shared PC. The app does not write your password to disk. When you choose to stay signed in, it saves your session for the next launch.
 5. Click **Sign in**. If Apple asks for verification, approve your sign-in on a trusted device, enter the six digits and click **Verify code**. If prompted, approve web access to iCloud on your Apple device.
 
-### Disk space and app data
+<a id="storage"></a>
+
+### Can I upload from an external drive if my C drive is nearly full?
 
 To upload from an external drive, select a folder on that drive. You do not need iCloud for Windows or space for a second copy of the entire archive on C. You still need some local space to run the app and store the task database and journal. Downloads require space on the destination drive.
 
@@ -32,7 +41,7 @@ Use the same path on later launches. A different path opens a separate queue. Ch
 
 <a id="upload"></a>
 
-## Upload folders to iCloud Photos
+## How to upload photos and videos to iCloud from a Windows PC
 
 1. Click **New task → To iCloud**. Choose **Add folder** or **Add files**. You can combine folders from several drives in a single task.
 2. Click **Check**. Review how many files the app plans to upload and skip. It checks for duplicates in the selection and, when enabled, against the iCloud catalog.
@@ -44,12 +53,14 @@ Use the same path on later launches. A different path opens a separate queue. Ch
 
 <a id="download"></a>
 
-## Download originals to your computer
+## How to download iCloud Photos to a PC or an external drive
 
 1. Click **New task → To computer** and choose **Refresh**.
 2. Select individual items. To download all matching results, clear the selection and review the filters.
 3. Click **Choose folder** and select the destination. An empty folder works well for a first test.
 4. Click **Download** or **Download all…**. For all results, check the count and confirm. Files in progress use the `*.lllarge.part` suffix in your destination until the size check passes. Leave partial files in place so downloads can resume where supported.
+
+**How do I download all my iCloud photos?** Refresh the library, clear the filters and deselect individual files. Click **Download all…** and check the item count before confirming. If a filter is active, the app downloads only the matching results.
 
 <a id="resume"></a>
 

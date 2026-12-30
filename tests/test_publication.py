@@ -35,12 +35,41 @@ def test_user_guides_match_navigation_and_ui(code, language):
     assert guide in (ROOT / "mkdocs.yml").read_text("utf-8")
     page = (ROOT / "docs" / guide).read_text("utf-8")
     index = (ROOT / "docs/index.md").read_text("utf-8")
-    for section in ("start", "upload", "download", "resume", "help"):
+    for section in ("start", "storage", "upload", "download", "resume", "help"):
         assert f'{guide}#{section}' in index
         assert f'id="{section}"' in page
     for key in ("settings", "new_task", "check", "to_icloud", "to_computer", "choose_folder",
                 "verify_by_content", "resume", "view_journal", "export_journal", "check_now"):
         assert catalog(language)["ui." + key] in page, key
+
+
+def test_public_guides_and_sitemap():
+    docs = ROOT / "docs"
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
+    site = project["urls"]["Documentation"]
+    assert site == "https://istoliarov.github.io/lllarge/"
+    readme = (ROOT / "README.md").read_text("utf-8")
+    locations = ElementTree.parse(docs / "sitemap.xml").findall(".//{*}loc")
+    expected = {site}
+    titles, descriptions = set(), set()
+    for path in ("index.md", "guide/en.md", "guide/ru.md"):
+        text = (docs / path).read_text("utf-8")
+        _, header, body = text.split("---\n", 2)
+        meta = dict(line.split(": ", 1) for line in header.splitlines())
+        assert "iCloud" in meta["title"] and "Windows" in meta["title"]
+        titles.add(meta["title"])
+        descriptions.add(meta["description"])
+        assert len(re.findall(r"^# ", body, re.MULTILINE)) == 1
+        if path.startswith("guide/"):
+            code = Path(path).stem
+            assert meta["lang"] == code and meta["permalink"] == f"/guide/{code}/"
+            url = site + meta["permalink"].lstrip("/")
+            assert url in readme
+            expected.add(url)
+            for anchor in re.findall(rf"(?:{re.escape(url)}|docs/{path})#([\w-]+)", readme):
+                assert f'id="{anchor}"' in body
+    assert len(titles) == len(descriptions) == 3
+    assert sorted(loc.text for loc in locations) == sorted(expected)
 
 
 def test_coverage_badge_follows_measured_value(tmp_path, monkeypatch):

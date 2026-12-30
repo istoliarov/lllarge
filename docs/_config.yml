@@ -1,0 +1,19 @@
+# GitHub Pages serves just the user guides. mkdocs.yml builds the full project docs.
+title: lllarge
+url: https://istoliarov.github.io
+baseurl: /lllarge
+repository: istoliarov/lllarge
+markdown: kramdown
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+exclude:
+  - adr
+  - architecture
+  - assets/ui-mockups.html
+  - grooming
+  - releases.md
+  - requirements
+  - research

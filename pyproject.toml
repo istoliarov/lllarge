@@ -5,7 +5,8 @@ build-backend = "hatchling.build"
 [project]
 name = "lllarge"
 version = "0.16.0"
-description = "Resilient cross-platform utility for bulk & single-file upload/download with iCloud Photos"
+description = "Bulk upload and download of iCloud Photos on Windows with duplicate detection and resumable transfers"
+keywords = ["icloud", "icloud-photos", "windows", "photo-transfer", "bulk-upload", "bulk-download"]
 readme = "README.md"
 authors = [{ name = "Igor Stolyarov" }]
 license = "LicenseRef-lllarge-Attribution"
@@ -24,7 +25,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/istoliarov/lllarge"
-Documentation = "https://github.com/istoliarov/lllarge/tree/master/docs/guide"
+Documentation = "https://istoliarov.github.io/lllarge/"
+Download = "https://github.com/istoliarov/lllarge/releases/latest"
 Issues = "https://github.com/istoliarov/lllarge/issues"
 Changelog = "https://github.com/istoliarov/lllarge/blob/master/CHANGELOG.md"
 

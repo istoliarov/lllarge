@@ -1,0 +1,69 @@
+<!doctype html>
+{% assign home = '/' | absolute_url %}
+{% assign canonical = page.url | absolute_url %}
+{% assign project = 'https://github.com/' | append: site.repository %}
+{% assign icon = '/assets/icon.png' | absolute_url %}
+<html lang="{{ page.lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | escape }} · {{ site.title }}</title>
+  <meta name="description" content="{{ page.description | escape }}">
+  <link rel="canonical" href="{{ canonical }}">
+  <link rel="sitemap" type="application/xml" href="{{ '/sitemap.xml' | absolute_url }}">
+  {% if page.url != '/' %}
+  <link rel="alternate" hreflang="en" href="{{ '/guide/en/' | absolute_url }}">
+  <link rel="alternate" hreflang="ru" href="{{ '/guide/ru/' | absolute_url }}">
+  <link rel="alternate" hreflang="x-default" href="{{ '/guide/en/' | absolute_url }}">
+  {% endif %}
+  <meta property="og:site_name" content="lllarge">
+  <meta property="og:type" content="{% if page.url == '/' %}website{% else %}article{% endif %}">
+  <meta property="og:locale" content="{% if page.lang == 'ru' %}ru_RU{% else %}en_US{% endif %}">
+  <meta property="og:url" content="{{ canonical }}">
+  <meta property="og:title" content="{{ page.title | escape }} · lllarge">
+  <meta property="og:description" content="{{ page.description | escape }}">
+  <meta property="og:image" content="{{ icon }}">
+  <meta property="og:image:alt" content="lllarge">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/png" href="{{ icon }}">
+  <link rel="stylesheet" href="{{ '/assets/guide.css' | relative_url }}">
+  {% if page.url == '/' %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "lllarge",
+    "url": {{ home | jsonify }},
+    "description": {{ page.description | jsonify }},
+    "image": {{ icon | jsonify }},
+    "author": {"@type": "Person", "name": "Igor Stolyarov"},
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Windows x64",
+    "inLanguage": ["en-US", "ru-RU"],
+    "sameAs": {{ project | jsonify }},
+    "downloadUrl": "{{ project }}/releases/latest",
+    "license": "{{ project }}/blob/master/LICENSE",
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+  }
+  </script>
+  {% endif %}
+</head>
+<body>
+  <header>
+    <nav>
+      <a href="{{ home }}" class="brand"><img src="{{ icon }}" width="36" height="36" alt="">lllarge</a>
+      <a href="{{ project }}">GitHub</a>
+      <a class="download" href="{{ project }}/releases/latest">{% if page.lang == 'ru' %}Скачать{% else %}Download{% endif %} · Windows</a>
+    </nav>
+  </header>
+  <main class="{% if page.url == '/' %}overview{% else %}guide{% endif %}">
+    {{ content }}
+  </main>
+  <footer>
+    <a href="{{ home }}">lllarge</a>
+    <a href="{{ '/guide/en/' | relative_url }}" lang="en">English</a>
+    <a href="{{ '/guide/ru/' | relative_url }}" lang="ru">Русский</a>
+    <a href="{{ project }}/issues">{% if page.lang == 'ru' %}Сообщить об ошибке{% else %}Report an issue{% endif %}</a>
+  </footer>
+</body>
+</html>
