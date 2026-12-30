@@ -77,7 +77,7 @@ def test_settings_and_logging_persistence(tmp_path: Path) -> None:
     with patch("lllarge.config.logging.getLogger", return_value=logger):
         log_file = configure_logging(paths)
     assert log_file.parent == paths.logs_dir
-    handler, = logger.handlers
+    (handler,) = logger.handlers
     assert isinstance(handler, RotatingFileHandler)
     try:
         assert handler.maxBytes == 5 * 1024 * 1024
@@ -88,7 +88,9 @@ def test_settings_and_logging_persistence(tmp_path: Path) -> None:
     finally:
         handler.close()
     assert set(paths.logs_dir.iterdir()) == {
-        log_file, paths.logs_dir / "lllarge.log.1", paths.logs_dir / "lllarge.log.2",
+        log_file,
+        paths.logs_dir / "lllarge.log.1",
+        paths.logs_dir / "lllarge.log.2",
     }
     for i, suffix in enumerate(("", ".1", ".2")):
         contents = (paths.logs_dir / f"lllarge.log{suffix}").read_text(encoding="utf-8")

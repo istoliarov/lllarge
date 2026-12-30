@@ -205,14 +205,19 @@ async def test_auto_round_trip(tmp_path: Path):
         # A renamed copy of every tenth original is already in the mock library.
         for i in range(0, 14000, 10):
             be.seed_remote_asset(
-                asset_id=f"cloud-{i}", filename=f"cloud{i:05d}.jpg",
+                asset_id=f"cloud-{i}",
+                filename=f"cloud{i:05d}.jpg",
                 payload=i.to_bytes(4, "little") * 256,
             )
         sources = [source, *extra]
         prepared = prepare_catalog(sources, settings)
         assert await refresh_catalog(db, be, "test", prepared[1]) == 1400
         upload, plan = run_upload_dry_run(
-            store=db, sources=sources, settings=settings, service="mock", prepared=prepared,
+            store=db,
+            sources=sources,
+            settings=settings,
+            service="mock",
+            prepared=prepared,
         )
         assert plan.discovered_files == 15400 and plan.in_batch_duplicate_files == 1400
         assert plan.remote_duplicate_count == 1400 and not be.hash_calls
@@ -228,10 +233,10 @@ async def test_auto_round_trip(tmp_path: Path):
         )
         await transfer(download, "download_asset")
         assert len(be.download_calls) == len(set(be.download_calls)) == 14000
-        assert {p.name.replace("cloud", "demo"): hashlib.sha256(p.read_bytes()).digest()
-                for p in target.iterdir()} == {
-            name: entry[0] for name, entry in expected.items()
-        }
+        assert {
+            p.name.replace("cloud", "demo"): hashlib.sha256(p.read_bytes()).digest()
+            for p in target.iterdir()
+        } == {name: entry[0] for name, entry in expected.items()}
         assert {
             p.name: (hashlib.sha256(p.read_bytes()).digest(), p.stat().st_mtime_ns)
             for p in source.iterdir()

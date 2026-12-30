@@ -67,7 +67,8 @@ async def test_paced_upload_stream_and_callbacks(tmp_path: Path, monkeypatch):
 
         backend = ICloudPhotosBackend(tmp_path / "session")
         backend._api = SimpleNamespace(
-            requires_2fa=False, is_trusted_session=True,
+            requires_2fa=False,
+            is_trusted_session=True,
             photos=SimpleNamespace(session=session, upload=upload),
         )
         monkeypatch.setattr(backend.bandwidth, "wait", reserved.append)
@@ -123,13 +124,16 @@ async def test_virtual_multi_gib_download(tmp_path: Path, monkeypatch):
         return Response()
 
     asset = SimpleNamespace(
-        id="virtual", size=total, filename="large.mov",
+        id="virtual",
+        size=total,
+        filename="large.mov",
         download_url=lambda version: "https://mock.icloud-content.com/data",
     )
     backend = ICloudPhotosBackend(tmp_path / "session")
     backend._api = SimpleNamespace(
-        requires_2fa=False, is_trusted_session=True,
-        photos=SimpleNamespace(session=SimpleNamespace(get=get), all=[asset])
+        requires_2fa=False,
+        is_trusted_session=True,
+        photos=SimpleNamespace(session=SimpleNamespace(get=get), all=[asset]),
     )
     monkeypatch.setattr(backend.bandwidth, "wait", charge)
     monkeypatch.setattr(

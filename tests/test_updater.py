@@ -44,9 +44,11 @@ async def test_updater_stops_before_plain_http_redirect(tmp_path) -> None:
         return httpx2.Response(302, headers={"Location": "http://assets.invalid/download"})
 
     updater = GitHubUpdater(
-        repo="example/app", updates_dir=tmp_path,
+        repo="example/app",
+        updates_dir=tmp_path,
         client_factory=lambda **kw: httpx2.AsyncClient(
-            transport=httpx2.MockTransport(redirect), **kw,
+            transport=httpx2.MockTransport(redirect),
+            **kw,
         ),
     )
     assert (await updater.check_for_updates()).state == "error"
@@ -56,7 +58,9 @@ async def test_updater_stops_before_plain_http_redirect(tmp_path) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("redirect", [False, True])
 async def test_check_and_download_verified_release_from_public_repo(
-    tmp_path, monkeypatch, redirect,
+    tmp_path,
+    monkeypatch,
+    redirect,
 ) -> None:
     monkeypatch.setenv("LLLARGE_GITHUB_TOKEN", "ignored-test-value")
     monkeypatch.setattr("subprocess.run", lambda *a, **kw: pytest.fail("Git credential access"))
@@ -69,7 +73,8 @@ async def test_check_and_download_verified_release_from_public_repo(
         seen_auth_headers.append((request.url.host, request.headers.get("authorization")))
         if redirect and request.url.host == "api.github.com" and "/assets/" in request.url.path:
             return httpx2.Response(
-                302, headers={"Location": f"https://assets.invalid{request.url.path}"},
+                302,
+                headers={"Location": f"https://assets.invalid{request.url.path}"},
             )
         if request.url.path.endswith("/releases/latest"):
             return httpx2.Response(
@@ -171,8 +176,11 @@ def test_helper_must_start_before_old_app_exits(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(windows_update, "HELPER_TIMEOUT", 0)
     with pytest.raises(PermanentAssetError):
         windows_update.schedule_update(
-            target=target, downloaded=downloaded, expected_sha=expected,
-            failure_marker=tmp_path / "failed", args=["--no-browser"],
+            target=target,
+            downloaded=downloaded,
+            expected_sha=expected,
+            failure_marker=tmp_path / "failed",
+            args=["--no-browser"],
         )
     if failure == "checksum":
         popen.assert_not_called()
@@ -236,17 +244,21 @@ async def test_download_rejects_corrupted_sha256(tmp_path: Path) -> None:
     assert not (tmp_path / "updates" / "lllarge-v0.9.0-windows-x64.exe").exists()
 
 
-@pytest.mark.parametrize(("status", "headers", "hint"), [
-    (404, {}, "публичный выпуск"),
-    (401, {}, "401"),
-    (403, {}, "403"),
-    (403, {"x-ratelimit-remaining": "0"}, "ограничил"),
-    (429, {}, "ограничил"),
-])
+@pytest.mark.parametrize(
+    ("status", "headers", "hint"),
+    [
+        (404, {}, "публичный выпуск"),
+        (401, {}, "401"),
+        (403, {}, "403"),
+        (403, {"x-ratelimit-remaining": "0"}, "ограничил"),
+        (429, {}, "ограничил"),
+    ],
+)
 async def test_public_release_errors(tmp_path, status, headers, hint):
     transport = httpx2.MockTransport(lambda req: httpx2.Response(status, headers=headers))
     updater = GitHubUpdater(
-        repo="example/app", updates_dir=tmp_path,
+        repo="example/app",
+        updates_dir=tmp_path,
         client_factory=lambda **kw: httpx2.AsyncClient(transport=transport, **kw),
     )
     info = await updater.check_for_updates()
@@ -275,9 +287,11 @@ async def test_no_install_without_matching_checksum(tmp_path: Path, problem: str
         return httpx2.Response(200, text="0" * 64 + "  other.exe")
 
     updater = GitHubUpdater(
-        repo="example/app", updates_dir=tmp_path,
+        repo="example/app",
+        updates_dir=tmp_path,
         client_factory=lambda **kw: httpx2.AsyncClient(
-            transport=httpx2.MockTransport(handle), **kw,
+            transport=httpx2.MockTransport(handle),
+            **kw,
         ),
     )
     with pytest.raises(PermanentAssetError):

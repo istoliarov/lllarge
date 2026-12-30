@@ -56,19 +56,22 @@ def _compile_test_app(exe: Path) -> None:
     source.write_text(_NEW_PROCESS, encoding="ascii")
     subprocess.run(
         [compiler, "/nologo", "/target:winexe", f"/out:{exe}", source],
-        cwd=exe.parent, check=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW,
+        cwd=exe.parent,
+        check=True,
+        timeout=30,
+        creationflags=subprocess.CREATE_NO_WINDOW,
         env={**os.environ, "TEMP": str(exe.parent), "TMP": str(exe.parent)},
     )
 
 
-def _apply(
-    target: Path, download: Path, marker: Path, args: list[str], *, tamper: bool
-) -> None:
+def _apply(target: Path, download: Path, marker: Path, args: list[str], *, tamper: bool) -> None:
     import _winapi
 
     with subprocess.Popen(
         [sys.executable, "-c", _OLD_PROCESS, target, download, marker, *args],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
         creationflags=subprocess.CREATE_NO_WINDOW,
     ) as app:
         helper_pid = int(app.stdout.readline())

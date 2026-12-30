@@ -46,16 +46,22 @@ class _Cloud:
         with self.lock:
             self.uploads.append((source.name, body))
             ready = time.monotonic() + VISIBLE_AFTER
-            self.records[master] = ready, {
-                "recordName": master,
-                "recordType": "CPLMaster",
-                "fields": {"resOriginalRes": {"type": "ASSETID", "value": {"size": len(body)}}},
-            }
-            self.records[asset] = ready, {
-                "recordName": asset,
-                "recordType": "CPLAsset",
-                "fields": {"masterRef": {"type": "REFERENCE", "value": {"recordName": master}}},
-            }
+            self.records[master] = (
+                ready,
+                {
+                    "recordName": master,
+                    "recordType": "CPLMaster",
+                    "fields": {"resOriginalRes": {"type": "ASSETID", "value": {"size": len(body)}}},
+                },
+            )
+            self.records[asset] = (
+                ready,
+                {
+                    "recordName": asset,
+                    "recordType": "CPLAsset",
+                    "fields": {"masterRef": {"type": "REFERENCE", "value": {"recordName": master}}},
+                },
+            )
         return UploadReceipt(master, asset)
 
     def lookup(self, *, record_names: list[str], **kwargs) -> list[dict]:
@@ -65,7 +71,8 @@ class _Cloud:
             self.lookup_sizes.append(len(record_names) // 2)
             now = time.monotonic()
             records = [
-                self.records[name][1] for name in reversed(record_names)
+                self.records[name][1]
+                for name in reversed(record_names)
                 if self.records[name][0] <= now
             ]
         return records
@@ -80,8 +87,9 @@ class _Cloud:
             if response:
                 pair = {record["recordName"]: record for record in response}
                 original = pair[receipt.master_id]["fields"]["resOriginalRes"]["value"]
-                return SimpleNamespace(id=pair[receipt.asset_id]["recordName"],
-                                       size=original["size"])
+                return SimpleNamespace(
+                    id=pair[receipt.asset_id]["recordName"], size=original["size"]
+                )
             time.sleep(delay)
             delay = min(delay * 2, confirmations.UPLOAD_HYDRATION_MAX_INTERVAL)
 

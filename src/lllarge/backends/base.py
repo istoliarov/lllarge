@@ -68,11 +68,18 @@ class RegisteredUploadBackend(Protocol):
     """Optional two-stage upload for backends that return stable record IDs."""
 
     async def register_upload(
-        self, source_path: Path, *, on_progress: ProgressCallback | None = None,
+        self,
+        source_path: Path,
+        *,
+        on_progress: ProgressCallback | None = None,
     ) -> UploadReceipt | UploadResult: ...
 
     async def confirm_upload(
-        self, receipt: UploadReceipt, expected_size: int, *, can_poll: Callable[[], bool],
+        self,
+        receipt: UploadReceipt,
+        expected_size: int,
+        *,
+        can_poll: Callable[[], bool],
     ) -> UploadResult: ...
 
 
@@ -81,12 +88,16 @@ class ManagedUploadBackend(RegisteredUploadBackend, Protocol):
     """An upload transport with per-stage controls shared across jobs."""
 
     def configure_requests(
-        self, remaining: Callable[[], float],
+        self,
+        remaining: Callable[[], float],
         observe: RequestObserver,
     ) -> None: ...
 
     async def register_upload(
-        self, source_path: Path, *, on_progress: ProgressCallback | None = None,
+        self,
+        source_path: Path,
+        *,
+        on_progress: ProgressCallback | None = None,
         can_send: Callable[[], bool] = lambda: True,
     ) -> UploadReceipt | UploadResult: ...
 
@@ -96,7 +107,12 @@ class RegistrationCheckBackend(Protocol):
     """Bounded read-only recovery. Never walk the full library or submit a file."""
 
     async def check_registration(
-        self, filename: str, size: int, sha256: str, *, can_poll: Callable[[], bool],
+        self,
+        filename: str,
+        size: int,
+        sha256: str,
+        *,
+        can_poll: Callable[[], bool],
     ) -> str | None: ...
 
 

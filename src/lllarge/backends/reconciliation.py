@@ -37,7 +37,9 @@ class UploadReconciliation:
     """One worker per backend, at most one batch scanning and one queued."""
 
     def __init__(
-        self, current: Callable[[], Any], photos: Callable[[Any], Any],
+        self,
+        current: Callable[[], Any],
+        photos: Callable[[Any], Any],
         hash_stream: Callable[[Any, str, int], str],
     ) -> None:
         self._current = current
@@ -61,7 +63,12 @@ class UploadReconciliation:
                 self._cursor = token
 
     def remember_hint(
-        self, client: Any, name: str, size: int, ids: UploadReceipt | None, checksum: str | None,
+        self,
+        client: Any,
+        name: str,
+        size: int,
+        ids: UploadReceipt | None,
+        checksum: str | None,
     ) -> bool:
         # A failed registration is never evidence of a successful upload. These
         # short-lived hints only change search order and cannot skip a byte check.
@@ -104,7 +111,12 @@ class UploadReconciliation:
             raise AuthExpiredError("iCloud session changed during verification", http_status=401)
 
     def check_registration(
-        self, client: Any, name: str, size: int, sha256: str, can_poll: Callable[[], bool],
+        self,
+        client: Any,
+        name: str,
+        size: int,
+        sha256: str,
+        can_poll: Callable[[], bool],
     ) -> str | None:
         """One pair lookup or one page of changes, then at most one original."""
         self._validate(client)
@@ -206,7 +218,10 @@ class UploadReconciliation:
                     request.future.set_result(answer)
 
     def _scan(
-        self, client: Any, keys: set[_Key], answers: dict[_Key, str | PermanentAssetError],
+        self,
+        client: Any,
+        keys: set[_Key],
+        answers: dict[_Key, str | PermanentAssetError],
     ) -> None:
         self._validate(client)
         remaining: dict[tuple[str, int], set[str]] = {}

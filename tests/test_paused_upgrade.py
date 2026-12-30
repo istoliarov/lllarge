@@ -56,19 +56,31 @@ async def test_paused_012_upload_resumes_only_missing_files(tmp_path: Path):
                 """INSERT INTO items (job_id, item_kind, primary_path, filename, total_size_bytes,
                                       sha256, status, upload_uncertain, remote_asset_id, updated_at)
                    VALUES (?, 'file', ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                (job_id, str(path), name, len(payload), hashlib.sha256(payload).hexdigest(),
-                 status, uncertain, remote),
+                (
+                    job_id,
+                    str(path),
+                    name,
+                    len(payload),
+                    hashlib.sha256(payload).hexdigest(),
+                    status,
+                    uncertain,
+                    remote,
+                ),
             )
             if remote or name == "accepted.mov":
                 backend.seed_remote_asset(
-                    asset_id=remote or "lost-reply", filename=name, payload=payload,
+                    asset_id=remote or "lost-reply",
+                    filename=name,
+                    payload=payload,
                 )
 
     with closing(StateStore(database)) as store:
         assert store.recover_interrupted_jobs() == 0
         assert store.get_job(job_id).completed_items == 1
         engine = TransferEngine(
-            store=store, backend=backend, settings=UserSettings(prevent_sleep=False),
+            store=store,
+            backend=backend,
+            settings=UserSettings(prevent_sleep=False),
             events=EventBus(),
         )
         try:

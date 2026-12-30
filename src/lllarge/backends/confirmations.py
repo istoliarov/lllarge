@@ -66,9 +66,14 @@ def _verify(entry: _Pending, records: dict[str, Any]) -> UploadResult | None:
             check_cloud_error(record)
     if not master or not asset or master.get("serverErrorCode") or asset.get("serverErrorCode"):
         return None
-    if (master.get("recordType") != "CPLMaster" or asset.get("recordType") != "CPLAsset"
-            or _value(master, "isDeleted") or _value(asset, "isDeleted")
-            or master.get("deleted") or asset.get("deleted")):
+    if (
+        master.get("recordType") != "CPLMaster"
+        or asset.get("recordType") != "CPLAsset"
+        or _value(master, "isDeleted")
+        or _value(asset, "isDeleted")
+        or master.get("deleted")
+        or asset.get("deleted")
+    ):
         raise unconfirmed()
     ref = _value(asset, "masterRef")
     token = _value(master, "resOriginalRes")
@@ -101,15 +106,26 @@ class UploadConfirmations:
             self._initial_delay = max(0.0, self._initial_delay - LOOKUP_WINDOW / 4)
 
     async def confirm(
-        self, client: Any, receipt: UploadReceipt, size: int, can_poll: Callable[[], bool],
+        self,
+        client: Any,
+        receipt: UploadReceipt,
+        size: int,
+        can_poll: Callable[[], bool],
     ) -> UploadResult:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[UploadResult] = loop.create_future()
-        self._pending.append(_Pending(
-            client, receipt, size, can_poll, future, loop.time() + UPLOAD_HYDRATION_TIMEOUT,
-            interval=UPLOAD_HYDRATION_INTERVAL,
-            due=loop.time() + min(self._initial_delay, UPLOAD_HYDRATION_TIMEOUT),
-        ))
+        self._pending.append(
+            _Pending(
+                client,
+                receipt,
+                size,
+                can_poll,
+                future,
+                loop.time() + UPLOAD_HYDRATION_TIMEOUT,
+                interval=UPLOAD_HYDRATION_INTERVAL,
+                due=loop.time() + min(self._initial_delay, UPLOAD_HYDRATION_TIMEOUT),
+            )
+        )
         if self._task is None:
             self._task = asyncio.create_task(self._drain())
         return await future
@@ -140,9 +156,9 @@ class UploadConfirmations:
             self._task = None
 
     async def _poll(self, batch: list[_Pending]) -> None:
-        names = list(dict.fromkeys(
-            name for e in batch for name in (e.receipt.master_id, e.receipt.asset_id)
-        ))
+        names = list(
+            dict.fromkeys(name for e in batch for name in (e.receipt.master_id, e.receipt.asset_id))
+        )
         try:
             records = await asyncio.to_thread(_lookup, batch[0].client, names)
         except Exception as exc:
@@ -167,9 +183,12 @@ class UploadConfirmations:
             if result is not None:
                 entry.future.set_result(result)
             elif now >= entry.deadline:
-                entry.future.set_exception(ConfirmationTimeout(
-                    "Upload confirmation timed out", code="UploadUnconfirmed",
-                ))
+                entry.future.set_exception(
+                    ConfirmationTimeout(
+                        "Upload confirmation timed out",
+                        code="UploadUnconfirmed",
+                    )
+                )
             else:
                 entry.due = min(now + entry.interval, entry.deadline)
                 entry.interval = min(entry.interval * 2, UPLOAD_HYDRATION_MAX_INTERVAL)

@@ -49,18 +49,33 @@ def test_tray_refresh_follows_the_settings_language():
 
 def test_progress_text_matches_the_task_card_without_paths():
     job = JobRecord(
-        id="j", direction="upload", service="mock", source_root="private", target_root="secret",
-        created_at="a", updated_at="b", status="running", completed_items=2534,
-        total_items=8897, skipped_items=10, queued_items=6353, queued_bytes=361420,
+        id="j",
+        direction="upload",
+        service="mock",
+        source_root="private",
+        target_root="secret",
+        created_at="a",
+        updated_at="b",
+        status="running",
+        completed_items=2534,
+        total_items=8897,
+        skipped_items=10,
+        queued_items=6353,
+        queued_bytes=361420,
     )
     rt = {"average_bps": 1, "transfers": [{"bytes_done": 100, "filename": "private"}]}
     tip, notice = _tray_text(job, rt)
     assert tip == "2534 из 8887 файлов · ≈ 100 ч 22 мин"
     assert "Загрузка" in notice and "private" not in notice
     with use_language("en-US"):
-        small_job = job.model_copy(update={
-            "total_items": 21, "skipped_items": 0, "completed_items": 1, "queued_items": 20,
-        })
+        small_job = job.model_copy(
+            update={
+                "total_items": 21,
+                "skipped_items": 0,
+                "completed_items": 1,
+                "queued_items": 20,
+            }
+        )
         tip, notice = _tray_text(small_job, rt)
         assert tip == "1 of 21 files · ≈ 100 h 22 min"
         assert "Upload" in notice and "private" not in notice
@@ -72,7 +87,8 @@ def test_progress_text_matches_the_task_card_without_paths():
     job.queued_bytes = 220
     assert _tray_text(job, rt)[0].endswith(" · ≈ 2 мин")
     for key, value, label in [
-        ("audit_phase", "final", "Сверка"), ("network_state", "offline", "Нет связи"),
+        ("audit_phase", "final", "Сверка"),
+        ("network_state", "offline", "Нет связи"),
         ("network_state", "server_wait", "Ждём iCloud"),
         ("network_state", "recovering", "Ждём iCloud"),
     ]:
@@ -80,8 +96,10 @@ def test_progress_text_matches_the_task_card_without_paths():
         assert tip.endswith(label) and "мин" not in tip
     assert "Проверка" in _tray_text(job, {"awaiting_confirmation": job.queued_items})[0]
     for status, label in [
-        ("paused", "Пауза"), ("paused_auth", "Нужен вход"),
-        ("completed", "Готово"), ("cancelled", "нет активных передач"),
+        ("paused", "Пауза"),
+        ("paused_auth", "Нужен вход"),
+        ("completed", "Готово"),
+        ("cancelled", "нет активных передач"),
     ]:
         job.status = status
         tip, notice = _tray_text(job, rt)
@@ -96,7 +114,8 @@ async def test_tray_updates_in_background_only_notifies_on_hide(store):
     tray.state.loop = asyncio.get_running_loop()
     tray.state.ctx.store = store
     tray.state.ctx.engine = SimpleNamespace(
-        get_runtime_stats=lambda _: {"average_bps": 1}, catalog_busy=lambda: False,
+        get_runtime_stats=lambda _: {"average_bps": 1},
+        catalog_busy=lambda: False,
     )
     tray.form.IsDisposed = False
     tray.form.BeginInvoke.side_effect = lambda fn: fn()
@@ -111,15 +130,19 @@ async def test_tray_updates_in_background_only_notifies_on_hide(store):
     await wait_for_update()
     assert "нет активных передач" in tray.icon.ShowBalloonTip.call_args.args[2]
     tray.show()
-    job = store.create_job(direction="upload", service="mock", source_root="p",
-                           target_root="t", status="running")
-    store.add_items_bulk([
-        {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 60}
-        for i in range(2)
-    ])
+    job = store.create_job(
+        direction="upload", service="mock", source_root="p", target_root="t", status="running"
+    )
+    store.add_items_bulk(
+        [
+            {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 60}
+            for i in range(2)
+        ]
+    )
     # A newer paused task must not obscure the active one.
-    store.create_job(direction="upload", service="mock", source_root="p",
-                     target_root="t", status="paused")
+    store.create_job(
+        direction="upload", service="mock", source_root="p", target_root="t", status="paused"
+    )
     tray.refresh()
     tray.closing(None, event)
     await wait_for_update()
@@ -150,7 +173,8 @@ async def test_exit_prompts_and_honors_both_answers():
     tray.form.IsDisposed = False
     tray.form.BeginInvoke.side_effect = lambda fn: fn()
     tray.forms.MessageBox.Show.side_effect = [
-        tray.forms.DialogResult.No, tray.forms.DialogResult.Yes,
+        tray.forms.DialogResult.No,
+        tray.forms.DialogResult.Yes,
     ]
     async with asyncio.timeout(3):
         tray.exit()

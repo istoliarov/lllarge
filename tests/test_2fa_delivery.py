@@ -106,9 +106,7 @@ async def test_restored_untrusted_session_cannot_prompt_or_verify(tmp_path):
 async def test_spent_challenge_or_failed_resend_never_reuses_verifier(tmp_path):
     backend, service = simulated_login(tmp_path, DEVICE)
     await backend.login(ACCOUNT, "synthetic")
-    service.validate_2fa_code = Mock(
-        side_effect=ChallengeExpiredError("private")
-    )
+    service.validate_2fa_code = Mock(side_effect=ChallengeExpiredError("private"))
     with pytest.raises(AuthExpiredError, match="Запросите новый"):
         await backend.submit_2fa_code("123456")
     assert (await backend.get_auth_state()).two_factor_delivery is None

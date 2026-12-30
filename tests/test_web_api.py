@@ -188,11 +188,13 @@ def test_repair_and_failed_installation_never_close_the_app(tmp_path, monkeypatc
     app, client, _ = _make_client(tmp_path, backend)
     ctx = app.state.ctx
     ctx.on_request_exit = Mock()
-    install = Mock(side_effect=[
-        installation.InstallationError("conflict"),
-        {"installed": False},
-        {"installed": True, "running_installed": True, "available": True},
-    ])
+    install = Mock(
+        side_effect=[
+            installation.InstallationError("conflict"),
+            {"installed": False},
+            {"installed": True, "running_installed": True, "available": True},
+        ]
+    )
     monkeypatch.setattr(installation, "install_for_current_user", install)
     with client:
         for expected in (409, 409, 200):
@@ -457,15 +459,25 @@ def test_close_only_finished_jobs_and_keep_other_transfers(tmp_path: Path):
         jobs = {}
         for status in ("scanning", "paused", "paused_auth", "running", "cancelled", "completed"):
             job = store.create_job(
-                direction="download", service="mock", source_root="mock",
-                target_root=str(tmp_path), status=status,
+                direction="download",
+                service="mock",
+                source_root="mock",
+                target_root=str(tmp_path),
+                status=status,
             )
             jobs[status] = job.id
             if status == "completed":
-                store.add_items_bulk([{
-                    "job_id": job.id, "primary_path": "demo.jpg", "filename": "demo.jpg",
-                    "total_size_bytes": 1, "status": "failed",
-                }])
+                store.add_items_bulk(
+                    [
+                        {
+                            "job_id": job.id,
+                            "primary_path": "demo.jpg",
+                            "filename": "demo.jpg",
+                            "total_size_bytes": 1,
+                            "status": "failed",
+                        }
+                    ]
+                )
             reply = client.post(f"/api/jobs/{job.id}/close")
             if status in ("cancelled", "completed"):
                 assert reply.is_success
@@ -489,7 +501,10 @@ def test_cannot_close_while_start_checks_the_account(tmp_path: Path, monkeypatch
         ctx = app.state.ctx
         monkeypatch.setattr(ctx.engine, "_validate_account", validate)
         job = ctx.store.create_job(
-            direction="upload", service="mock", source_root="demo", target_root="mock",
+            direction="upload",
+            service="mock",
+            source_root="demo",
+            target_root="mock",
             status="completed",
         )
         url = f"/api/jobs/{job.id}"
@@ -537,9 +552,15 @@ def test_partial_settings_keep_other_choices(tmp_path: Path):
         settings = "/api/settings"
         assert client.get(settings, headers=headers).json()["check_remote"] is True
         original = client.put(
-            settings, headers=headers, json={
-                "check_remote": False, "speed_limit_mbps": 2.5, "concurrency": 2,
-                "remember_login": False, "show_install_offer": False, "ui_scale": 130,
+            settings,
+            headers=headers,
+            json={
+                "check_remote": False,
+                "speed_limit_mbps": 2.5,
+                "concurrency": 2,
+                "remember_login": False,
+                "show_install_offer": False,
+                "ui_scale": 130,
             },
         ).json()
         changed = client.put(settings, headers=headers, json={"theme": "dark"}).json()
@@ -614,9 +635,14 @@ def test_explicit_content_verification_uses_only_candidates_and_invalidates_cach
         client.headers.update({"X-LLLarge-Token": "test-secret-token"})
 
         def plan(deep=False):
-            result = client.post("/api/jobs/dry-run/upload", json={
-                "paths": [str(source)], "preview": True, "verify_content": deep,
-            })
+            result = client.post(
+                "/api/jobs/dry-run/upload",
+                json={
+                    "paths": [str(source)],
+                    "preview": True,
+                    "verify_content": deep,
+                },
+            )
             assert result.is_success
             return result.json()
 
@@ -808,7 +834,8 @@ def test_account_change_does_not_resume_or_deduplicate_another_users_jobs(tmp_pa
         store.update_job_status(first, "paused_auth")
         assert client.post(url, headers=hdr, json=plan).json()["local_db_duplicate_count"] == 1
         login = client.post(
-            "/api/auth/login", headers=hdr,
+            "/api/auth/login",
+            headers=hdr,
             json={"apple_id": "different@example.invalid", "password": "mock"},
         )
         assert login.status_code == 200
@@ -818,9 +845,7 @@ def test_account_change_does_not_resume_or_deduplicate_another_users_jobs(tmp_pa
 
 
 def test_upload_requires_login_and_rechecks_quota(tmp_path: Path):
-    backend = MockFaultInjectionBackend(
-        authenticated=True, quota_total=20, quota_used=15
-    )
+    backend = MockFaultInjectionBackend(authenticated=True, quota_total=20, quota_used=15)
     _, client, _ = _make_client(tmp_path, backend)
     headers = {"X-LLLarge-Token": "test-secret-token"}
     source = tmp_path / "synthetic.jpg"
@@ -833,6 +858,9 @@ def test_upload_requires_login_and_rechecks_quota(tmp_path: Path):
         assert start.status_code == 409 and not backend.upload_calls
         client.post("/api/auth/logout", headers=headers)
         assert client.post(plan, headers=headers, json={"paths": [str(source)]}).status_code == 401
-        assert client.post(
-            "/api/jobs/dry-run/download", headers=headers, json={"target_dir": str(tmp_path)}
-        ).status_code == 401
+        assert (
+            client.post(
+                "/api/jobs/dry-run/download", headers=headers, json={"target_dir": str(tmp_path)}
+            ).status_code
+            == 401
+        )

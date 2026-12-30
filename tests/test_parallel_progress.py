@@ -88,7 +88,10 @@ async def test_paused_outage_timer_survives_restart(tmp_path):
     reopened = StateStore(tmp_path / "mock.sqlite")
     try:
         fresh = TransferEngine(
-            store=reopened, backend=backend, settings=settings, events=EventBus(),
+            store=reopened,
+            backend=backend,
+            settings=settings,
+            events=EventBus(),
         )
         await fresh.start_job(job.id)
         stats = fresh.get_runtime_stats(job.id)
@@ -125,8 +128,9 @@ async def test_parallel_sse_files_have_distinct_ids_and_drain(tmp_path, store):
         return await send(path, on_progress=on_progress)
 
     backend.upload_file = blocked
-    engine = TransferEngine(store=store, backend=backend, settings=settings,
-                            events=EventBus(observer=observe))
+    engine = TransferEngine(
+        store=store, backend=backend, settings=settings, events=EventBus(observer=observe)
+    )
     await engine.start_job(job.id)
     try:
         async with asyncio.timeout(6):
@@ -157,8 +161,9 @@ async def test_service_pause_then_single_probe_across_jobs(store, tmp_path, conc
     backend = MockFaultInjectionBackend()
     send = backend.upload_file
     settings = UserSettings(concurrency=concurrency, prevent_sleep=False)
-    engine = TransferEngine(store=store, backend=backend, settings=settings,
-                            events=EventBus(), base_backoff_sec=0.005)
+    engine = TransferEngine(
+        store=store, backend=backend, settings=settings, events=EventBus(), base_backoff_sec=0.005
+    )
     jobs = []
     for group, count in (("first", 1), ("second", 4)):
         folder = tmp_path / group
@@ -209,8 +214,9 @@ async def test_service_pause_then_single_probe_across_jobs(store, tmp_path, conc
 async def test_repeated_outages_back_off_across_different_files(tmp_path, store, monkeypatch):
     backend = MockFaultInjectionBackend()
     settings = UserSettings(concurrency=1, prevent_sleep=False)
-    engine = TransferEngine(store=store, backend=backend, settings=settings,
-                            events=EventBus(), base_backoff_sec=0.01)
+    engine = TransferEngine(
+        store=store, backend=backend, settings=settings, events=EventBus(), base_backoff_sec=0.01
+    )
     send = backend.upload_file
     delays = []
     attempts = []

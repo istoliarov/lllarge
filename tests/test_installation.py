@@ -50,7 +50,10 @@ def test_source_launch_does_not_touch_known_folders(monkeypatch):
     monkeypatch.delattr(setup.sys, "frozen", raising=False)
     monkeypatch.setattr(setup, "_target", Mock(side_effect=AssertionError))
     assert setup.install_status() == {
-        "available": False, "installed": False, "running_installed": False, "path": None,
+        "available": False,
+        "installed": False,
+        "running_installed": False,
+        "path": None,
     }
     with pytest.raises(setup.InstallationError):
         setup.install_for_current_user()
@@ -61,7 +64,10 @@ def test_install_copy_and_repair_shortcuts_after_update(folders, monkeypatch):
     assert setup.install_status()["available"]
     assert not target.parent.exists() and not desktop.parent.exists()
     assert setup.install_for_current_user() == {
-        "available": True, "installed": True, "running_installed": False, "path": str(target),
+        "available": True,
+        "installed": True,
+        "running_installed": False,
+        "path": str(target),
     }
     assert portable.read_bytes() == target.read_bytes() == b"synthetic portable exe"
     for link in (desktop, menu):

@@ -42,8 +42,12 @@ class AdaptiveLimit:
     """Compare aggregate bytes per second before and after a one-slot probe."""
 
     def __init__(
-        self, now: float, on_decrease: Callable[[str, int, int, int | None], None] | None = None,
-        *, cautious_until: float = 0.0, hold_until: float = 0.0,
+        self,
+        now: float,
+        on_decrease: Callable[[str, int, int, int | None], None] | None = None,
+        *,
+        cautious_until: float = 0.0,
+        hold_until: float = 0.0,
         probes: UploadProbeBackend | None = None,
     ):
         self.limit = MIN_PARALLEL
@@ -102,7 +106,8 @@ class AdaptiveLimit:
         if now - since < TRIAL_SECONDS:
             return
         if self._probes and not self._probes.begin_upload_probe(
-            since, third=self.limit == MIN_PARALLEL,
+            since,
+            third=self.limit == MIN_PARALLEL,
         ):
             return
         self._trial_rate = self._window_rate(now)
@@ -134,8 +139,13 @@ class AdaptiveLimit:
                 self._on_decrease(reason, previous, limit, http)
 
     def reduce(
-        self, now: float, *, cooldown: float = 10.0, throttled: bool = False,
-        http: int | None = None, new_outage: bool = True,
+        self,
+        now: float,
+        *,
+        cooldown: float = 10.0,
+        throttled: bool = False,
+        http: int | None = None,
+        new_outage: bool = True,
     ) -> None:
         # Only an explicit transport failure may go below the healthy floor.
         previous = self.limit
@@ -175,8 +185,12 @@ class AdaptiveLimit:
             if third and now < self._cost_until:
                 # Amortize the last failed third slot's recovery over one hold period.
                 rate *= HOLD_SECONDS / (HOLD_SECONDS + self._recovery_cost)
-            if (capped or not self._trial_fresh or sum(n for _, _, n in self._recent) < 3
-                    or rate < self._trial_rate * GROWTH_FACTOR):
+            if (
+                capped
+                or not self._trial_fresh
+                or sum(n for _, _, n in self._recent) < 3
+                or rate < self._trial_rate * GROWTH_FACTOR
+            ):
                 self._lower(self.limit - 1, "trial")
                 self._probe_after = now + RECOVERY_STEP
             elif third:
@@ -203,15 +217,22 @@ class AdaptiveLimit:
                 return True
             if not recovering:
                 return False
-        if (sum(n for _, _, n in samples) >= MIN_SUCCESSES
-                and len(rates) >= 3 and self._recent[-1][2]):
+        if (
+            sum(n for _, _, n in samples) >= MIN_SUCCESSES
+            and len(rates) >= 3
+            and self._recent[-1][2]
+        ):
             self._begin_trial(now)
             return True
         # Real uploads must pass the stability check even on a rising trend.
         return recovering or self._probes is not None
 
     def sample(
-        self, now: float, speed_mib: float | None = None, *, upload: bool = True,
+        self,
+        now: float,
+        speed_mib: float | None = None,
+        *,
+        upload: bool = True,
     ) -> None:
         # Restoring the floor isn't a throughput probe. Even a capped connection
         # must be able to leave single-transfer recovery.
@@ -281,8 +302,7 @@ class AdaptiveLimit:
         self._weak_window = False
         self._baseline = 0.0
         previous, self.rate = self.rate, rate
-        if (capped or now < self.hold_until or now < self._probe_after
-                or now < self.cautious_until):
+        if capped or now < self.hold_until or now < self._probe_after or now < self.cautious_until:
             self._growth_windows = 0
             return
         if previous and rate >= previous * GROWTH_FACTOR:

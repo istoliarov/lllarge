@@ -66,10 +66,13 @@ class IpdSession(requests.Session):
                 cookie = requests.cookies.create_cookie(**entry)
                 if cookie.domain and not cookie.is_expired():
                     self.cookies.set_cookie(cookie)
-            self.data.update({
-                key: value for key, value in saved["data"].items()
-                if key in _SESSION_FIELDS and isinstance(value, str)
-            })
+            self.data.update(
+                {
+                    key: value
+                    for key, value in saved["data"].items()
+                    if key in _SESSION_FIELDS and isinstance(value, str)
+                }
+            )
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             self.cookies.clear()
 
@@ -77,9 +80,17 @@ class IpdSession(requests.Session):
         directory = self.session_path.parent
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         cookies = [
-            dict(name=c.name, value=c.value, domain=c.domain, path=c.path, secure=c.secure,
-                 expires=c.expires, discard=c.discard)
-            for c in self.cookies if c.domain and not c.is_expired()
+            dict(
+                name=c.name,
+                value=c.value,
+                domain=c.domain,
+                path=c.path,
+                secure=c.secure,
+                expires=c.expires,
+                discard=c.discard,
+            )
+            for c in self.cookies
+            if c.domain and not c.is_expired()
         ]
         data = {key: value for key, value in self.data.items() if key in _SESSION_FIELDS}
         fd, name = tempfile.mkstemp(dir=directory)
@@ -138,8 +149,13 @@ class IpdService:
     """Use icloudpd's sign-in protocol without CLI, keychain or request logging."""
 
     def __init__(
-        self, account: str, password: str | None = None, *, cookie_directory: str,
-        authenticate: bool = True, pause_2fa: bool = False,
+        self,
+        account: str,
+        password: str | None = None,
+        *,
+        cookie_directory: str,
+        authenticate: bool = True,
+        pause_2fa: bool = False,
     ):
         self.session = IpdSession(account, cookie_directory)
         # The SDK constructor reads its own legacy per-account cookie files.
@@ -147,7 +163,10 @@ class IpdService:
         Path(cookie_directory).mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=cookie_directory) as empty:
             client = _AccountClient(
-                "com", "unused", lambda: None, cookie_directory=empty,
+                "com",
+                "unused",
+                lambda: None,
+                cookie_directory=empty,
                 client_id=self.session.data.get("client_id") or f"auth-{uuid4()}",
             )
         # Keep the account out of SDK-generated paths and diagnostic messages.
@@ -220,9 +239,10 @@ class IpdService:
 
     def _options(self, *, as_json: bool = False) -> dict[str, Any]:
         response = self.session.get(
-            _LOGIN, headers=self._client._get_auth_headers(
+            _LOGIN,
+            headers=self._client._get_auth_headers(
                 {"Accept": "application/json" if as_json else "text/html"}
-            )
+            ),
         )
         if response.status_code not in (200, 409):
             raise _denied()
@@ -279,7 +299,8 @@ class IpdService:
         if number is None:
             return False
         response = self.session.put(
-            f"{_LOGIN}/verify/phone", headers=self._client._get_auth_headers(),
+            f"{_LOGIN}/verify/phone",
+            headers=self._client._get_auth_headers(),
             json={"phoneNumber": {"id": number}, "mode": "sms"},
         )
         if not response.ok or _json(response).get("hasError"):
@@ -302,17 +323,24 @@ class IpdService:
             route = "phone"
             data.update(phoneNumber={"id": self._phone_id}, mode="sms")
         response = self.session.post(
-            f"{_LOGIN}/verify/{route}/securitycode", json=data,
+            f"{_LOGIN}/verify/{route}/securitycode",
+            json=data,
             headers=self._client._get_auth_headers({"Accept": "application/json"}),
         )
         body = _json(response)
         security = body.get("securityCode") or {}
-        if (response.status_code in (404, 410) or security.get("securityCodeLocked")
-                or security.get("tooManyCodesValidated")):
+        if (
+            response.status_code in (404, 410)
+            or security.get("securityCodeLocked")
+            or security.get("tooManyCodesValidated")
+        ):
             self.use_existing_trusted_device_code()
             raise ChallengeExpiredError(tr("msg.request_code"))
-        if (response.status_code not in (200, 204, 409, 412) or body.get("hasError")
-                or body.get("serviceErrors")):
+        if (
+            response.status_code not in (200, 204, 409, 412)
+            or body.get("hasError")
+            or body.get("serviceErrors")
+        ):
             return False
         if not self._client._sms_code_is_valid(response):
             return False
@@ -333,7 +361,8 @@ class IpdService:
         try:
             if self.params.get("dsid"):
                 self.session.post(
-                    _SETUP + "logout", params=self.params,
+                    _SETUP + "logout",
+                    params=self.params,
                     data=json.dumps({"trustBrowser": False, "allBrowsers": False}),
                     headers={"Content-Type": "text/plain;charset=UTF-8"},
                 )
@@ -361,7 +390,8 @@ class IpdService:
                 raise ValueError("Invalid iCloud storage usage")
             quota = data.get("quotaStatus") or {}
             usage = SimpleNamespace(
-                used_storage_in_bytes=used, total_storage_in_bytes=total,
+                used_storage_in_bytes=used,
+                total_storage_in_bytes=total,
                 available_storage_in_bytes=max(0, total - used),
                 quota_over=quota.get("overQuota", used >= total),
                 quota_almost_full=quota.get("almost-full", False),
@@ -375,14 +405,22 @@ class IpdService:
         workflow = {"workflowUuid": str(uuid4()).upper()}
 
         def call(name: str, **extra: Any) -> dict[str, Any]:
-            return _json(self.session.post(
-                _SETUP + name, params=self.params, data=json.dumps({**workflow, **extra}),
-                headers={"Content-Type": "text/plain;charset=UTF-8"},
-            ))
+            return _json(
+                self.session.post(
+                    _SETUP + name,
+                    params=self.params,
+                    data=json.dumps({**workflow, **extra}),
+                    headers={"Content-Type": "text/plain;charset=UTF-8"},
+                )
+            )
 
         state = call("requestWebAccessState")
-        if (not state or state.get("isWebAccessAllowed") is False
-                or state.get("error") or state.get("hasError")):
+        if (
+            not state
+            or state.get("isWebAccessAllowed") is False
+            or state.get("error")
+            or state.get("hasError")
+        ):
             raise _denied(tr("msg.allow_web"))
         if not state.get("isICDRSDisabled") and state.get("isDeviceConsentedForPCS") is not False:
             return
@@ -399,7 +437,9 @@ class IpdService:
             if attempt:
                 time.sleep(3)
             result = call(
-                "requestPCS", appName="photos", isFinalAttempt=attempt == 10,
+                "requestPCS",
+                appName="photos",
+                isFinalAttempt=attempt == 10,
                 derivedFromUserAction=attempt == 0,
             )
             if result.get("status") == "success":

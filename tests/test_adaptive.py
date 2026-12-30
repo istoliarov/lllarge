@@ -24,22 +24,39 @@ def control(monkeypatch):
 def test_growth_plateau_and_reprobe(control):
     assert control.limit == 2
     for t, volume, expected in [
-        (3, 30, 2), (9, 60, 2), (10, 10, 2), (20, 130, 2), (30, 150, 3),
-        (40, 152, 3), (50, 150, 2), (60, 180, 2), (70, 200, 2), (80, 240, 2), (90, 280, 3),
+        (3, 30, 2),
+        (9, 60, 2),
+        (10, 10, 2),
+        (20, 130, 2),
+        (30, 150, 3),
+        (40, 152, 3),
+        (50, 150, 2),
+        (60, 180, 2),
+        (70, 200, 2),
+        (80, 240, 2),
+        (90, 280, 3),
     ]:
         control.confirmed(volume)
         control.sample(t)
         assert control.limit == expected
     for i in range(1, 8):
         control.confirmed(280 * 2**i)
-        control.sample(90 + 10*i)
+        control.sample(90 + 10 * i)
     assert control.limit == adaptive.MAX_PARALLEL
 
 
 def test_single_weak_window_does_not_cancel_probe_or_lower_limit(control):
     for t, volume, expected in [
-        (10, 100, 2), (20, 120, 2), (30, 160, 3), (40, 50, 3), (50, 200, 3),
-        (60, 250, 4), (70, 100, 4), (80, 300, 4), (90, 120, 4), (100, 125, 3),
+        (10, 100, 2),
+        (20, 120, 2),
+        (30, 160, 3),
+        (40, 50, 3),
+        (50, 200, 3),
+        (60, 250, 4),
+        (70, 100, 4),
+        (80, 300, 4),
+        (90, 120, 4),
+        (100, 125, 3),
     ]:
         control.confirmed(volume)
         control.sample(t)
@@ -158,7 +175,9 @@ def test_raw_bytes_and_one_confirmation_spike_cannot_raise_limit(control):
 def test_503_during_first_probe_survives_mode_switch_and_restart(store):
     def build():
         return TransferEngine(
-            store=store, backend=MockFaultInjectionBackend(), settings=UserSettings(),
+            store=store,
+            backend=MockFaultInjectionBackend(),
+            settings=UserSettings(),
             events=EventBus(),
         )
 
@@ -174,7 +193,9 @@ def test_503_during_first_probe_survives_mode_switch_and_restart(store):
 
 def test_overlapping_503_do_not_start_second_hold(store):
     engine = TransferEngine(
-        store=store, backend=MockFaultInjectionBackend(), settings=UserSettings(),
+        store=store,
+        backend=MockFaultInjectionBackend(),
+        settings=UserSettings(),
         events=EventBus(),
     )
     for _ in range(2):
@@ -186,8 +207,11 @@ def test_503_post_deadline_probe_is_required_but_needs_no_extra_timer(store, mon
     now = 1000.0
     monkeypatch.setattr(time, "monotonic", lambda: now)
     engine = TransferEngine(
-        store=store, backend=MockFaultInjectionBackend(), settings=UserSettings(),
-        events=EventBus(), base_backoff_sec=0,
+        store=store,
+        backend=MockFaultInjectionBackend(),
+        settings=UserSettings(),
+        events=EventBus(),
+        base_backoff_sec=0,
     )
     engine.defer_requests(ServiceUnavailableError("test", retry_after=20))
     assert engine.service_wait() == 20
@@ -212,7 +236,10 @@ def test_reduction_journal_reasons_and_no_duplicates(app_paths, store, monkeypat
     journal = Journal(app_paths, store, demo=True, recovered=0)
     bus = EventBus(observer=journal.observe)
     engine = TransferEngine(
-        store=store, backend=MockFaultInjectionBackend(), settings=UserSettings(), events=bus,
+        store=store,
+        backend=MockFaultInjectionBackend(),
+        settings=UserSettings(),
+        events=bus,
     )
     control = engine._adaptive
     monkeypatch.setattr(adaptive, "memory_pressure", lambda: False)
@@ -233,9 +260,19 @@ def test_reduction_journal_reasons_and_no_duplicates(app_paths, store, monkeypat
     rows = [r for r in reloaded.snapshot()["items"] if r["category"] == "Авто"]
     assert len(rows) == 6
     assert "Код 503" in rows[0]["detail"] and "Код 429" in rows[1]["detail"]
-    for row, reason, limits in zip(rows, [
-        "недоступен", "частоту", "сети", "памяти", "30%", "8%",
-    ], ["2 → 1", "2 → 1", "2 → 1", "3 → 2", "3 → 2", "4 → 3"], strict=True):
+    for row, reason, limits in zip(
+        rows,
+        [
+            "недоступен",
+            "частоту",
+            "сети",
+            "памяти",
+            "30%",
+            "8%",
+        ],
+        ["2 → 1", "2 → 1", "2 → 1", "3 → 2", "3 → 2", "4 → 3"],
+        strict=True,
+    ):
         assert reason in row["message"] and limits in row["detail"]
     assert "private" not in (app_paths.logs_dir / "journal-demo.jsonl").read_text()
 
@@ -245,7 +282,10 @@ async def test_engine_finishes_registration_before_starting_new_file(tmp_path, s
     settings = UserSettings(concurrency=1, prevent_sleep=False)
     journal = Journal(app_paths, store, demo=True, recovered=0)
     engine = TransferEngine(
-        store=store, backend=backend, settings=settings, events=EventBus(observer=journal.observe),
+        store=store,
+        backend=backend,
+        settings=settings,
+        events=EventBus(observer=journal.observe),
         base_backoff_sec=0,
     )
     paths = [tmp_path / f"{n}.jpg" for n in range(4)]
@@ -269,7 +309,7 @@ async def test_engine_finishes_registration_before_starting_new_file(tmp_path, s
     await engine.wait_job(job.id, timeout=3)
     assert calls[0] == calls[1] and len(calls) == 5
     assert store.get_job(job.id).completed_items == 4
-    stats, = journal.snapshot()["upload_limits"]
+    (stats,) = journal.snapshot()["upload_limits"]
     assert stats["mode"] == "manual" and stats["limit"] == 1
     assert stats["confirmed_items"] == stats["confirmed_bytes"] == 4
     assert stats["active_ms"] >= 75
@@ -296,9 +336,7 @@ async def test_global_auto_budget_and_live_manual_change(tmp_path, store):
         root.mkdir()
         for i in range(5):
             (root / f"{i}.jpg").write_bytes(bytes([i]))
-        job, _ = run_upload_dry_run(
-            store=store, sources=[root], service="mock", settings=settings
-        )
+        job, _ = run_upload_dry_run(store=store, sources=[root], service="mock", settings=settings)
         jobs.append(job.id)
         await engine.start_job(job.id)
     try:

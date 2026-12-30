@@ -16,8 +16,14 @@ _ZONE = {"zoneName": "PrimarySync", "zoneType": "REGULAR_CUSTOM_ZONE"}
 _COUNT_INDEX = "CPLAssetByAssetDateWithoutHiddenOrDeleted"
 _LIST_INDEX = "CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted"
 _KEYS = [
-    "masterRef", "isDeleted", "filenameEnc", "assetDate", "itemType",
-    "resOriginalRes", "resOriginalFileType", "resOriginalVidComplRes",
+    "masterRef",
+    "isDeleted",
+    "filenameEnc",
+    "assetDate",
+    "itemType",
+    "resOriginalRes",
+    "resOriginalFileType",
+    "resOriginalVidComplRes",
     "resOriginalVidComplFileType",
 ]
 _LIMIT = 200
@@ -150,17 +156,24 @@ class PhotosCatalog:
         raise _incomplete()
 
     def _change_page(self, token: str) -> tuple[dict, str]:
-        response = self.cloudkit("/changes/zone", {
-            "zones": [{"zoneID": _ZONE, "syncToken": _text(token), "reverse": False}],
-            "resultsLimit": 32,
-        })
+        response = self.cloudkit(
+            "/changes/zone",
+            {
+                "zones": [{"zoneID": _ZONE, "syncToken": _text(token), "reverse": False}],
+                "resultsLimit": 32,
+            },
+        )
         zones = _entries(response, "zones")
         if len(zones) != 1:
             raise _incomplete()
         zone = _checked(zones[0])
         identity = zone.get("zoneID")
-        if (not isinstance(identity, dict) or identity.get("zoneName") != _ZONE["zoneName"]
-                or zone.get("deleted") or zone.get("moreComing") not in (True, False, None)):
+        if (
+            not isinstance(identity, dict)
+            or identity.get("zoneName") != _ZONE["zoneName"]
+            or zone.get("deleted")
+            or zone.get("moreComing") not in (True, False, None)
+        ):
             raise _incomplete()
         return zone, _text(zone.get("syncToken"))
 
@@ -184,14 +197,23 @@ class PhotosCatalog:
             seen.add(token)
 
     def recovery_candidates(
-        self, ids: dict[str, str], cursor: str | None, checksums: set[str],
+        self,
+        ids: dict[str, str],
+        cursor: str | None,
+        checksums: set[str],
     ) -> Iterator[Photo]:
         """Bounded hints from a registration error, then at most one change page."""
         if ids:
-            response = self.cloudkit("/records/lookup", {
-                "zoneID": _ZONE, "desiredKeys": _KEYS,
-                "records": [{"recordName": key} for key in dict.fromkeys([*ids, *ids.values()])],
-            })
+            response = self.cloudkit(
+                "/records/lookup",
+                {
+                    "zoneID": _ZONE,
+                    "desiredKeys": _KEYS,
+                    "records": [
+                        {"recordName": key} for key in dict.fromkeys([*ids, *ids.values()])
+                    ],
+                },
+            )
             yield from _candidates(_entries(response), ids, set())
         if checksums and cursor:
             try:
@@ -203,7 +225,9 @@ class PhotosCatalog:
 
 
 def _candidates(
-    records: list[dict], ids: dict[str, str], checksums: set[str],
+    records: list[dict],
+    ids: dict[str, str],
+    checksums: set[str],
 ) -> Iterator[Photo]:
     by_id: dict[str, dict] = {}
     for record in records:
@@ -242,18 +266,26 @@ class _Album:
 
     def __len__(self) -> int:
         if self._count is None:
-            response = self.api.cloudkit("/internal/records/query/batch", {"batch": [{
-                "zoneID": _ZONE,
-                "zoneWide": True,
-                "resultsLimit": 1,
-                "query": {
-                    "recordType": "HyperionIndexCountLookup",
-                    "filterBy": {
-                        "fieldName": "indexCountID", "comparator": "IN",
-                        "fieldValue": {"type": "STRING_LIST", "value": [_COUNT_INDEX]},
-                    },
+            response = self.api.cloudkit(
+                "/internal/records/query/batch",
+                {
+                    "batch": [
+                        {
+                            "zoneID": _ZONE,
+                            "zoneWide": True,
+                            "resultsLimit": 1,
+                            "query": {
+                                "recordType": "HyperionIndexCountLookup",
+                                "filterBy": {
+                                    "fieldName": "indexCountID",
+                                    "comparator": "IN",
+                                    "fieldValue": {"type": "STRING_LIST", "value": [_COUNT_INDEX]},
+                                },
+                            },
+                        }
+                    ]
                 },
-            }]})
+            )
             batch = _entries(response, "batch")
             rows = _entries(batch[0]) if len(batch) == 1 else []
             if len(rows) != 1:
@@ -269,10 +301,14 @@ class _Album:
     def _lookup(self, names: list[str], kind: str) -> dict[str, dict]:
         found = {}
         for group in batched(names, 100):
-            response = self.api.cloudkit("/records/lookup", {
-                "zoneID": _ZONE, "desiredKeys": _KEYS,
-                "records": [{"recordName": name} for name in group],
-            })
+            response = self.api.cloudkit(
+                "/records/lookup",
+                {
+                    "zoneID": _ZONE,
+                    "desiredKeys": _KEYS,
+                    "records": [{"recordName": name} for name in group],
+                },
+            )
             records = _entries(response)
             if len(records) != len(group):
                 raise _incomplete()
@@ -307,13 +343,21 @@ class _Album:
         filters = [
             {"fieldName": key, "comparator": "EQUALS", "fieldValue": {"type": kind, "value": val}}
             for key, kind, val in (
-                ("startRank", "INT64", rank), ("direction", "STRING", "ASCENDING")
+                ("startRank", "INT64", rank),
+                ("direction", "STRING", "ASCENDING"),
             )
         ]
-        return _entries(self.api.cloudkit("/records/query", {
-            "zoneID": _ZONE, "desiredKeys": _KEYS, "resultsLimit": _LIMIT,
-            "query": {"recordType": _LIST_INDEX, "filterBy": filters},
-        }))
+        return _entries(
+            self.api.cloudkit(
+                "/records/query",
+                {
+                    "zoneID": _ZONE,
+                    "desiredKeys": _KEYS,
+                    "resultsLimit": _LIMIT,
+                    "query": {"recordType": _LIST_INDEX, "filterBy": filters},
+                },
+            )
+        )
 
     def __iter__(self) -> Iterator[Photo]:
         expected = len(self)

@@ -128,7 +128,10 @@ async def test_engine_releases_probe_when_interrupted(method, store, tmp_path, m
     clock = Clock()
     backend._pacer = clock.pacer()
     engine = TransferEngine(
-        store=store, backend=backend, settings=UserSettings(prevent_sleep=False), events=EventBus(),
+        store=store,
+        backend=backend,
+        settings=UserSettings(prevent_sleep=False),
+        events=EventBus(),
     )
     try:
         engine._adaptive = engine._new_adaptive(clock.now)
@@ -469,6 +472,7 @@ def test_reservation_with_http_503_excludes_unknown_server_text():
 def test_successes_accelerate_after_a_throttle_without_idle_burst():
     clock = Clock()
     events = []
+
     def observe(stage, elapsed, outcome, waited):
         if not outcome.deferred:
             events.append((stage, elapsed, outcome.status, waited))
@@ -540,20 +544,25 @@ def _api(pacer, handler):
 
     service = {"url": "https://mock.icloud.com"}
     return PhotosAPI(
-        session=SimpleNamespace(post=post), params={}, pacer=pacer,
+        session=SimpleNamespace(post=post),
+        params={},
+        pacer=pacer,
         webservices={"photosupload": service, "ckdatabasews": service},
     )
 
 
-@pytest.mark.parametrize("body,kind", [
-    (b"<html>secret</html>", "non_json"),
-    ({"serverErrorCode": "private"}, "object"),
-    ([], "unexpected"),
-    ([{"response": {"status": 503}}], "missing"),
-    ([{"cplAsset": "secret"}], "partial"),
-    ([{"cplAsset": "secret", "cplMaster": "secret"}], "invalid"),
-    ([{"cplAsset": "secret", "cplMaster": "private"}], "pair"),
-])
+@pytest.mark.parametrize(
+    "body,kind",
+    [
+        (b"<html>secret</html>", "non_json"),
+        ({"serverErrorCode": "private"}, "object"),
+        ([], "unexpected"),
+        ([{"response": {"status": 503}}], "missing"),
+        ([{"cplAsset": "secret"}], "partial"),
+        ([{"cplAsset": "secret", "cplMaster": "secret"}], "invalid"),
+        ([{"cplAsset": "secret", "cplMaster": "private"}], "pair"),
+    ],
+)
 def test_503_diagnostics_never_record_raw_registration_data(body, kind):
     events = []
     pacer = Clock().pacer(observe=lambda *args: events.append(args))
@@ -568,7 +577,7 @@ def test_503_diagnostics_never_record_raw_registration_data(body, kind):
 
 def _upload(step, options):
     if step == "createUploadUrl":
-        key, = options["json"]["assets"]
+        (key,) = options["json"]["assets"]
         return {"uploadUrls": {key: "https://mock.icloud.com/bytes?token=secret"}}
     if step == "bytes":
         assert options["data"].read() == b"synthetic"
@@ -577,18 +586,30 @@ def _upload(step, options):
     return [{"cplMaster": "m", "cplAsset": "a", "response": {"status": 200}}]
 
 
-@pytest.mark.parametrize("wire,inner,code", [
-    (503, None, "THROTTLED"), (200, 503, None), (200, None, "TRY_AGAIN_LATER"),
-])
+@pytest.mark.parametrize(
+    "wire,inner,code",
+    [
+        (503, None, "THROTTLED"),
+        (200, 503, None),
+        (200, None, "TRY_AGAIN_LATER"),
+    ],
+)
 async def test_request_diagnostic_reaches_journal_without_raw_reply(
-    app_paths, store, tmp_path, wire, inner, code,
+    app_paths,
+    store,
+    tmp_path,
+    wire,
+    inner,
+    code,
 ):
     journal = Journal(app_paths, store, demo=True, recovered=0)
     backend = ICloudPhotosBackend(tmp_path / "mock")
     backend._pacer = Clock().pacer()
     engine = TransferEngine(
-        store=store, settings=UserSettings(prevent_sleep=False),
-        events=EventBus(observer=journal.observe), backend=backend,
+        store=store,
+        settings=UserSettings(prevent_sleep=False),
+        events=EventBus(observer=journal.observe),
+        backend=backend,
     )
 
     def post(step, options):
@@ -630,8 +651,13 @@ async def test_request_diagnostic_reaches_journal_without_raw_reply(
         assert snap["registration_503"]["pair"] == 1
         assert "putAsset" in event["message"]
         assert "Интервал при старте · 500 мс" in event["detail"]
-        for value in (f"HTTP {wire}", code or "response.status 503", "Retry-After 5 с",
-                      "retryAfter в ответе 25 с", "Интервал сохранён"):
+        for value in (
+            f"HTTP {wire}",
+            code or "response.status 503",
+            "Retry-After 5 с",
+            "retryAfter в ответе 25 с",
+            "Интервал сохранён",
+        ):
             assert value in event["detail"]
         reloaded = Journal(app_paths, store, demo=True, recovered=0)
         assert event in reloaded.snapshot()["items"]
@@ -665,8 +691,9 @@ def test_stop_at_each_phase_without_automatic_replay(tmp_path, block_after, manu
     else:
         with pytest.raises(ConfirmationDeferred if manual else RequestDeferred) as caught:
             api.upload_file(source)
-        assert sent == (["createUploadUrl", "bytes"] if block_after == "bytes"
-                        else ["createUploadUrl"])
+        assert sent == (
+            ["createUploadUrl", "bytes"] if block_after == "bytes" else ["createUploadUrl"]
+        )
         if block_after == "bytes":
             assert caught.value.original_checksum == "private"
     assert source.read_bytes() == b"synthetic"
@@ -674,7 +701,9 @@ def test_stop_at_each_phase_without_automatic_replay(tmp_path, block_after, manu
 
 @pytest.mark.parametrize("status,delay", [(200, 90), (503, 10)])
 def test_nested_503_exposes_only_recovery_hints_and_sanitized_stage_metrics(
-    tmp_path, status, delay,
+    tmp_path,
+    status,
+    delay,
 ):
     source = tmp_path / "private.mov"
     source.write_bytes(b"synthetic")
@@ -696,7 +725,10 @@ def test_nested_503_exposes_only_recovery_hints_and_sanitized_stage_metrics(
     with pytest.raises(RequestDeferred):
         api.lookup(record_names=["secret"])
     assert [(e[0], e[2].status) for e in events] == [
-        ("reserve", 200), ("upload", 200), ("register", 503), ("confirm", None)
+        ("reserve", 200),
+        ("upload", 200),
+        ("register", 503),
+        ("confirm", None),
     ]
     assert events[-1][2].deferred
     registration = events[2][2]
@@ -720,10 +752,17 @@ def test_record_throttle_leaves_other_records_available_and_blocks_new_catalog_c
 
     def post(step, options):
         assert step == "lookup"
-        return 200, {"records": [
-            {"recordName": "ok"}, {"recordName": "absent", "serverErrorCode": "NOT_FOUND"},
-            {"recordName": "later", "serverErrorCode": "THROTTLED", "retryAfter": 60},
-        ]}, 120
+        return (
+            200,
+            {
+                "records": [
+                    {"recordName": "ok"},
+                    {"recordName": "absent", "serverErrorCode": "NOT_FOUND"},
+                    {"recordName": "later", "serverErrorCode": "THROTTLED", "retryAfter": 60},
+                ]
+            },
+            120,
+        )
 
     api = _api(Clock().pacer(observe=lambda *args: events.append(args)), post)
     records = api.lookup(record_names=["ok", "absent", "later"])
@@ -762,7 +801,9 @@ async def test_pacing_changes_in_journal_are_automatic(store, tmp_path, app_path
     backend._pacer = clock.pacer()
     journal = Journal(app_paths, store, demo=True, recovered=0)
     engine = TransferEngine(
-        store=store, backend=backend, settings=UserSettings(prevent_sleep=False, concurrency=2),
+        store=store,
+        backend=backend,
+        settings=UserSettings(prevent_sleep=False, concurrency=2),
         events=EventBus(observer=journal.observe),
     )
     try:
@@ -801,8 +842,10 @@ async def test_engine_binds_per_task_pause_and_account_cooldown_to_photos_api(st
     backend = ICloudPhotosBackend(tmp_path / "mock")
     backend._api = SimpleNamespace(photos=api, requires_2fa=False, is_trusted_session=True)
     engine = TransferEngine(
-        store=store, settings=UserSettings(prevent_sleep=False),
-        events=EventBus(observer=observe), backend=backend,
+        store=store,
+        settings=UserSettings(prevent_sleep=False),
+        events=EventBus(observer=observe),
+        backend=backend,
     )
     try:
         # Pause during reservation. The task must not send the bytes or leave
@@ -823,7 +866,11 @@ async def test_engine_binds_per_task_pause_and_account_cooldown_to_photos_api(st
 
 @pytest.mark.parametrize("resume", ["success", "expired", "lost_reply"])
 async def test_only_a_locally_blocked_registration_can_use_saved_receipt(
-    tmp_path, monkeypatch, resume, app_paths, store,
+    tmp_path,
+    monkeypatch,
+    resume,
+    app_paths,
+    store,
 ):
     clock = Clock()
     monkeypatch.setattr(photos_api, "time", SimpleNamespace(monotonic=lambda: clock.now))
@@ -843,7 +890,9 @@ async def test_only_a_locally_blocked_registration_can_use_saved_receipt(
     backend._pacer = clock.pacer()
     journal = Journal(app_paths, store, demo=True, recovered=0)
     engine = TransferEngine(
-        store=store, backend=backend, settings=UserSettings(prevent_sleep=False),
+        store=store,
+        backend=backend,
+        settings=UserSettings(prevent_sleep=False),
         events=EventBus(observer=journal.observe),
     )
     backend._pacer.remaining = lambda: 30 if "bytes" in sent and clock.now < 30 else 0
@@ -864,14 +913,17 @@ async def test_only_a_locally_blocked_registration_can_use_saved_receipt(
             assert lost.value.upload_uncertain
         else:
             receipt = await backend.register_upload(
-                source, on_progress=lambda n, total: progress.append(n),
+                source,
+                on_progress=lambda n, total: progress.append(n),
             )
             assert receipt == UploadReceipt("m", "a")
             assert max(progress) == (9 if resume == "expired" else 0)
         counts = journal.snapshot()["registration_cache"]
         assert counts == {
-            "saved": 1, "restored": int(resume == "success"),
-            "expired": int(resume == "expired"), "evicted": 0,
+            "saved": 1,
+            "restored": int(resume == "success"),
+            "expired": int(resume == "expired"),
+            "evicted": 0,
         }
         assert not api._deferred
         rounds = 2 if resume == "expired" else 1

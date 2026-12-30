@@ -21,8 +21,13 @@ BUSY_DELAY = 30
 
 class CloudCatalog:
     def __init__(
-        self, store: StateStore, backend: CloudBackend, events: EventBus,
-        *, enabled: Callable[[], bool], idle: Callable[[], bool],
+        self,
+        store: StateStore,
+        backend: CloudBackend,
+        events: EventBus,
+        *,
+        enabled: Callable[[], bool],
+        idle: Callable[[], bool],
         service_wait: Callable[[], float] = lambda: 0.0,
         on_throttle: Callable[[TransientNetworkError], float] | None = None,
     ):
@@ -81,13 +86,17 @@ class CloudCatalog:
 
     def status(self, automatic: bool) -> dict:
         return {
-            "refreshing": self.running, "processed": self.processed,
-            "verifying": self.verifying, "failed": self.failed,
-            "needs_login": self.needs_login, "automatic": automatic,
-            "confirmed": self.confirmed, "deferred": automatic and self.deferred,
-            "next_check_at": self.due.isoformat() if (
-                automatic and not self.running and not self.needs_login and not self.deferred
-            ) else None,
+            "refreshing": self.running,
+            "processed": self.processed,
+            "verifying": self.verifying,
+            "failed": self.failed,
+            "needs_login": self.needs_login,
+            "automatic": automatic,
+            "confirmed": self.confirmed,
+            "deferred": automatic and self.deferred,
+            "next_check_at": self.due.isoformat()
+            if (automatic and not self.running and not self.needs_login and not self.deferred)
+            else None,
         }
 
     def _failure(self, exc: Exception, *, background: bool) -> None:
@@ -100,9 +109,13 @@ class CloudCatalog:
             if self.on_throttle and (isinstance(exc, RateLimitError) or exc.http_status == 503):
                 delay = max(delay, self.on_throttle(exc))
         self.schedule(delay)
-        self.events.publish("catalog_failed", {
-            "background": background, "http_status": getattr(exc, "http_status", None),
-        })
+        self.events.publish(
+            "catalog_failed",
+            {
+                "background": background,
+                "http_status": getattr(exc, "http_status", None),
+            },
+        )
 
     def _stop(self) -> bool:
         return self.closing or not self.enabled() or self.service_wait() > 0
@@ -126,8 +139,13 @@ class CloudCatalog:
         self.events.publish("catalog_progress", {"count": count, "verifying": verifying})
 
     async def _sync(
-        self, account: str, plan: UploadCatalog | None, verify: bool, background: bool,
-        reason: str, stop: Callable[[], bool],
+        self,
+        account: str,
+        plan: UploadCatalog | None,
+        verify: bool,
+        background: bool,
+        reason: str,
+        stop: Callable[[], bool],
     ) -> int:
         service = self.backend.service_name
 
@@ -135,17 +153,25 @@ class CloudCatalog:
             return stop() or (self._stop() if background else self.service_wait() > 0)
 
         stamp = self.store.catalog_stamp(service, account)
-        if (self._snapshot and self._snapshot[:2] == (account, stamp)
-                and not verify and reason != "final" and (background or plan is not None)
-                and await self.backend.catalog_unchanged(self._snapshot[2])):
+        if (
+            self._snapshot
+            and self._snapshot[:2] == (account, stamp)
+            and not verify
+            and reason != "final"
+            and (background or plan is not None)
+            and await self.backend.catalog_unchanged(self._snapshot[2])
+        ):
             if plan is not None:
                 total = await refresh_catalog(
                     self.store, self.backend, account, plan, reuse=True, progress=self._progress
                 )
             else:
                 total = self.store.catalog_count(service)
-            if (not stamp or (background and self._stop())
-                    or not self.store.confirm_catalog(service, account, stamp)):
+            if (
+                not stamp
+                or (background and self._stop())
+                or not self.store.confirm_catalog(service, account, stamp)
+            ):
                 raise CatalogInterrupted
             return total
 
@@ -157,8 +183,13 @@ class CloudCatalog:
         if interrupted():
             raise CatalogInterrupted
         total = await refresh_catalog(
-            self.store, self.backend, account, plan, verify_content=verify,
-            progress=self._progress, should_stop=interrupted,
+            self.store,
+            self.backend,
+            account,
+            plan,
+            verify_content=verify,
+            progress=self._progress,
+            should_stop=interrupted,
         )
         if background and self.idle() and not self._stop():
             await asyncio.to_thread(self.store.trim_idle_wal)
@@ -168,8 +199,14 @@ class CloudCatalog:
         return total
 
     async def refresh(
-        self, account: str, plan: UploadCatalog | None = None, verify: bool = False,
-        *, background: bool = False, phase: str = "", stop: Callable[[], bool] = lambda: False,
+        self,
+        account: str,
+        plan: UploadCatalog | None = None,
+        verify: bool = False,
+        *,
+        background: bool = False,
+        phase: str = "",
+        stop: Callable[[], bool] = lambda: False,
     ) -> int:
         async with self.lock:
             if not phase and self.busy():

@@ -95,9 +95,15 @@ def test_warm_without_jobs_and_revalidate_before_upload(tmp_path, monkeypatch):
         assert plan["unverified_upload_files"] == plan["to_transfer_count"] == 1
         assert backend.listings == backend.checks == 2
         assert not backend.hash_calls
-        stale = client.post("/api/jobs/dry-run/download", headers=HEADERS, json={
-            "catalog_revision": old, "target_dir": str(tmp_path / "copies"), "preview": True,
-        })
+        stale = client.post(
+            "/api/jobs/dry-run/download",
+            headers=HEADERS,
+            json={
+                "catalog_revision": old,
+                "target_dir": str(tmp_path / "copies"),
+                "preview": True,
+            },
+        )
         assert stale.status_code == 409 and not backend.download_calls
 
 
@@ -152,9 +158,13 @@ def test_background_timer_stays_local_while_upload_runs(tmp_path, monkeypatch):
     app = create_app(paths=paths, backend=backend, session_token="synthetic")
     with TestClient(app, base_url="http://127.0.0.1") as client:
         client.headers.update(HEADERS)
-        plan = client.post("/api/jobs/dry-run/upload", json={
-            "paths": [str(source)], "check_remote": False,
-        }).json()
+        plan = client.post(
+            "/api/jobs/dry-run/upload",
+            json={
+                "paths": [str(source)],
+                "check_remote": False,
+            },
+        ).json()
         job = "/api/jobs/" + plan["job_id"]
         client.post(job + "/start").raise_for_status()
         try:
@@ -190,8 +200,9 @@ def test_switch_off_during_warmup_discards_incomplete_index(tmp_path, monkeypatc
             assert data["refreshing"] and data["processed"] == 64 and not data["objects"]
             assert not data["next_check_at"] and not data["confirmed"]
             assert client.post("/api/remote/sync-index", headers=HEADERS).status_code == 409
-            client.put("/api/settings", json={"warm_cloud_catalog": False},
-                       headers=HEADERS).raise_for_status()
+            client.put(
+                "/api/settings", json={"warm_cloud_catalog": False}, headers=HEADERS
+            ).raise_for_status()
         finally:
             resume.set()
         result = wait_for_storage(client, lambda s: True)
@@ -205,15 +216,21 @@ async def test_14k_metadata_only_and_recovery(store):
             self.listings += 1
             for i in range(14000):
                 yield RemoteAsset(
-                    remote_asset_id=f"asset-{i}", filename=f"sample-{i}.mov",
-                    size_bytes=1000000000 + i, checksum=f"opaque-{i}",
+                    remote_asset_id=f"asset-{i}",
+                    filename=f"sample-{i}.mov",
+                    size_bytes=1000000000 + i,
+                    checksum=f"opaque-{i}",
                 )
                 if self.broken and i == 127:
                     raise TransientNetworkError("private-error")
 
     backend = LargeLibrary()
     cloud = catalog.CloudCatalog(
-        store, backend, EventBus(), enabled=lambda: True, idle=lambda: True,
+        store,
+        backend,
+        EventBus(),
+        enabled=lambda: True,
+        idle=lambda: True,
     )
     assert await cloud.refresh("account", background=True) == 14000
     first = store.catalog_storage("mock")
@@ -249,7 +266,11 @@ async def test_quick_check_persists_without_invalidating_selection(tmp_path):
     store = StateStore(path)
     backend = Library()
     cloud = catalog.CloudCatalog(
-        store, backend, EventBus(), enabled=lambda: True, idle=lambda: True,
+        store,
+        backend,
+        EventBus(),
+        enabled=lambda: True,
+        idle=lambda: True,
     )
     await cloud.refresh("account", background=True)
     stamp = store.catalog_revision("mock")
@@ -277,7 +298,11 @@ async def test_retry_and_login_state(store):
 
     backend = Unavailable()
     cloud = catalog.CloudCatalog(
-        store, backend, EventBus(), enabled=lambda: True, idle=lambda: True,
+        store,
+        backend,
+        EventBus(),
+        enabled=lambda: True,
+        idle=lambda: True,
     )
     before = datetime.now(UTC)
     with pytest.raises(RateLimitError):
@@ -295,8 +320,10 @@ def test_previous_catalog_migration_and_account_replacement(tmp_path):
     path = tmp_path / "synthetic.sqlite"
     conn = sqlite3.connect(path)
     old = "2026-01-01T10:00:00+00:00"
-    conn.execute("CREATE TABLE catalog_state (service TEXT PRIMARY KEY, "
-                 "account_key TEXT NOT NULL, checked_at TEXT NOT NULL)")
+    conn.execute(
+        "CREATE TABLE catalog_state (service TEXT PRIMARY KEY, "
+        "account_key TEXT NOT NULL, checked_at TEXT NOT NULL)"
+    )
     conn.execute("INSERT INTO catalog_state VALUES ('mock', 'first', ?)", (old,))
     conn.commit()
     conn.close()
@@ -320,8 +347,9 @@ def test_defers_until_window_ready(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "BUSY_DELAY", 0.03)
     ready = threading.Event()
     backend = Library()
-    app = create_app(paths=AppPaths(tmp_path), backend=backend, session_token="synthetic",
-                     window_ready=ready)
+    app = create_app(
+        paths=AppPaths(tmp_path), backend=backend, session_token="synthetic", window_ready=ready
+    )
     with TestClient(app, base_url="http://127.0.0.1") as client:
         status = wait_for_storage(client, lambda s: s["deferred"])
         assert not backend.listings and not status["next_check_at"]
@@ -354,7 +382,11 @@ async def test_account_scope_and_obsolete_hash_pruning(store):
     asset = backend.seed_remote_asset(asset_id="one", filename="a.mov", payload=b"one")
     asset.checksum = "version1"
     cloud = catalog.CloudCatalog(
-        store, backend, EventBus(), enabled=lambda: True, idle=lambda: True,
+        store,
+        backend,
+        EventBus(),
+        enabled=lambda: True,
+        idle=lambda: True,
     )
     await cloud.refresh("a", background=True)
     store.cache_verified_hash("mock", "a", asset, "file", "a" * 64)
@@ -387,8 +419,10 @@ def test_busy_catalog_defers_user_requests_and_transfer_across_restart(tmp_path,
     source.write_bytes(b"synthetic")
     endpoint = "/api/jobs/dry-run/upload"
     backend = BusyLibrary()
-    with TestClient(create_app(paths=paths, backend=backend, session_token="synthetic"),
-                    base_url="http://127.0.0.1") as client:
+    with TestClient(
+        create_app(paths=paths, backend=backend, session_token="synthetic"),
+        base_url="http://127.0.0.1",
+    ) as client:
         client.headers.update(HEADERS)
         result = wait_for_storage(client, lambda s: s["failed"])
         assert datetime.fromisoformat(result["next_check_at"]) > (
@@ -400,8 +434,10 @@ def test_busy_catalog_defers_user_requests_and_transfer_across_restart(tmp_path,
         assert "private" not in str(entries)
 
     backend = BusyLibrary()
-    with TestClient(create_app(paths=paths, backend=backend, session_token="synthetic"),
-                    base_url="http://127.0.0.1") as client:
+    with TestClient(
+        create_app(paths=paths, backend=backend, session_token="synthetic"),
+        base_url="http://127.0.0.1",
+    ) as client:
         client.headers.update(HEADERS)
         info = client.get("/api/storage").json()
         assert datetime.fromisoformat(info["next_check_at"]) > (
@@ -424,8 +460,10 @@ def test_restart_after_recent_warmup_skips_auto_listing_but_not_new_plan(tmp_pat
     paths = AppPaths(tmp_path / "app").ensure()
     backend = Library()
     monkeypatch.setattr(catalog, "START_DELAY", 0.01)
-    with TestClient(create_app(paths=paths, backend=backend, session_token="synthetic"),
-                    base_url="http://127.0.0.1") as client:
+    with TestClient(
+        create_app(paths=paths, backend=backend, session_token="synthetic"),
+        base_url="http://127.0.0.1",
+    ) as client:
         first = wait_for_storage(client, lambda s: s["confirmed"])
         assert backend.listings == 1 and first["objects"] == 0
 
@@ -433,15 +471,29 @@ def test_restart_after_recent_warmup_skips_auto_listing_but_not_new_plan(tmp_pat
     backend.seed_remote_asset(asset_id="a", filename="added.jpg", payload=b"added")
     source = tmp_path / "new.jpg"
     source.write_bytes(b"added")
-    with TestClient(create_app(paths=paths, backend=backend, session_token="synthetic"),
-                    base_url="http://127.0.0.1") as client:
-        result = wait_for_storage(client, lambda s: s["next_check_at"] and (
-            datetime.fromisoformat(s["next_check_at"]) > datetime.now(UTC) + timedelta(minutes=59)
-        ))
+    with TestClient(
+        create_app(paths=paths, backend=backend, session_token="synthetic"),
+        base_url="http://127.0.0.1",
+    ) as client:
+        result = wait_for_storage(
+            client,
+            lambda s: (
+                s["next_check_at"]
+                and (
+                    datetime.fromisoformat(s["next_check_at"])
+                    > datetime.now(UTC) + timedelta(minutes=59)
+                )
+            ),
+        )
         assert not backend.listings and result["verified_at"] == first["verified_at"]
-        plan = client.post("/api/jobs/dry-run/upload", headers=HEADERS, json={
-            "paths": [str(source)], "preview": True,
-        }).json()
+        plan = client.post(
+            "/api/jobs/dry-run/upload",
+            headers=HEADERS,
+            json={
+                "paths": [str(source)],
+                "preview": True,
+            },
+        ).json()
         assert backend.listings == 1 and plan["remote_duplicate_count"] == 1
 
 
@@ -465,7 +517,11 @@ async def test_no_full_listing_after_interruption_or_failed_change_probe(store):
 
     backend = BusyLibrary()
     cloud = catalog.CloudCatalog(
-        store, backend, EventBus(), enabled=lambda: idle, idle=lambda: True,
+        store,
+        backend,
+        EventBus(),
+        enabled=lambda: idle,
+        idle=lambda: True,
     )
     await cloud.refresh("a", background=True)
     stamp = store.last_catalog_check("mock", "a")
@@ -485,18 +541,26 @@ def test_paused_task_gets_resume_window_after_login_and_restart(tmp_path):
     source = tmp_path / "one.jpg"
     source.write_bytes(b"file")
     backend = Library()
-    with TestClient(create_app(paths=paths, backend=backend, session_token="synthetic"),
-                    base_url="http://127.0.0.1") as client:
+    with TestClient(
+        create_app(paths=paths, backend=backend, session_token="synthetic"),
+        base_url="http://127.0.0.1",
+    ) as client:
         client.headers.update(HEADERS)
-        plan = client.post("/api/jobs/dry-run/upload", json={
-            "paths": [str(source)], "check_remote": False,
-        }).json()
+        plan = client.post(
+            "/api/jobs/dry-run/upload",
+            json={
+                "paths": [str(source)],
+                "check_remote": False,
+            },
+        ).json()
         client.post("/api/jobs/" + plan["job_id"] + "/pause").raise_for_status()
         due = client.get("/api/storage").json()["next_check_at"]
         assert datetime.fromisoformat(due) > datetime.now(UTC) + timedelta(seconds=55)
     backend = Library(authenticated=False)
-    with TestClient(create_app(paths=paths, backend=backend, session_token="synthetic"),
-                    base_url="http://127.0.0.1") as client:
+    with TestClient(
+        create_app(paths=paths, backend=backend, session_token="synthetic"),
+        base_url="http://127.0.0.1",
+    ) as client:
         client.headers.update(HEADERS)
         due = client.get("/api/storage").json()["next_check_at"]
         assert datetime.fromisoformat(due) > datetime.now(UTC) + timedelta(seconds=55)

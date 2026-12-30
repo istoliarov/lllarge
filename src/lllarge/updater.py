@@ -110,7 +110,8 @@ class GitHubUpdater:
 
     def _client(self, timeout: float) -> httpx2.AsyncClient:
         return self._client_factory(
-            timeout=timeout, follow_redirects=True,
+            timeout=timeout,
+            follow_redirects=True,
             event_hooks={"request": [_guard_github_request]},
         )
 
@@ -168,7 +169,8 @@ class GitHubUpdater:
         )
 
         avail = bool(
-            not data.get("draft") and not data.get("prerelease")
+            not data.get("draft")
+            and not data.get("prerelease")
             and is_newer_version(tag, self.current_version)
         )
         self.last_info = UpdateInfo(
@@ -275,7 +277,8 @@ class GitHubUpdater:
             part_path.unlink(missing_ok=True)
             self.last_info.state = "error"
             self.last_info.error = (
-                str(exc) if isinstance(exc, (PermanentAssetError, TransientNetworkError))
+                str(exc)
+                if isinstance(exc, (PermanentAssetError, TransientNetworkError))
                 else tr("msg.download_error")
             )
             raise
@@ -298,12 +301,14 @@ class GitHubUpdater:
             raise PermanentAssetError(tr("msg.verify_first"))
         try:
             schedule_update(
-                target=Path(sys.executable), downloaded=downloaded_exe, expected_sha=verified[1],
-                failure_marker=self._failure_marker(), args=sys.argv[1:], restart=restart,
+                target=Path(sys.executable),
+                downloaded=downloaded_exe,
+                expected_sha=verified[1],
+                failure_marker=self._failure_marker(),
+                args=sys.argv[1:],
+                restart=restart,
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            raise PermanentAssetError(
-                tr("msg.prepare_failed")
-            ) from exc
+            raise PermanentAssetError(tr("msg.prepare_failed")) from exc
         self.last_info.state = "applying"
         return True

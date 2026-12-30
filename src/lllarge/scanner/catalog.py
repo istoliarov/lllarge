@@ -33,10 +33,16 @@ def _resources(store: StateStore, service: str, account: str, batch: list[Remote
     resources = []
     for asset in batch:
         for movie in (False, True) if asset.is_live_photo else (False,):
-            part = asset.model_copy(update={
-                "size_bytes": asset.live_video_size_bytes or 0,
-                "checksum": asset.live_video_checksum,
-            }) if movie else asset
+            part = (
+                asset.model_copy(
+                    update={
+                        "size_bytes": asset.live_video_size_bytes or 0,
+                        "checksum": asset.live_video_checksum,
+                    }
+                )
+                if movie
+                else asset
+            )
             variant = "live_photo_video" if movie else "file"
             if part.checksum and re.fullmatch(r"[a-fA-F0-9]{64}", part.checksum):
                 digest = part.checksum.lower()
@@ -47,8 +53,12 @@ def _resources(store: StateStore, service: str, account: str, batch: list[Remote
 
 
 async def refresh_catalog(
-    store: StateStore, backend: CloudBackend, account: str,
-    catalog: UploadCatalog | None = None, *, verify_content: bool = False,
+    store: StateStore,
+    backend: CloudBackend,
+    account: str,
+    catalog: UploadCatalog | None = None,
+    *,
+    verify_content: bool = False,
     progress: Callable[[int, int], None] | None = None,
     reuse: bool = False,
     should_stop: Callable[[], bool] | None = None,

@@ -88,9 +88,12 @@ def test_remote_index_safe_dedup_matching_and_facets(store: StateStore) -> None:
         "icloud_photos", filename="other.jpg", size_bytes=5000, checksum="abc123"
     )
     assert m1 is not None and m1.remote_asset_id == "r1"
-    assert store.find_remote_match(
-        "icloud_photos", filename="other.jpg", size_bytes=1, checksum="abc123"
-    ) is None
+    assert (
+        store.find_remote_match(
+            "icloud_photos", filename="other.jpg", size_bytes=1, checksum="abc123"
+        )
+        is None
+    )
 
     # Safe filename+size+same day match
     m2 = store.find_remote_match(
@@ -173,13 +176,17 @@ def test_hash_cache_and_report_export(store: StateStore, tmp_path: Path) -> None
 
 def test_saved_registration_priority_respects_due_time(store: StateStore):
     job = store.create_job(direction="upload", service="mock", source_root="a", target_root="b")
-    store.add_items_bulk([
-        {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 9}
-        for i in range(101)
-    ])
+    store.add_items_bulk(
+        [
+            {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 9}
+            for i in range(101)
+        ]
+    )
     first = store.get_next_runnable_item(job.id)
     store.update_item_status(
-        first.id, "retry_wait", error_code="RegistrationDeferred",
+        first.id,
+        "retry_wait",
+        error_code="RegistrationDeferred",
         next_retry_at="2999-01-01T00:00:00+00:00",
     )
     assert store.get_next_runnable_item(job.id).id != first.id
@@ -189,10 +196,12 @@ def test_saved_registration_priority_respects_due_time(store: StateStore):
 
 def test_due_retries_run_after_receipts_before_new_work(store: StateStore):
     job = store.create_job(direction="upload", service="mock", source_root="a", target_root="b")
-    store.add_items_bulk([
-        {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 9}
-        for i in range(105)
-    ])
+    store.add_items_bulk(
+        [
+            {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 9}
+            for i in range(105)
+        ]
+    )
     items = []
     for _ in range(5):
         item = store.get_next_runnable_item(job.id)
@@ -201,7 +210,10 @@ def test_due_retries_run_after_receipts_before_new_work(store: StateStore):
     codes = ["ServiceUnavailableError", "RequestDeferred", "RegistrationDeferred"]
     for i, code in enumerate(codes):
         store.update_item_status(
-            items[i], "retry_wait", error_code=code, next_retry_at=f"2000-01-0{i+1}T00:00:00+00:00",
+            items[i],
+            "retry_wait",
+            error_code=code,
+            next_retry_at=f"2000-01-0{i + 1}T00:00:00+00:00",
         )
     store.remember_upload_receipt(items[3], "master", "asset")
     store.update_item_status(items[3], "queued")
@@ -220,18 +232,31 @@ def test_due_retries_run_after_receipts_before_new_work(store: StateStore):
 
 def test_eta_counts_only_pending_transfers(store: StateStore):
     job = store.create_job(
-        direction="upload", service="mock", source_root="demo", target_root="mock",
+        direction="upload",
+        service="mock",
+        source_root="demo",
+        target_root="mock",
         status="running",
     )
-    store.add_items_bulk([
-        {"job_id": job.id, "primary_path": name, "filename": name, "status": status,
-         "total_size_bytes": size}
-        for name, status, size in [
-            ("done.jpg", "completed", 1000), ("bad.jpg", "failed", 500),
-            ("duplicate.jpg", "skipped", 70), ("retry.jpg", "retry_wait", 30),
-            ("later.jpg", "queued", 50), ("active.jpg", "in_progress", 80),
+    store.add_items_bulk(
+        [
+            {
+                "job_id": job.id,
+                "primary_path": name,
+                "filename": name,
+                "status": status,
+                "total_size_bytes": size,
+            }
+            for name, status, size in [
+                ("done.jpg", "completed", 1000),
+                ("bad.jpg", "failed", 500),
+                ("duplicate.jpg", "skipped", 70),
+                ("retry.jpg", "retry_wait", 30),
+                ("later.jpg", "queued", 50),
+                ("active.jpg", "in_progress", 80),
+            ]
         ]
-    ])
+    )
     assert store.get_job(job.id).queued_bytes == 160
     active = store.list_items(job.id, status="in_progress").items[0]
     store.remember_upload_receipt(active.id, "master", "asset")
@@ -243,13 +268,23 @@ def test_eta_counts_only_pending_transfers(store: StateStore):
 def test_closed_upload_still_requires_verification_after_a_lost_response(store: StateStore):
     def plan():
         job = store.create_job(
-            direction="upload", service="mock", source_root="demo", target_root="mock",
+            direction="upload",
+            service="mock",
+            source_root="demo",
+            target_root="mock",
             status="ready",
         )
-        store.add_items_bulk([{
-            "job_id": job.id, "primary_path": "sample.jpg", "filename": "sample.jpg",
-            "total_size_bytes": 1, "sha256": "a" * 64,
-        }])
+        store.add_items_bulk(
+            [
+                {
+                    "job_id": job.id,
+                    "primary_path": "sample.jpg",
+                    "filename": "sample.jpg",
+                    "total_size_bytes": 1,
+                    "sha256": "a" * 64,
+                }
+            ]
+        )
         return job.id
 
     first = plan()

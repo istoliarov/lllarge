@@ -65,8 +65,12 @@ def _object(value: Any) -> dict:
 def _receipt(item: dict) -> UploadReceipt | None:
     master, asset = item.get("cplMaster"), item.get("cplAsset")
     for name in (master, asset):
-        if (not isinstance(name, str) or not 0 < len(name) <= 256 or not name.isprintable()
-                or any(c.isspace() for c in name)):
+        if (
+            not isinstance(name, str)
+            or not 0 < len(name) <= 256
+            or not name.isprintable()
+            or any(c.isspace() for c in name)
+        ):
             return None
     if master == asset:
         return None
@@ -159,7 +163,11 @@ MAX_SAVED_REGISTRATIONS = 32
 
 class PhotosAPI(PhotosCatalog):
     def __init__(
-        self, *, session: requests.Session, webservices: dict, params: dict,
+        self,
+        *,
+        session: requests.Session,
+        webservices: dict,
+        params: dict,
         pacer: RequestPacer | None = None,
     ) -> None:
         self.session = session
@@ -173,16 +181,23 @@ class PhotosAPI(PhotosCatalog):
         info = self._services.get(name)
         if not isinstance(info, dict) or not info.get("url"):
             raise AuthExpiredError(
-                "Missing iCloud web service", http_status=403,
+                "Missing iCloud web service",
+                http_status=403,
                 user_message=tr("msg.check_web"),
             )
         return trusted_url(info["url"]).rstrip("/")
 
     def _post(self, url: str, *, stage: str, **kwargs: Any) -> Any:
         url = trusted_url(url)
-        with self.pacer.request(stage) as outcome, self.session.post(
-            url, timeout=(15, 120), allow_redirects=False, **kwargs,
-        ) as response:
+        with (
+            self.pacer.request(stage) as outcome,
+            self.session.post(
+                url,
+                timeout=(15, 120),
+                allow_redirects=False,
+                **kwargs,
+            ) as response,
+        ):
             outcome.http_status = response.status_code
             if response.status_code == 503 and stage in ("reserve", "register"):
                 _describe_503(response, outcome)
@@ -225,16 +240,23 @@ class PhotosAPI(PhotosCatalog):
     def cloudkit(self, path: str, payload: dict, *, stage: str = "catalog") -> dict:
         url = self._service("ckdatabasews") + _DATABASE + path
         return self._post(
-            url, stage=stage, params=self._params, json=payload,
+            url,
+            stage=stage,
+            params=self._params,
+            json=payload,
             headers={"Content-Type": "text/plain"},
         )
 
     def lookup(self, *, record_names: list[str]) -> list[dict]:
-        response = self.cloudkit("/records/lookup", {
-            "records": [{"recordName": name} for name in record_names],
-            "zoneID": _ZONE,
-            "desiredKeys": ["masterRef", "resOriginalRes", "isDeleted"],
-        }, stage="confirm")
+        response = self.cloudkit(
+            "/records/lookup",
+            {
+                "records": [{"recordName": name} for name in record_names],
+                "zoneID": _ZONE,
+                "desiredKeys": ["masterRef", "resOriginalRes", "isDeleted"],
+            },
+            stage="confirm",
+        )
         records = response.get("records")
         if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
             raise TransientNetworkError("Invalid iCloud lookup")
@@ -248,13 +270,17 @@ class PhotosAPI(PhotosCatalog):
         # Only a locally blocked putAsset can resume this way. Pop before any
         # network I/O so a lost write response can never result in a replay.
         key = (
-            str(path), getattr(stat, "st_dev", None), getattr(stat, "st_ino", None),
-            stat.st_mtime_ns, stat.st_size,
+            str(path),
+            getattr(stat, "st_dev", None),
+            getattr(stat, "st_ino", None),
+            stat.st_mtime_ns,
+            stat.st_size,
         )
         with self._lock:
             now = time.monotonic()
-            expired = [k for k, (when, _) in self._deferred.items()
-                       if now - when >= REGISTRATION_TTL]
+            expired = [
+                k for k, (when, _) in self._deferred.items() if now - when >= REGISTRATION_TTL
+            ]
             for k in expired:
                 del self._deferred[k]
             saved = self._deferred.pop(key, None)
@@ -266,7 +292,9 @@ class PhotosAPI(PhotosCatalog):
             return UploadReceipt(result.master_id, result.asset_id, reused_upload=True)
         zone = _ZONE["zoneName"]
         reserved = self._post(
-            base + "createUploadUrl", stage="reserve", params=self._params,
+            base + "createUploadUrl",
+            stage="reserve",
+            params=self._params,
             json={"zoneName": zone, "assets": {group: stat.st_size}},
         )
         url = trusted_url(_object(reserved.get("uploadUrls")).get(group))
@@ -280,24 +308,38 @@ class PhotosAPI(PhotosCatalog):
         local = datetime.now().astimezone()
         offset = local.utcoffset()
         metadata = {
-            "fileName": path.name, "lastModDate": stat.st_mtime_ns // 1_000_000,
+            "fileName": path.name,
+            "lastModDate": stat.st_mtime_ns // 1_000_000,
             "timeZoneOffset": -int(offset.total_seconds() / 60) if offset else 0,
             "singleFileUploadRequest": receipt,
         }
-        return self._register(base, key, {
-            "zoneName": zone, "files": [metadata], "importGroup": group,
-            "localTimeZoneId": local.tzname() or "UTC",
-        })
+        return self._register(
+            base,
+            key,
+            {
+                "zoneName": zone,
+                "files": [metadata],
+                "importGroup": group,
+                "localTimeZoneId": local.tzname() or "UTC",
+            },
+        )
 
     def _register(
-        self, base: str, key: tuple, payload: dict, received: float | None = None,
+        self,
+        base: str,
+        key: tuple,
+        payload: dict,
+        received: float | None = None,
     ) -> UploadReceipt:
         first_attempt = received is None
         if received is None:
             received = time.monotonic()
         try:
             return self._post(
-                base + "putAsset", stage="register", params=self._params, json=payload,
+                base + "putAsset",
+                stage="register",
+                params=self._params,
+                json=payload,
             )
         except Exception as exc:
             if isinstance(exc, RequestDeferred):

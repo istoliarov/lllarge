@@ -60,10 +60,21 @@ def test_user_guides_match_navigation_and_ui(code, language):
     assert ("guide/ru.md" if code == "en" else "guide/en.md") not in index
     assert 'id="update"' in page
     for section in ("start", "storage", "upload", "download", "resume", "help"):
-        assert f'{guide}#{section}' in index
+        assert f"{guide}#{section}" in index
         assert f'id="{section}"' in page
-    for key in ("settings", "new_task", "check", "to_icloud", "to_computer", "choose_folder",
-                "verify_by_content", "resume", "view_journal", "export_journal", "check_now"):
+    for key in (
+        "settings",
+        "new_task",
+        "check",
+        "to_icloud",
+        "to_computer",
+        "choose_folder",
+        "verify_by_content",
+        "resume",
+        "view_journal",
+        "export_journal",
+        "check_now",
+    ):
         assert catalog(language)["ui." + key] in page, key
 
 

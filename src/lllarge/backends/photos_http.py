@@ -19,8 +19,14 @@ from lllarge.errors import (
     TransientNetworkError,
 )
 
-_HOSTS = ("icloud.com", "icloud.com.cn", "icloud-content.com", "icloud-content.com.cn",
-          "apple.com", "apple.com.cn")
+_HOSTS = (
+    "icloud.com",
+    "icloud.com.cn",
+    "icloud-content.com",
+    "icloud-content.com.cn",
+    "apple.com",
+    "apple.com.cn",
+)
 
 
 def trusted_url(url: str) -> str:
@@ -28,10 +34,15 @@ def trusted_url(url: str) -> str:
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
-        if (parts.scheme == "https" and not parts.fragment and parts.username is None
-                and parts.port in (None, 443) and parts.netloc.isascii()
-                and not any(ch in url for ch in ("\\", "\n", "\t", "\r", " "))
-                and any(host == domain or host.endswith("." + domain) for domain in _HOSTS)):
+        if (
+            parts.scheme == "https"
+            and not parts.fragment
+            and parts.username is None
+            and parts.port in (None, 443)
+            and parts.netloc.isascii()
+            and not any(ch in url for ch in ("\\", "\n", "\t", "\r", " "))
+            and any(host == domain or host.endswith("." + domain) for domain in _HOSTS)
+        ):
             return url
     except (ValueError, TypeError, AttributeError):
         pass
@@ -39,8 +50,12 @@ def trusted_url(url: str) -> str:
 
 
 def get_original(
-    session: requests.Session, url: str, *, offset: int = 0,
-    pacer: RequestPacer | None = None, stage: str = "reconcile",
+    session: requests.Session,
+    url: str,
+    *,
+    offset: int = 0,
+    pacer: RequestPacer | None = None,
+    stage: str = "reconcile",
 ) -> requests.Response:
     """Follow at most five validated GET redirects without losing Range."""
     headers = {"Accept-Encoding": "identity"}
@@ -107,9 +122,13 @@ def check_status(status: int, retry_after: float | None = None) -> None:
 
 
 CLOUD_STATUS = {
-    "AUTHENTICATION_FAILED": 401, "ACCESS_DENIED": 403,
-    "AUTHENTICATION_REQUIRED": 421, "THROTTLED": 429,
-    "TRY_AGAIN_LATER": 503, "SERVICE_UNAVAILABLE": 503, "INTERNAL_ERROR": 500,
+    "AUTHENTICATION_FAILED": 401,
+    "ACCESS_DENIED": 403,
+    "AUTHENTICATION_REQUIRED": 421,
+    "THROTTLED": 429,
+    "TRY_AGAIN_LATER": 503,
+    "SERVICE_UNAVAILABLE": 503,
+    "INTERNAL_ERROR": 500,
 }
 
 

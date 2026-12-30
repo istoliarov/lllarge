@@ -3,8 +3,12 @@
 import sys
 
 REQUIRED = {
-    "lllarge.backends.ipd_auth", "lllarge.backends.photos_api", "pyicloud_ipd.base",
-    "keyring", "httpx2", "webview.platforms.edgechromium",
+    "lllarge.backends.ipd_auth",
+    "lllarge.backends.photos_api",
+    "pyicloud_ipd.base",
+    "keyring",
+    "httpx2",
+    "webview.platforms.edgechromium",
 }
 EXCLUDED = {"pyicloud", "httpx", "keyrings", "pytest", "_pytest", "PyInstaller"}
 

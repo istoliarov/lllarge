@@ -32,12 +32,15 @@ from lllarge.scanner.discovery import run_upload_dry_run
 
 def _record(name, *, size=100, ref=None, deleted=False):
     master = name.startswith("m-")
-    fields = {"resOriginalRes": {"type": "ASSETID", "value": {"size": size}}} if master else {
-        "masterRef": {"type": "REFERENCE", "value": {"recordName": ref or "m-" + name[2:]}},
-        "isDeleted": {"type": "INT64", "value": int(deleted)},
-    }
-    return dict(recordName=name, recordType="CPLMaster" if master else "CPLAsset",
-                    fields=fields)
+    fields = (
+        {"resOriginalRes": {"type": "ASSETID", "value": {"size": size}}}
+        if master
+        else {
+            "masterRef": {"type": "REFERENCE", "value": {"recordName": ref or "m-" + name[2:]}},
+            "isDeleted": {"type": "INT64", "value": int(deleted)},
+        }
+    )
+    return dict(recordName=name, recordType="CPLMaster" if master else "CPLAsset", fields=fields)
 
 
 class _Client:
@@ -62,7 +65,8 @@ class _Client:
 def _backend(tmp_path, client):
     backend = ICloudPhotosBackend(tmp_path / "fake")
     backend._api = SimpleNamespace(
-        requires_2fa=False, is_trusted_session=True,
+        requires_2fa=False,
+        is_trusted_session=True,
         photos=client,
     )
     return backend
@@ -77,7 +81,10 @@ def _job(store, tmp_path, count=1, concurrency="auto"):
         paths.append(path)
     settings = UserSettings(prevent_sleep=False, concurrency=concurrency)
     job, _ = run_upload_dry_run(
-        store=store, sources=paths, settings=settings, service="icloud_photos",
+        store=store,
+        sources=paths,
+        settings=settings,
+        service="icloud_photos",
     )
     return job.id, settings
 
@@ -89,7 +96,11 @@ def fast_lookups(monkeypatch):
 
 @pytest.mark.parametrize("concurrency,claimed", [("auto", MAX_AUTO_INFLIGHT), (2, 2)])
 async def test_auto_releases_only_registered_senders_and_limits_waiting(
-    store, tmp_path, monkeypatch, concurrency, claimed,
+    store,
+    tmp_path,
+    monkeypatch,
+    concurrency,
+    claimed,
 ):
     count = MAX_AUTO_INFLIGHT + 3
     job, settings = _job(store, tmp_path, count, concurrency)
@@ -117,8 +128,11 @@ async def test_auto_releases_only_registered_senders_and_limits_waiting(
         assert stats["awaiting_confirmation"] == len(client.sent) == claimed
         assert stats["active_transfers"] == 0 and not stats["transfers"]
         assert store.get_job(job).completed_items == 0
-        assert all(i.pending_asset_id and i.upload_uncertain
-                   for i in store.list_items(job).items if i.status == "in_progress")
+        assert all(
+            i.pending_asset_id and i.upload_uncertain
+            for i in store.list_items(job).items
+            if i.status == "in_progress"
+        )
     finally:
         gate.set()
         await engine.wait_job(job, timeout=8)
@@ -134,7 +148,11 @@ async def test_auto_releases_only_registered_senders_and_limits_waiting(
 
 @pytest.mark.parametrize("missing", [False, True])
 async def test_confirmation_counts_once_per_receipt(
-    store, app_paths, tmp_path, monkeypatch, missing,
+    store,
+    app_paths,
+    tmp_path,
+    monkeypatch,
+    missing,
 ):
     client = _Client()
     if missing:
@@ -146,7 +164,10 @@ async def test_confirmation_counts_once_per_receipt(
     feedback = []
     monkeypatch.setattr(backend._pacer, "confirmed", lambda size, start: feedback.append(size))
     engine = TransferEngine(
-        store=store, backend=backend, settings=settings, events=EventBus(observer=journal.observe),
+        store=store,
+        backend=backend,
+        settings=settings,
+        events=EventBus(observer=journal.observe),
     )
     try:
         await engine.start_job(job)
@@ -170,17 +191,28 @@ async def test_group_lookup_checks_pair_size_deletion_and_exact_ids(tmp_path, mo
     def mixed(**kwargs):
         client.lookups.append(kwargs["record_names"])
         return [
-            _record("a-2", ref="m-1"), _record("m-1"), _record("a-1"), _record("m-2"),
-            _record("m-3", size=99), _record("a-3"), _record("m-4"),
-            _record("m-5"), _record("a-5", deleted=True),
-            _record("a-6"), _record("m-6"), _record("m-6"),
+            _record("a-2", ref="m-1"),
+            _record("m-1"),
+            _record("a-1"),
+            _record("m-2"),
+            _record("m-3", size=99),
+            _record("a-3"),
+            _record("m-4"),
+            _record("m-5"),
+            _record("a-5", deleted=True),
+            _record("a-6"),
+            _record("m-6"),
+            _record("m-6"),
         ]
 
     client.lookup = mixed
-    results = await asyncio.gather(*(
-        backend.confirm_upload(UploadReceipt(f"m-{n}", f"a-{n}"), 100, can_poll=lambda: True)
-        for n in range(1, 7)
-    ), return_exceptions=True)
+    results = await asyncio.gather(
+        *(
+            backend.confirm_upload(UploadReceipt(f"m-{n}", f"a-{n}"), 100, can_poll=lambda: True)
+            for n in range(1, 7)
+        ),
+        return_exceptions=True,
+    )
     assert len(client.lookups) == 1
     assert results[0].remote_asset_id == "a-1"
     assert isinstance(results[3], ConfirmationTimeout)
@@ -201,10 +233,12 @@ async def test_poll_only_missing_receipts_without_another_write(tmp_path, monkey
 
     client.lookup = partial
     monkeypatch.setattr(confirmations, "UPLOAD_HYDRATION_INTERVAL", 0.01)
-    results = await asyncio.gather(*(
-        backend.confirm_upload(UploadReceipt(f"m-{n}", f"a-{n}"), 100, can_poll=lambda: True)
-        for n in (1, 2)
-    ))
+    results = await asyncio.gather(
+        *(
+            backend.confirm_upload(UploadReceipt(f"m-{n}", f"a-{n}"), 100, can_poll=lambda: True)
+            for n in (1, 2)
+        )
+    )
     assert [r.remote_asset_id for r in results] == ["a-1", "a-2"]
     assert len(client.lookups) == 2 and set(client.lookups[1]) == {"m-2", "a-2"}
     assert not client.sent
@@ -237,7 +271,10 @@ async def test_crash_reopens_receipt_before_new_upload(tmp_path):
 
         backend._pacer.confirmed = broken_feedback
         engine = TransferEngine(
-            store=reopened, backend=backend, settings=settings, events=EventBus(),
+            store=reopened,
+            backend=backend,
+            settings=settings,
+            events=EventBus(),
         )
         await engine.start_job(job)
         await engine.wait_job(job, timeout=5)
@@ -252,7 +289,10 @@ async def test_crash_reopens_receipt_before_new_upload(tmp_path):
 
 @pytest.mark.parametrize("fault", ["503", "auth", "pause"])
 async def test_pause_or_fault_during_confirmation_never_reuploads(
-    store, tmp_path, monkeypatch, fault,
+    store,
+    tmp_path,
+    monkeypatch,
+    fault,
 ):
     job, settings = _job(store, tmp_path)
     client = _Client()
@@ -291,12 +331,15 @@ async def test_pause_or_fault_during_confirmation_never_reuploads(
 
 
 async def test_failed_registration_checkpoint_pauses_without_blind_resend(
-    store, tmp_path, monkeypatch,
+    store,
+    tmp_path,
+    monkeypatch,
 ):
     job, settings = _job(store, tmp_path)
     client = _Client()
-    engine = TransferEngine(store=store, backend=_backend(tmp_path, client),
-                            settings=settings, events=EventBus())
+    engine = TransferEngine(
+        store=store, backend=_backend(tmp_path, client), settings=settings, events=EventBus()
+    )
 
     def fail(*args):
         raise sqlite3.OperationalError("synthetic checkpoint failure")
@@ -310,9 +353,14 @@ async def test_failed_registration_checkpoint_pauses_without_blind_resend(
     assert client.sent == ["0"] and not client.lookups
 
 
-@pytest.mark.parametrize("code,status", [
-    ("TRY_AGAIN_LATER", 503), ("THROTTLED", 429), ("AUTHENTICATION_REQUIRED", 421),
-])
+@pytest.mark.parametrize(
+    "code,status",
+    [
+        ("TRY_AGAIN_LATER", 503),
+        ("THROTTLED", 429),
+        ("AUTHENTICATION_REQUIRED", 421),
+    ],
+)
 async def test_per_record_server_delay(tmp_path, code, status):
     client = _Client()
     client.lookup = lambda **kwargs: [
@@ -320,7 +368,9 @@ async def test_per_record_server_delay(tmp_path, code, status):
     ]
     with pytest.raises(TransientNetworkError) as caught:
         await _backend(tmp_path, client).confirm_upload(
-            UploadReceipt("m-0", "a-0"), 100, can_poll=lambda: True,
+            UploadReceipt("m-0", "a-0"),
+            100,
+            can_poll=lambda: True,
         )
     assert caught.value.http_status == status and caught.value.retry_after == 75
     assert caught.value.upload_uncertain
@@ -371,10 +421,7 @@ async def test_photos_wire_flow_without_network(tmp_path, status):
                 assert set(payload["desiredKeys"]) == {"masterRef", "isDeleted", "resOriginalRes"}
                 names = {r["recordName"] for r in json.loads(request.body)["records"]}
                 assert names == {"m-1", "a-1"}
-                body = {"records": [
-                    _record(k, size=len(data))
-                    for k in ("a-1", "m-1")
-                ]}
+                body = {"records": [_record(k, size=len(data)) for k in ("a-1", "m-1")]}
             response = requests.Response()
             response.status_code = 200
             response._content = json.dumps(body).encode()
@@ -389,7 +436,8 @@ async def test_photos_wire_flow_without_network(tmp_path, status):
         session.mount("https://", Transport())
         endpoint = {"url": "https://mock.icloud.com"}
         client = PhotosAPI(
-            session=session, params={},
+            session=session,
+            params={},
             webservices={"photosupload": endpoint, "ckdatabasews": endpoint},
         )
         backend = _backend(tmp_path, client)
@@ -403,9 +451,11 @@ async def test_photos_wire_flow_without_network(tmp_path, status):
             result = await send
             assert result.remote_asset_id == "a-1" and result.remote_size_bytes == len(data)
     expected = ["/photosupload/createUploadUrl", "/bytes", "/photosupload/putAsset"]
-    assert calls == (expected if status == 503 else expected + [
-        "/database/1/com.apple.photos.cloud/production/private/records/lookup"
-    ])
+    assert calls == (
+        expected
+        if status == 503
+        else expected + ["/database/1/com.apple.photos.cloud/production/private/records/lookup"]
+    )
     assert seen[0] == 0 and 0 < seen[1] < seen[-1] == len(data)
     assert source.read_bytes() == data
 
@@ -437,7 +487,8 @@ def test_upload_size_survives_full_transport_above_four_gib():
         return nullcontext(reader)
 
     source = SimpleNamespace(
-        name="virtual.mov", open=open_source,
+        name="virtual.mov",
+        open=open_source,
         stat=lambda: SimpleNamespace(st_size=total, st_mtime_ns=0),
     )
 
@@ -470,7 +521,8 @@ def test_upload_size_survives_full_transport_above_four_gib():
         session.mount("https://", Transport())
         endpoint = {"url": "https://mock.icloud.com"}
         client = PhotosAPI(
-            session=session, params={},
+            session=session,
+            params={},
             webservices={"photosupload": endpoint, "ckdatabasews": endpoint},
         )
         assert client.upload_file(source) == UploadReceipt("m-large", "a-large")

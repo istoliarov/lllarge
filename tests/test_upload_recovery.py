@@ -36,16 +36,27 @@ class Wire(requests.adapters.BaseAdapter):
         self.fingerprint = "opaque"
 
     def records(self):
-        resource = {"size": len(_DATA), "fileChecksum": self.fingerprint,
-                    "downloadURL": "https://mock.icloud.com/original"}
+        resource = {
+            "size": len(_DATA),
+            "fileChecksum": self.fingerprint,
+            "downloadURL": "https://mock.icloud.com/original",
+        }
         return [
-            {"recordName": "a", "recordType": "CPLAsset", "fields": {
-                "masterRef": {"value": {"recordName": "m"}},
-            }},
-            {"recordName": "m", "recordType": "CPLMaster", "fields": {
-                "filenameEnc": {"type": "STRING", "value": "example.mov"},
-                "resOriginalRes": {"value": resource},
-            }},
+            {
+                "recordName": "a",
+                "recordType": "CPLAsset",
+                "fields": {
+                    "masterRef": {"value": {"recordName": "m"}},
+                },
+            },
+            {
+                "recordName": "m",
+                "recordType": "CPLMaster",
+                "fields": {
+                    "filenameEnc": {"type": "STRING", "value": "example.mov"},
+                    "resOriginalRes": {"value": resource},
+                },
+            },
         ]
 
     def send(self, request, **kwargs):
@@ -54,7 +65,7 @@ class Wire(requests.adapters.BaseAdapter):
         response = requests.Response()
         response.status_code = 200
         if step == "createUploadUrl":
-            key, = json.loads(request.body)["assets"]
+            (key,) = json.loads(request.body)["assets"]
             body = {"uploadUrls": {key: "https://mock.icloud.com/bytes"}}
         elif step == "bytes":
             assert request.body.read() == _DATA
@@ -77,8 +88,16 @@ class Wire(requests.adapters.BaseAdapter):
             body = {"zones": [{"zoneID": _ZONE, "syncToken": "before"}]}
         elif step == "zone":
             assert json.loads(request.body)["zones"][0]["syncToken"] == "before"
-            body = {"zones": [{"zoneID": _ZONE, "syncToken": "after", "moreComing": True,
-                               "records": self.records()}]}
+            body = {
+                "zones": [
+                    {
+                        "zoneID": _ZONE,
+                        "syncToken": "after",
+                        "moreComing": True,
+                        "records": self.records(),
+                    }
+                ]
+            }
         elif step == "original":
             response._content = self.content
             response._content_consumed = True
@@ -107,21 +126,34 @@ def wire(tmp_path):
         session.mount("https://", adapter)
         url = {"url": "https://mock.icloud.com"}
         photos = PhotosAPI(
-            session=session, webservices={"photosupload": url, "ckdatabasews": url}, params={},
+            session=session,
+            webservices={"photosupload": url, "ckdatabasews": url},
+            params={},
         )
         backend = ICloudPhotosBackend(tmp_path / "fake")
         backend._api = SimpleNamespace(photos=photos, is_trusted_session=True, requires_2fa=False)
         clock = [0.0]
         backend._pacer = RequestPacer(
-            clock=lambda: clock[0], sleep=lambda delay: clock.__setitem__(0, clock[0] + delay),
+            clock=lambda: clock[0],
+            sleep=lambda delay: clock.__setitem__(0, clock[0] + delay),
         )
         yield source, backend, adapter, clock
         assert source.read_bytes() == _DATA
 
 
-@pytest.mark.parametrize("case", [
-    "reply", "http", "missing", "wrong", "no_ids", "expired", "checksum", "checksum_miss",
-])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "reply",
+        "http",
+        "missing",
+        "wrong",
+        "no_ids",
+        "expired",
+        "checksum",
+        "checksum_miss",
+    ],
+)
 async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store, app_paths):
     source, backend, transport, clock = wire
     transport.register["retryAfter"] = 0.02
@@ -138,7 +170,10 @@ async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store
         transport.content = b"different"
     settings = UserSettings(prevent_sleep=False)
     job, _ = run_upload_dry_run(
-        store=store, sources=[source], service=backend.service_name, settings=settings,
+        store=store,
+        sources=[source],
+        service=backend.service_name,
+        settings=settings,
     )
     journal = Journal(app_paths, store, demo=True, recovered=0)
     audits = []
@@ -156,13 +191,16 @@ async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store
                 backend._reconciliation.clear_hints()
 
     engine = TransferEngine(
-        store=store, backend=backend, settings=settings, events=EventBus(observer=observe),
+        store=store,
+        backend=backend,
+        settings=settings,
+        events=EventBus(observer=observe),
         base_backoff_sec=0,
     )
     engine.audit = audit
     await engine.start_job(job.id)
     await engine.wait_job(job.id, timeout=3)
-    item, = store.list_items(job.id).items
+    (item,) = store.list_items(job.id).items
     matched = case in ("reply", "http", "checksum")
     checked = case not in ("no_ids", "expired")
     expected = ["createUploadUrl", "bytes", "putAsset"]
@@ -179,7 +217,8 @@ async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store
     assert stats["retried_bytes"] == 0
     assert stats["registration_checks"] == {
         "scheduled": int(case != "no_ids"),
-        "verified": int(matched), "unresolved": int(not matched and case != "no_ids"),
+        "verified": int(matched),
+        "unresolved": int(not matched and case != "no_ids"),
     }
     assert stats["registration_503"]["pair" if transport.with_ids else "missing"] == 1
     assert sum(stats["registration_503"].values()) == 1
@@ -211,7 +250,10 @@ async def test_uncertain_fast_recovery_uses_bytes_not_receipt(wire, ids):
 
 @pytest.mark.parametrize("case", ["match", "wrong_hash", "different_token", "no_cursor", "paused"])
 async def test_non_json_registration_uses_bounded_read_only_check(
-    wire, case, store, app_paths,
+    wire,
+    case,
+    store,
+    app_paths,
 ):
     source, backend, transport, clock = wire
     transport.http_status = 503
@@ -224,7 +266,9 @@ async def test_non_json_registration_uses_bounded_read_only_check(
         assert await backend.catalog_cursor() == "before"
     journal = Journal(app_paths, store, demo=True, recovered=0)
     engine = TransferEngine(
-        store=store, backend=backend, settings=UserSettings(prevent_sleep=False),
+        store=store,
+        backend=backend,
+        settings=UserSettings(prevent_sleep=False),
         events=EventBus(observer=journal.observe),
     )
     try:
@@ -236,11 +280,16 @@ async def test_non_json_registration_uses_bounded_read_only_check(
         if case != "no_cursor":
             with pytest.raises(RequestDeferred):
                 await backend.check_registration(
-                    source.name, len(_DATA), "a", can_poll=lambda: True,
+                    source.name,
+                    len(_DATA),
+                    "a",
+                    can_poll=lambda: True,
                 )
         clock[0] += 5
         found = await backend.check_registration(
-            source.name, len(_DATA), hashlib.sha256(_DATA).hexdigest(),
+            source.name,
+            len(_DATA),
+            hashlib.sha256(_DATA).hexdigest(),
             can_poll=lambda: case != "paused",
         )
         assert found == ("a" if case == "match" else None)
@@ -249,9 +298,15 @@ async def test_non_json_registration_uses_bounded_read_only_check(
         assert transport.steps.count("putAsset") == transport.steps.count("bytes") == 1
         assert not set(transport.steps) & {"batch", "query", "lookup"}
         report = journal.snapshot()
-        assert report["photosupload_503"] == [{
-            "stage": "register", "kind": "html", "count": 1, "min_bytes": 19, "max_bytes": 19,
-        }]
+        assert report["photosupload_503"] == [
+            {
+                "stage": "register",
+                "kind": "html",
+                "count": 1,
+                "min_bytes": 19,
+                "max_bytes": 19,
+            }
+        ]
         assert report["checksum_hints"] == int(case != "no_cursor")
         assert "HTML · 19 Б" in report["items"][0]["detail"]
         assert not any(k in json.dumps(report) for k in ("opaque", "secret", "private"))
@@ -277,7 +332,8 @@ async def test_locally_deferred_registration_resumes_without_resending_body(wire
     source, backend, transport, clock = wire
     stop = True
     backend.configure_requests(
-        lambda: 10 if stop and "bytes" in transport.steps else 0, lambda *_: None,
+        lambda: 10 if stop and "bytes" in transport.steps else 0,
+        lambda *_: None,
     )
     with pytest.raises(RequestDeferred) as error:
         await backend.register_upload(source)
@@ -293,7 +349,8 @@ async def test_locally_deferred_registration_resumes_without_resending_body(wire
 async def test_registration_response_loss_after_defer_does_not_replay(wire):
     source, backend, transport, clock = wire
     backend.configure_requests(
-        lambda: 10 if "bytes" in transport.steps and clock[0] < 10 else 0, lambda *_: None,
+        lambda: 10 if "bytes" in transport.steps and clock[0] < 10 else 0,
+        lambda *_: None,
     )
     with pytest.raises(RequestDeferred):
         await backend.register_upload(source)

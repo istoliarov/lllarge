@@ -224,7 +224,8 @@ def _finish_localized(app: Any, args: argparse.Namespace) -> int:
     """Never start a second owner of the database while the first one is closing."""
     ctx = app.state.ctx
     if (
-        ctx.shutdown_complete and getattr(ctx, "pending_update", None) is not None
+        ctx.shutdown_complete
+        and getattr(ctx, "pending_update", None) is not None
         and ctx.updater.last_info.install_on_exit
     ):
         try:
@@ -236,17 +237,17 @@ def _finish_localized(app: Any, args: argparse.Namespace) -> int:
             import ctypes
 
             ctypes.windll.user32.MessageBoxW(
-                0, tr("msg.update_failed"),
-                "lllarge", 0x30,
+                0,
+                tr("msg.update_failed"),
+                "lllarge",
+                0x30,
             )
         return 1
     if not ctx.restart_after_install:
         return 0
     try:
         if not ctx.shutdown_complete:
-            raise installation.InstallationError(
-                tr("msg.abnormal_exit")
-            )
+            raise installation.InstallationError(tr("msg.abnormal_exit"))
         installation.launch_installed(
             data_dir=ctx.paths.root if args.data_dir else None,
             port=args.port,
@@ -277,9 +278,7 @@ def _main(argv: list[str]) -> int:
         description=tr("cli.description"),
     )
     parser.add_argument("--port", type=int, default=0, help=tr("cli.port"))
-    parser.add_argument(
-        "--no-browser", action="store_true", help=tr("cli.server")
-    )
+    parser.add_argument("--no-browser", action="store_true", help=tr("cli.server"))
     parser.add_argument("--browser", action="store_true", help=tr("cli.browser"))
     parser.add_argument("--mock", action="store_true", help=tr("cli.mock"))
     parser.add_argument("--data-dir", type=Path, default=None, help=tr("cli.data_dir"))

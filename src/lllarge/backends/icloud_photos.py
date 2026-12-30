@@ -139,8 +139,10 @@ def _classify_icloud_exception(exc: Exception) -> Exception:
     if isinstance(exc, LLLargeError):
         return exc
     detail = type(exc).__name__
-    if isinstance(exc, (PyiCloud2SARequiredException, PyiCloudFailedLoginException,
-                        PyiCloudFailedMFAException)):
+    if isinstance(
+        exc,
+        (PyiCloud2SARequiredException, PyiCloudFailedLoginException, PyiCloudFailedMFAException),
+    ):
         return AuthExpiredError(detail, http_status=401)
     if isinstance(exc, PyiCloudServiceNotActivatedException):
         return AuthExpiredError(detail, http_status=403)
@@ -161,8 +163,16 @@ def _classify_icloud_exception(exc: Exception) -> Exception:
             except LLLargeError as error:
                 return error
         return TransientNetworkError(detail)
-    if isinstance(exc, (PyiCloudConnectionException, PyiCloudConnectionErrorException,
-                        requests.RequestException, TimeoutError, ConnectionError)):
+    if isinstance(
+        exc,
+        (
+            PyiCloudConnectionException,
+            PyiCloudConnectionErrorException,
+            requests.RequestException,
+            TimeoutError,
+            ConnectionError,
+        ),
+    ):
         return TransientNetworkError(detail)
     if isinstance(exc, PyiCloudException):
         return PermanentAssetError(detail)
@@ -220,10 +230,12 @@ class ICloudPhotosBackend:
         self._pacer.confirmed(size, started_at)
 
     def configure_requests(
-        self, remaining: Callable[[], float],
+        self,
+        remaining: Callable[[], float],
         observe: RequestObserver,
     ) -> None:
         self._pacer.remaining = remaining
+
         def on_stage(stage: str, elapsed: float, outcome: RequestOutcome, waited: float) -> None:
             if stage == "catalog" and _reconciling.get():
                 stage = "reconcile"
@@ -523,16 +535,23 @@ class ICloudPhotosBackend:
             if candidate and (getattr(candidate, "id", None) or candidate.asset_id) == asset_id:
                 return candidate
             return None
-        return next((p for p in album if (
-            getattr(p, "id", None) or getattr(p, "asset_id", None)
-        ) == asset_id), None)
+        return next(
+            (
+                p
+                for p in album
+                if (getattr(p, "id", None) or getattr(p, "asset_id", None)) == asset_id
+            ),
+            None,
+        )
 
     def _photo_to_remote_asset(self, photo: Any, album_name: str | None = None) -> RemoteAsset:
         asset_id = str(getattr(photo, "id", None) or getattr(photo, "asset_id", ""))
         self._cache_photo(asset_id, photo)
         created_val = getattr(photo, "created", None) or getattr(photo, "asset_date", None)
-        created_iso = created_val.isoformat() if hasattr(created_val, "isoformat") else (
-            str(created_val) if created_val else None
+        created_iso = (
+            created_val.isoformat()
+            if hasattr(created_val, "isoformat")
+            else (str(created_val) if created_val else None)
         )
         item_type = str(getattr(photo, "item_type", "image") or "image").lower()
         is_live = bool(getattr(photo, "is_live_photo", False))
@@ -631,7 +650,9 @@ class ICloudPhotosBackend:
 
     def _hash_stream(self, api: Any, url: str, size: int) -> str:
         response = get_original(
-            self._photos(api).session, url, pacer=self._pacer,
+            self._photos(api).session,
+            url,
+            pacer=self._pacer,
             stage="reconcile" if _reconciling.get() else "catalog",
         )
         with closing(response):
@@ -659,12 +680,21 @@ class ICloudPhotosBackend:
             current = self._photo_to_remote_asset(photo)
             size = asset.live_video_size_bytes if live_video else asset.size_bytes
             url = photo.download_url("original_video" if live_video else "original")
-            if not url or not size or (
-                current.size_bytes, current.checksum,
-                current.live_video_size_bytes, current.live_video_checksum
-            ) != (
-                asset.size_bytes, asset.checksum, asset.live_video_size_bytes,
-                asset.live_video_checksum
+            if (
+                not url
+                or not size
+                or (
+                    current.size_bytes,
+                    current.checksum,
+                    current.live_video_size_bytes,
+                    current.live_video_checksum,
+                )
+                != (
+                    asset.size_bytes,
+                    asset.checksum,
+                    asset.live_video_size_bytes,
+                    asset.live_video_checksum,
+                )
             ):
                 raise TransientNetworkError("Original changed during verification")
             return self._hash_stream(api, url, size)
@@ -677,14 +707,23 @@ class ICloudPhotosBackend:
             raise _classify_icloud_exception(exc) from exc
 
     async def check_registration(
-        self, filename: str, size: int, sha256: str, *, can_poll: Callable[[], bool],
+        self,
+        filename: str,
+        size: int,
+        sha256: str,
+        *,
+        can_poll: Callable[[], bool],
     ) -> str | None:
         token = _reconciling.set(True)
         try:
             if self._api is None:
                 return None
             return await asyncio.to_thread(
-                self._reconciliation.check_registration, self._api, filename, size, sha256,
+                self._reconciliation.check_registration,
+                self._api,
+                filename,
+                size,
+                sha256,
                 can_poll,
             )
         except Exception as exc:
@@ -726,7 +765,10 @@ class ICloudPhotosBackend:
         return result
 
     async def register_upload(
-        self, source_path: Path, *, on_progress: ProgressCallback | None = None,
+        self,
+        source_path: Path,
+        *,
+        on_progress: ProgressCallback | None = None,
         can_send: Callable[[], bool] = lambda: True,
     ) -> UploadReceipt | UploadResult:
         def _do_upload() -> UploadReceipt | UploadResult:
@@ -762,15 +804,20 @@ class ICloudPhotosBackend:
                 error = _classify_icloud_exception(exc)
                 if body_read or getattr(exc, "registration_started", False):
                     available = self._reconciliation.remember_hint(
-                        api, source_path.name, total, getattr(exc, "receipt_hint", None),
+                        api,
+                        source_path.name,
+                        total,
+                        getattr(exc, "receipt_hint", None),
                         getattr(exc, "original_checksum", None),
                     )
                     if not isinstance(error, LLLargeError):
                         error = unconfirmed()
                     error.upload_uncertain = True
-                    if (isinstance(error, ServiceUnavailableError)
-                            and getattr(exc, "registration_started", False)
-                            and available):
+                    if (
+                        isinstance(error, ServiceUnavailableError)
+                        and getattr(exc, "registration_started", False)
+                        and available
+                    ):
                         error.registration_check_available = True
                         if not isinstance(getattr(exc, "receipt_hint", None), UploadReceipt):
                             self._pacer.registration_event("checksum_hint")
@@ -807,7 +854,11 @@ class ICloudPhotosBackend:
             _can_send.reset(token)
 
     async def confirm_upload(
-        self, receipt: UploadReceipt, expected_size: int, *, can_poll: Callable[[], bool],
+        self,
+        receipt: UploadReceipt,
+        expected_size: int,
+        *,
+        can_poll: Callable[[], bool],
     ) -> UploadResult:
         try:
             client = await asyncio.to_thread(lambda: self._photos(self._require_api()))
@@ -872,9 +923,7 @@ class ICloudPhotosBackend:
             api = self._require_api()
             photo = self._lookup_photo(remote_asset_id)
             if photo is None:
-                raise PermanentAssetError(
-                    tr("msg.item_missing", remote_asset_id), http_status=404
-                )
+                raise PermanentAssetError(tr("msg.item_missing", remote_asset_id), http_status=404)
 
             resource = "original_video" if live_video else "original"
             meta = self._photo_to_remote_asset(photo)
@@ -887,10 +936,12 @@ class ICloudPhotosBackend:
             url = photo.download_url(resource)
             if not url:
                 raise PermanentAssetError(
-                    "Original resource unavailable", http_status=404,
+                    "Original resource unavailable",
+                    http_status=404,
                     user_message=(
                         tr("msg.live_video_missing")
-                        if live_video else tr("msg.original_link_missing")
+                        if live_video
+                        else tr("msg.original_link_missing")
                     ),
                 )
 
@@ -904,7 +955,10 @@ class ICloudPhotosBackend:
             with open(target, "r+b" if existing else "x+b") as output:
                 while True:
                     response = get_original(
-                        self._photos(api).session, url, offset=offset, pacer=self._pacer,
+                        self._photos(api).session,
+                        url,
+                        offset=offset,
+                        pacer=self._pacer,
                         stage="download",
                     )
                     with closing(response):

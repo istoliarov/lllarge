@@ -19,7 +19,9 @@ from lllarge.errors import (
 
 def photo(asset_id, name="sample.mov", size=4):
     return SimpleNamespace(
-        id=asset_id, filename=name, size=size,
+        id=asset_id,
+        filename=name,
+        size=size,
         download_url=lambda version: f"https://mock.icloud-content.com/{asset_id}",
     )
 
@@ -46,7 +48,9 @@ class Library:
         if isinstance(payload, Exception):
             raise payload
         return SimpleNamespace(
-            status_code=200, iter_content=lambda chunk_size: iter([payload]), close=lambda: None,
+            status_code=200,
+            iter_content=lambda chunk_size: iter([payload]),
+            close=lambda: None,
         )
 
 
@@ -67,7 +71,9 @@ async def test_one_scan_for_conflicting_and_duplicate_keys_stops_early(tmp_path)
     backend = ICloudPhotosBackend(tmp_path)
     backend._api = cloud.api
     results = await asyncio.gather(
-        find(backend, b"5678"), find(backend, b"1234"), find(backend, b"1234"),
+        find(backend, b"5678"),
+        find(backend, b"1234"),
+        find(backend, b"1234"),
     )
     assert results == ["second", "first", "first"]
     assert cloud.scans == 1 and cloud.reads == ["wrong_bytes", "first", "second"]
@@ -104,7 +110,9 @@ async def test_broken_original_isolated_and_unfinished_page_reports_server_delay
     backend = ICloudPhotosBackend(tmp_path)
     backend._api = cloud.api
     broken, verified, missing = await asyncio.gather(
-        find(backend, b"1234", "broken.mov"), find(backend, b"1234"), find(backend, b"5678"),
+        find(backend, b"1234", "broken.mov"),
+        find(backend, b"1234"),
+        find(backend, b"5678"),
         return_exceptions=True,
     )
     assert isinstance(broken, PermanentAssetError)
@@ -178,8 +186,7 @@ async def test_throttle_applies_to_late_waiters_and_blocked_producers(tmp_path, 
     try:
         assert await asyncio.to_thread(started.wait, 5)
         late = [
-            asyncio.create_task(find(backend, b"1234"))
-            for _ in range(reconciliation.MAX_BATCH + 2)
+            asyncio.create_task(find(backend, b"1234")) for _ in range(reconciliation.MAX_BATCH + 2)
         ]
         await asyncio.sleep(0)
     finally:

@@ -33,18 +33,33 @@ _STAGES = {
 }
 # Append only. These indexes are stored in the numeric request_limit records.
 _ENDPOINTS = {
-    "reserve": "createUploadUrl", "bytes": "log.bytes", "register": "putAsset",
-    "confirm": "records/lookup", "reconcile": "log.reconcile",
-    "catalog": "log.catalog", "download": "log.download",
+    "reserve": "createUploadUrl",
+    "bytes": "log.bytes",
+    "register": "putAsset",
+    "confirm": "records/lookup",
+    "reconcile": "log.reconcile",
+    "catalog": "log.catalog",
+    "download": "log.download",
 }
 _SERVICES = ("photosupload", "cloudkit", "media")
-_BODY_KINDS = {"empty": "log.empty", "html": "HTML", "json": "JSON", "text": "log.text",
-               "other": "log.other"}
+_BODY_KINDS = {
+    "empty": "log.empty",
+    "html": "HTML",
+    "json": "JSON",
+    "text": "log.text",
+    "other": "log.other",
+}
 _GAPS = (500, 750, 1000, 2000, 4000)
 _AUDIT_FIELDS = ("verified", "missing", "different", "unknown", "unresolved", "copies")
 _CODES = (
-    "", "THROTTLED", "TRY_AGAIN_LATER", "SERVICE_UNAVAILABLE", "AUTHENTICATION_REQUIRED",
-    "AUTHENTICATION_FAILED", "ACCESS_DENIED", "INTERNAL_ERROR",
+    "",
+    "THROTTLED",
+    "TRY_AGAIN_LATER",
+    "SERVICE_UNAVAILABLE",
+    "AUTHENTICATION_REQUIRED",
+    "AUTHENTICATION_FAILED",
+    "ACCESS_DENIED",
+    "INTERNAL_ERROR",
 )
 _START = "log.startup"
 _PLAN = "log.plan"
@@ -71,7 +86,9 @@ _EVENTS = {
     },
     **{
         "pace_" + reason: (
-            "info", "log.auto", message,
+            "info",
+            "log.auto",
+            message,
             "log.pace",
         )
         for reason, message in _PACE_REASONS.items()
@@ -86,27 +103,32 @@ _EVENTS = {
     "auth_expired": ("warning", "log.account", "log.sign_in_again", ""),
     "index": ("info", "log.catalog", "log.catalog_updated", "log.item_count"),
     "auto_growth": ("info", "log.auto", "log.limit_raised", "log.limit"),
-    "auto_hold": ("warning", "log.auto", "log.hold",
-                  "log.hold_detail"),
+    "auto_hold": ("warning", "log.auto", "log.hold", "log.hold_detail"),
     "manual": ("info", "log.transfer", "log.manual", "log.limit"),
     "automatic": ("info", "log.transfer", "log.automatic", ""),
     "pending": ("warning", "log.transfer", "log.pending", "log.file"),
-    "audit": ("info", "log.catalog", "log.audit",
-              "log.audit_detail"),
+    "audit": ("info", "log.catalog", "log.audit", "log.audit_detail"),
     "index_error": ("error", "log.catalog", "log.catalog_error", ""),
     "warm_error": ("warning", "log.catalog", "log.background_error", ""),
     "empty_index": ("info", "log.catalog", "log.empty_catalog", "log.nothing_to_compare"),
     "missing_hash": (
-        "info", "log.catalog", "log.hashes", "log.missing_hash",
+        "info",
+        "log.catalog",
+        "log.hashes",
+        "log.missing_hash",
     ),
     "uncertain": ("warning", "log.catalog", "log.possible_copies", "log.unchecked"),
     "coverage": ("info", "log.catalog", "log.hashes_ready", "log.hash_count"),
     "upload": (
-        "info", "log.analysis", "log.upload_plan",
+        "info",
+        "log.analysis",
+        "log.upload_plan",
         "log.upload_duplicates",
     ),
     "download": (
-        "info", "log.analysis", "log.download_plan",
+        "info",
+        "log.analysis",
+        "log.download_plan",
         "log.already_on_disk",
     ),
     "unreadable": ("warning", "log.analysis", "log.files_unavailable", "log.unreadable"),
@@ -119,16 +141,22 @@ _EVENTS = {
     "partial": ("warning", "log.transfer", "log.partial", _JOB),
     "item_failed": ("error", "log.transfer", "log.copy_failed", ""),
     "network_offline": (
-        "warning", "log.network", "log.retry",
+        "warning",
+        "log.network",
+        "log.retry",
         "log.retry_delay",
     ),
     "network_online": ("info", "log.network", "log.online", ""),
     "service_wait": (
-        "warning", "log.network", "log.unavailable",
+        "warning",
+        "log.network",
+        "log.unavailable",
         "log.wait",
     ),
     "confirmation_wait": (
-        "warning", "log.network", "log.confirmation_wait",
+        "warning",
+        "log.network",
+        "log.confirmation_wait",
         "log.verify_later",
     ),
 }
@@ -165,11 +193,15 @@ class _StageStats:
 
     def snapshot(self, stage: str) -> dict[str, str | int]:
         return {
-            "stage": stage, "label": tr(_STAGES[stage]), "count": self.count,
+            "stage": stage,
+            "label": tr(_STAGES[stage]),
+            "count": self.count,
             "mean_ms": round(self.seconds * 1000 / self.count) if self.count else 0,
             "wait_ms": round(self.waited * 1000),
-            "errors": self.errors, "http_503": self.http_503,
-            "body_503": self.body_503, "deferred": self.deferred,
+            "errors": self.errors,
+            "http_503": self.http_503,
+            "body_503": self.body_503,
+            "deferred": self.deferred,
         }
 
 
@@ -190,7 +222,8 @@ class _Throughput:
     def totals(self, now: float) -> dict[str, int]:
         seconds = self.elapsed + (now - self.since if self.since is not None else 0)
         return {
-            "active_ms": round(seconds * 1000), "confirmed_items": self.confirmed,
+            "active_ms": round(seconds * 1000),
+            "confirmed_items": self.confirmed,
             "confirmed_bytes": self.volume,
             "confirmed_bps": round(self.volume / seconds) if seconds > 0 else 0,
         }
@@ -202,9 +235,12 @@ class _LevelStats(_Throughput):
 
     def snapshot(self, auto: bool, limit: int, now: float) -> dict[str, int | str]:
         return {
-            "mode": "auto" if auto else "manual", "limit": limit,
-            **self.totals(now), "requests": self.requests.count,
-            "errors": self.requests.errors, "http_503": self.requests.http_503,
+            "mode": "auto" if auto else "manual",
+            "limit": limit,
+            **self.totals(now),
+            "requests": self.requests.count,
+            "errors": self.requests.errors,
+            "http_503": self.requests.http_503,
             "body_503": self.requests.body_503,
         }
 
@@ -225,8 +261,13 @@ def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
     index, service, status, nested, code, header, body, starts, gap = counts[:9]
     if len(counts) not in (9, 13, 14, 16):
         raise ValueError
-    if (index >= len(_ENDPOINTS) or service >= len(_SERVICES) or code >= len(_CODES)
-            or status not in (409, 421, 429, 503) or (nested and not 100 <= nested <= 599)):
+    if (
+        index >= len(_ENDPOINTS)
+        or service >= len(_SERVICES)
+        or code >= len(_CODES)
+        or status not in (409, 421, 429, 503)
+        or (nested and not 100 <= nested <= 599)
+    ):
         raise ValueError
     endpoint = _label(tuple(_ENDPOINTS.values())[index])
     message = tr("log.endpoint_code", endpoint, status)
@@ -237,7 +278,7 @@ def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
         fields.append(_CODES[code])
     for label, delay in (("Retry-After", header), (tr("log.body_retry_after"), body)):
         if delay:
-            fields.append(tr("log.retry_seconds", label, f'{(delay - 1) / 1000:g}'))
+            fields.append(tr("log.retry_seconds", label, f"{(delay - 1) / 1000:g}"))
     if status != 409 and not header and not body:
         fields.append(tr("log.no_delay"))
     fields.append(tr("log.starts", starts))
@@ -316,9 +357,18 @@ class Journal:
         self._bodies: dict[tuple[str, str], dict[str, int]] = {}
         self._audit_checks = dict.fromkeys(("verified", "unresolved", "live_video"), 0)
         self._last_audit: dict[str, int] | None = None
-        self._registration_503 = dict.fromkeys((
-            "pair", "missing", "partial", "invalid", "object", "non_json", "unexpected",
-        ), 0)
+        self._registration_503 = dict.fromkeys(
+            (
+                "pair",
+                "missing",
+                "partial",
+                "invalid",
+                "object",
+                "non_json",
+                "unexpected",
+            ),
+            0,
+        )
         self._levels: dict[tuple[bool, int], _LevelStats] = {}
         self._active: _LevelStats | None = None
         self._receipts = dict.fromkeys(("saved", "restored", "expired", "evicted"), 0)
@@ -374,8 +424,12 @@ class Journal:
         if self._path.is_symlink():
             raise OSError
         tmp = NamedTemporaryFile(
-            dir=self._path.parent, prefix=self._temp_prefix, suffix=".tmp",
-            mode="w", encoding="ascii", delete=False,
+            dir=self._path.parent,
+            prefix=self._temp_prefix,
+            suffix=".tmp",
+            mode="w",
+            encoding="ascii",
+            delete=False,
         )
         try:
             with tmp:
@@ -427,11 +481,13 @@ class Journal:
                 "photosupload_gap_ms": self._last_gap_ms,
                 "photosupload_throughput": [
                     {"gap_ms": gap, **stats.totals(now)}
-                    for gap, stats in sorted(self._speeds.items()) if self._last_gap_ms
+                    for gap, stats in sorted(self._speeds.items())
+                    if self._last_gap_ms
                 ],
                 "photosupload_intervals": [
                     {
-                        "gap_ms": gap, **stats.snapshot(stage),
+                        "gap_ms": gap,
+                        **stats.snapshot(stage),
                         "successes": stats.count - stats.errors,
                     }
                     for (gap, stage), stats in sorted(self._intervals.items())
@@ -443,7 +499,8 @@ class Journal:
                 "items": [_render(row) for row in reversed(self._rows)],
                 "persisted": self._persisted,
                 "upload_stages": [
-                    stats.snapshot(stage) for stage, stats in self._stages.items()
+                    stats.snapshot(stage)
+                    for stage, stats in self._stages.items()
                     if stats.count or stats.deferred
                 ],
                 "service_peaks": dict(self._peaks),
@@ -456,21 +513,28 @@ class Journal:
                     str(window): round(
                         sum(size for t, size in self._confirmed if t > now - window)
                         / max(1, min(window, now - self._started))
-                    ) for window in (60, 300, 900)
+                    )
+                    for window in (60, 300, 900)
                 },
             }
 
     def plan(self, summary: DryRunSummary) -> None:
         counts = (
-            summary.discovered_files, summary.to_transfer_count, summary.to_transfer_bytes,
-            summary.live_pairs_to_transfer, summary.max_file_bytes,
+            summary.discovered_files,
+            summary.to_transfer_count,
+            summary.to_transfer_bytes,
+            summary.live_pairs_to_transfer,
+            summary.max_file_bytes,
         )
         if summary.direction == "upload":
             if summary.unverified_upload_files:
                 self.record("uncertain", summary.unverified_upload_files)
             self.record(
-                "upload", *counts, summary.in_batch_duplicate_count,
-                summary.local_db_duplicate_count, summary.remote_duplicate_count,
+                "upload",
+                *counts,
+                summary.in_batch_duplicate_count,
+                summary.local_db_duplicate_count,
+                summary.remote_duplicate_count,
             )
             if summary.catalog_total == 0:
                 self.record("empty_index")
@@ -611,13 +675,21 @@ class Journal:
                         self._active.requests.add(data)
                     service = data.get("service")
                     starts = data.get("starts", 0)
-                    if (type(service) is not str or service not in _SERVICES
-                            or type(starts) is not int or not 0 <= starts < 2**31):
+                    if (
+                        type(service) is not str
+                        or service not in _SERVICES
+                        or type(starts) is not int
+                        or not 0 <= starts < 2**31
+                    ):
                         return
                     # The new interval returned in an error describes the *next* request.
                     gap = data.get("start_gap_ms")
-                    if (service == "photosupload" and stage in ("reserve", "register")
-                            and type(gap) is int and gap in _GAPS):
+                    if (
+                        service == "photosupload"
+                        and stage in ("reserve", "register")
+                        and type(gap) is int
+                        and gap in _GAPS
+                    ):
                         self._intervals.setdefault((gap, stage), _StageStats()).add(data)
                         after = data.get("gap_ms")
                         if type(after) is int and after in _GAPS:
@@ -631,8 +703,11 @@ class Journal:
                         gap = 0
                     self._peaks[service] = max(self._peaks[service], starts)
                     windows = data.get("windows", (0, 0, 0))
-                    if (type(windows) is not tuple or len(windows) != 3
-                            or any(type(n) is not int or not 0 <= n < 2**31 for n in windows)):
+                    if (
+                        type(windows) is not tuple
+                        or len(windows) != 3
+                        or any(type(n) is not int or not 0 <= n < 2**31 for n in windows)
+                    ):
                         return
                     self._windows[service] = tuple(map(max, self._windows[service], windows))
                     status = data.get("status") or data.get("http_status")
@@ -648,24 +723,42 @@ class Journal:
                     if status in (409, 421, 429, 503):
                         extra = ()
                         kind, length = data.get("response_kind"), data.get("response_bytes")
-                        if (stage in ("register", "reserve") and data.get("http_status") == 503
-                                and type(kind) is str and kind in _BODY_KINDS
-                                and type(length) is int and 0 <= length < 2**63):
+                        if (
+                            stage in ("register", "reserve")
+                            and data.get("http_status") == 503
+                            and type(kind) is str
+                            and kind in _BODY_KINDS
+                            and type(length) is int
+                            and 0 <= length < 2**63
+                        ):
                             extra = (tuple(_BODY_KINDS).index(kind), length)
-                            stats = self._bodies.setdefault((stage, kind), {
-                                "count": 0, "min_bytes": length, "max_bytes": length,
-                            })
+                            stats = self._bodies.setdefault(
+                                (stage, kind),
+                                {
+                                    "count": 0,
+                                    "min_bytes": length,
+                                    "max_bytes": length,
+                                },
+                            )
                             stats["count"] += 1
                             stats["min_bytes"] = min(stats["min_bytes"], length)
                             stats["max_bytes"] = max(stats["max_bytes"], length)
                         code = data.get("server_code")
                         self.record(
-                            "request_limit", tuple(_ENDPOINTS).index(stage),
-                            _SERVICES.index(service), status, data.get("response_status") or 0,
+                            "request_limit",
+                            tuple(_ENDPOINTS).index(stage),
+                            _SERVICES.index(service),
+                            status,
+                            data.get("response_status") or 0,
                             _CODES.index(code) if code in _CODES else 0,
                             _delay_field(data.get("header_after")),
-                            _delay_field(data.get("body_after")), starts, data.get("gap_ms", 0),
-                            self._number(data), *windows, gap, *extra,
+                            _delay_field(data.get("body_after")),
+                            starts,
+                            data.get("gap_ms", 0),
+                            self._number(data),
+                            *windows,
+                            gap,
+                            *extra,
                             http=data.get("http_status"),
                         )
         elif event == "job_status":
@@ -676,12 +769,16 @@ class Journal:
             if job is not None:
                 self.record(
                     "partial" if status == "completed" and job.failed_items else status,
-                    job.completed_items, job.total_items - job.skipped_items,
-                    job.transferred_bytes, job.skipped_items, job.failed_items,
+                    job.completed_items,
+                    job.total_items - job.skipped_items,
+                    job.transferred_bytes,
+                    job.skipped_items,
+                    job.failed_items,
                 )
         elif event == "auth_updated":
             self.account(
-                authenticated=data["authenticated"], requires_2fa=data.get("requires_2fa", False),
+                authenticated=data["authenticated"],
+                requires_2fa=data.get("requires_2fa", False),
                 web_access_ok=data.get("web_access_ok"),
             )
         elif event == "auth_expired":
@@ -690,8 +787,10 @@ class Journal:
         elif event == "remote_index_synced":
             self.record("index", data["indexed"])
         elif event == "catalog_failed":
-            self.record("warm_error" if data.get("background") else "index_error",
-                        http=data.get("http_status"))
+            self.record(
+                "warm_error" if data.get("background") else "index_error",
+                http=data.get("http_status"),
+            )
         elif event in ("item_failed", "network_offline", "network_online"):
             if event == "network_online" and self._outage is not None:
                 self._recovery_ms = round(1000 * (time.monotonic() - self._outage))

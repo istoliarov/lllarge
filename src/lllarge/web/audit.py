@@ -22,8 +22,10 @@ def _parts(item: ItemRecord, *, verify: bool = False) -> list[tuple[int, str | N
         return [(item.total_size_bytes, item.sha256)]
     parts = []
     try:
-        for name, digest in ((item.primary_path, item.sha256),
-                             (item.companion_path, item.companion_sha256)):
+        for name, digest in (
+            (item.primary_path, item.sha256),
+            (item.companion_path, item.companion_sha256),
+        ):
             if name:
                 path = Path(name)
                 size = to_os_path(path).stat().st_size
@@ -38,8 +40,9 @@ def _parts(item: ItemRecord, *, verify: bool = False) -> list[tuple[int, str | N
 class Snapshot:
     """Metadata only. A Live Photo requires both resource hashes under one ID."""
 
-    def __init__(self, store: StateStore, service: str, account: str,
-                 plan: UploadCatalog | None = None):
+    def __init__(
+        self, store: StateStore, service: str, account: str, plan: UploadCatalog | None = None
+    ):
         if not store.catalog_stamp(service, account):
             raise CatalogInterrupted
         self.by_id = defaultdict(list)
@@ -65,8 +68,15 @@ class Snapshot:
                 else:
                     self.unknown += 1
 
-    def duplicates(self, before: set[str] | None, ours: set[str], *, library: bool,
-                   offset: int = 0, limit: int = 50) -> dict:
+    def duplicates(
+        self,
+        before: set[str] | None,
+        ours: set[str],
+        *,
+        library: bool,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> dict:
         groups = []
         count = extra = size = 0
         for key, members in self.groups.items():
@@ -80,13 +90,29 @@ class Snapshot:
             extra += copies
             size += unit * copies
             if offset <= count < offset + limit:
-                groups.append({"bytes": unit, "live": len(key) > 1, "members": [
-                    {"name": name, "before": rid in before if before is not None else None,
-                     "job": rid in ours} for rid, name in members
-                ]})
+                groups.append(
+                    {
+                        "bytes": unit,
+                        "live": len(key) > 1,
+                        "members": [
+                            {
+                                "name": name,
+                                "before": rid in before if before is not None else None,
+                                "job": rid in ours,
+                            }
+                            for rid, name in members
+                        ],
+                    }
+                )
             count += 1
-        return {"groups": groups, "total": count, "copies": extra, "bytes": size,
-                "unknown": self.unknown, "baseline": before is not None}
+        return {
+            "groups": groups,
+            "total": count,
+            "copies": extra,
+            "bytes": size,
+            "unknown": self.unknown,
+            "baseline": before is not None,
+        }
 
     def compare(self, item: ItemRecord) -> str:
         expected = _parts(item)
@@ -109,8 +135,13 @@ class Snapshot:
 
 
 def _claimed(items: list[ItemRecord]) -> set[str]:
-    return {rid for item in items if item.status == "completed"
-            for rid in (item.remote_asset_id, item.companion_remote_asset_id) if rid}
+    return {
+        rid
+        for item in items
+        if item.status == "completed"
+        for rid in (item.remote_asset_id, item.companion_remote_asset_id)
+        if rid
+    }
 
 
 class UploadAudit:
@@ -137,7 +168,10 @@ class UploadAudit:
             if item.companion_path and item.remote_asset_id:
                 if hits[1] and parts[0] in snapshot.by_id.get(item.remote_asset_id, ()):
                     self.store.update_item_status(
-                        item.id, "completed", companion_remote_asset_id=hits[1], clear_error=True,
+                        item.id,
+                        "completed",
+                        companion_remote_asset_id=hits[1],
+                        clear_error=True,
                     )
             elif all(hits):
                 changes.append((hits[0], item.id))
@@ -147,7 +181,9 @@ class UploadAudit:
                 else:
                     # The plan can split a pair, but a running pair cannot send only its still.
                     self.store.update_item_status(
-                        item.id, "failed", error_code="LivePhotoPlanChanged",
+                        item.id,
+                        "failed",
+                        error_code="LivePhotoPlanChanged",
                         error_user_message=tr("msg.video_uploaded"),
                     )
         self.store.update_plan_matches(changes)
@@ -157,31 +193,39 @@ class UploadAudit:
         parts = _parts(item, verify=True)
         ids = [snapshot.exact.get(key) for key in parts]
         if item.companion_path and item.remote_asset_id and ids:
-            ids[0] = item.remote_asset_id if parts[0] in snapshot.by_id.get(
-                item.remote_asset_id, ()
-            ) else None
+            ids[0] = (
+                item.remote_asset_id
+                if parts[0] in snapshot.by_id.get(item.remote_asset_id, ())
+                else None
+            )
         current = int(bool(item.companion_path and item.remote_asset_id))
         if item.pending_asset_id and ids:
             rid = item.pending_asset_id
             ids[current] = rid if parts[current] in snapshot.by_id.get(rid, ()) else None
         if ids and all(ids):
             self.store.update_item_status(
-                item.id, "completed", remote_asset_id=ids[0],
-                companion_remote_asset_id=ids[1] if len(ids) == 2 else None, clear_error=True,
+                item.id,
+                "completed",
+                remote_asset_id=ids[0],
+                companion_remote_asset_id=ids[1] if len(ids) == 2 else None,
+                clear_error=True,
             )
         elif len(ids) == 2 and ids[0] and not current:
             self.store.queue_live_video(item.id, ids[0])
             return "live_video"
         else:
             self.store.update_item_status(
-                item.id, "failed", error_code="UploadUnconfirmed",
+                item.id,
+                "failed",
+                error_code="UploadUnconfirmed",
                 error_user_message=tr("msg.copy_uncertain"),
             )
             return "unresolved"
         return "verified"
 
-    def _finish(self, job: JobRecord, account: str, stop: asyncio.Event,
-                plan: UploadCatalog) -> bool:
+    def _finish(
+        self, job: JobRecord, account: str, stop: asyncio.Event, plan: UploadCatalog
+    ) -> bool:
         snapshot = Snapshot(self.store, job.service, account, plan)
         pending = Counter()
         for item in self._items(job):
@@ -198,9 +242,14 @@ class UploadAudit:
         counts = Counter(status for status, _ in results)
         before = self.store.baseline(job.id)
         report = snapshot.duplicates(before, _claimed(items), library=False, limit=0)
-        counts.update(groups=report["total"], copies=report["copies"], bytes=report["bytes"],
-                      incomplete=report["unknown"], baseline=int(before is not None),
-                      unresolved=sum(i.last_error_code == "UploadUnconfirmed" for i in items))
+        counts.update(
+            groups=report["total"],
+            copies=report["copies"],
+            bytes=report["bytes"],
+            incomplete=report["unknown"],
+            baseline=int(before is not None),
+            unresolved=sum(i.last_error_code == "UploadUnconfirmed" for i in items),
+        )
         if stop.is_set():
             raise CatalogInterrupted
         self.store.save_audit(job.id, dict(counts), results)
@@ -225,19 +274,27 @@ class UploadAudit:
                 return False
             stamp = self.store.catalog_stamp(job.service, account)
             if job.status != "ready" or not stamp or config.get("plan_stamp") != stamp:
-                await self.cloud.refresh(account, UploadCatalog(set()), phase="resume",
-                                         stop=stop.is_set)
+                await self.cloud.refresh(
+                    account, UploadCatalog(set()), phase="resume", stop=stop.is_set
+                )
                 await asyncio.to_thread(self._replan, job, account)
-            await asyncio.to_thread(self.store.prepare_audit, job, account,
-                                    capture=job.status == "ready")
+            await asyncio.to_thread(
+                self.store.prepare_audit, job, account, capture=job.status == "ready"
+            )
             return False
+
         def candidates():
             items = self.store.list_items(job.id, status="verifying", limit=pending).items
             return {size for item in items for size, _ in _parts(item) if size > 0}
 
         plan = UploadCatalog(await asyncio.to_thread(candidates) if pending else set())
-        await self.cloud.refresh(account, plan if plan.sizes else None, verify=bool(plan.sizes),
-                                 phase="final", stop=stop.is_set)
+        await self.cloud.refresh(
+            account,
+            plan if plan.sizes else None,
+            verify=bool(plan.sizes),
+            phase="final",
+            stop=stop.is_set,
+        )
         return await asyncio.to_thread(self._finish, job, account, stop, plan)
 
     async def report(self, account: str, job: JobRecord | None, deep: bool, offset: int) -> dict:
@@ -246,8 +303,13 @@ class UploadAudit:
             await self.cloud.refresh(account)
         snapshot = await asyncio.to_thread(Snapshot, self.store, service, account)
         if deep:
-            sizes = {size for key, count in snapshot.sizes.items() if count > 1 for size in key
-                     if size > 0}
+            sizes = {
+                size
+                for key, count in snapshot.sizes.items()
+                if count > 1
+                for size in key
+                if size > 0
+            }
             if sizes and snapshot.unknown:
                 plan = UploadCatalog(sizes)
                 await self.cloud.refresh(account, plan, verify=True)

@@ -16,6 +16,7 @@ from lllarge.web.templates import STATIC_DIR, ui_template
 @pytest.fixture(autouse=True)
 def offline_tests(monkeypatch):
     """A missing fake must never fall back to a live service or OS credentials."""
+
     def reject(*args, **kwargs):
         pytest.fail("Unexpected real network or credential access in an offline test")
 

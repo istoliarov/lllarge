@@ -193,12 +193,17 @@ def test_same_stem_keeps_every_original_and_checks_video_hash(
     assert {i.filename for i in items} == {"photo.jpg", "photo.heic"}
     store.update_item_status(pair.id, "completed", remote_asset_id="old")
     (src / "photo.mov").write_bytes(b"another video")
-    store.upsert_remote_assets("mock", [
-        RemoteAsset(remote_asset_id="still", filename=pair.filename,
-                    size_bytes=4, checksum=pair.sha256),
-        RemoteAsset(remote_asset_id="other", filename="photo.jpg",
-                    size_bytes=3, checksum="0" * 64),
-    ])
+    store.upsert_remote_assets(
+        "mock",
+        [
+            RemoteAsset(
+                remote_asset_id="still", filename=pair.filename, size_bytes=4, checksum=pair.sha256
+            ),
+            RemoteAsset(
+                remote_asset_id="other", filename="photo.jpg", size_bytes=3, checksum="0" * 64
+            ),
+        ],
+    )
     _, again = run_upload_dry_run(
         store=store, sources=[src], service="mock", settings=UserSettings()
     )
@@ -243,11 +248,16 @@ def test_live_identifier_wins_over_matching_filename(store: StateStore, tmp_path
     assert Path(items["one.heic"].companion_path).name == "renamed.mov"
     assert items["one.mov"].item_kind == "file"
     stills, _ = run_upload_dry_run(
-        store=store, sources=[tmp_path], service="mock",
+        store=store,
+        sources=[tmp_path],
+        service="mock",
         settings=UserSettings(live_photo_mode="still_only"),
     )
     assert {i.filename for i in store.list_items(stills.id).items} == {
-        "one.heic", "one.mov", "extra.jpg", "extra.mov"
+        "one.heic",
+        "one.mov",
+        "extra.jpg",
+        "extra.mov",
     }
 
 
@@ -262,8 +272,10 @@ def test_upload_warns_about_unknown_hashes_and_never_skips_by_name(store, tmp_pa
 
     assert any("Каталог iCloud пуст" in warning for warning in analyze().warnings)
     asset = RemoteAsset(
-        remote_asset_id="asset", filename=source.name,
-        size_bytes=source.stat().st_size, checksum="opaque"
+        remote_asset_id="asset",
+        filename=source.name,
+        size_bytes=source.stat().st_size,
+        checksum="opaque",
     )
     store.upsert_remote_assets("mock", [asset])
     result = analyze()

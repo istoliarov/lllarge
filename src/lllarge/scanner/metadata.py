@@ -94,9 +94,7 @@ def extract_media_metadata(path: Path) -> MediaMetadata:
 
     if ext in {".mov", ".mp4", ".m4v"}:
         meta.has_still_image_time = b"still-image-time" in combined
-        meta.content_identifier = _extract_uuid_near_marker(
-            combined, b"content.identifier"
-        )
+        meta.content_identifier = _extract_uuid_near_marker(combined, b"content.identifier")
     elif ext in {".heic", ".heif", ".jpg", ".jpeg", ".dng"}:
         meta.captured_at = _extract_exif_date(head) or _extract_exif_date(tail)
         # Apple MakerNote / XMP ContentIdentifier in HEIC/JPG

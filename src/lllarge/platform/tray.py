@@ -50,8 +50,9 @@ def _tray_text(job: JobRecord | None, rt: dict[str, Any]) -> tuple[str, str]:
     if job.status != "running":
         return _idle()
     if rt.get("audit_phase"):
-        message = (tr("tray.verify_upload") if rt["audit_phase"] == "final"
-                   else tr("tray.verify_queue"))
+        message = (
+            tr("tray.verify_upload") if rt["audit_phase"] == "final" else tr("tray.verify_queue")
+        )
         return tr("tray.verifying", count), message
     if rt.get("network_state") == "offline":
         return tr("tray.offline", count), tr("tray.offline_hint")
@@ -74,6 +75,7 @@ def _tray_text(job: JobRecord | None, rt: dict[str, Any]) -> tuple[str, str]:
 
 def _localized(callback):
     """WinForms callbacks run outside the server's language context."""
+
     @wraps(callback)
     def wrapped(self, *args, **kwargs):
         with use_language(self._language):
@@ -169,7 +171,10 @@ class WindowsTray:
         if self._notify:
             self._notify = False
             self.icon.ShowBalloonTip(
-                3500, tr("tray.minimized"), message, self.forms.ToolTipIcon.Info,
+                3500,
+                tr("tray.minimized"),
+                message,
+                self.forms.ToolTipIcon.Info,
             )
 
     def dispose(self, *_: Any) -> None:
@@ -211,7 +216,9 @@ class WindowsTray:
         if confirmed:
             self.icon.Text = tr("tray.saving")
             self.icon.ShowBalloonTip(
-                3500, tr("tray.exiting"), tr("tray.finishing"),
+                3500,
+                tr("tray.exiting"),
+                tr("tray.finishing"),
                 self.forms.ToolTipIcon.Info,
             )
 
@@ -231,7 +238,9 @@ class WindowsTray:
         if result == "confirm":
             answer = f.MessageBox.Show(
                 tr("tray.confirm_exit"),
-                tr("tray.exit_title"), f.MessageBoxButtons.YesNo, f.MessageBoxIcon.Question,
+                tr("tray.exit_title"),
+                f.MessageBoxButtons.YesNo,
+                f.MessageBoxIcon.Question,
                 f.MessageBoxDefaultButton.Button2,
             )
             if answer == f.DialogResult.Yes:

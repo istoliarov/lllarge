@@ -22,8 +22,9 @@ def setup(tmp_path):
     paths = AppPaths(tmp_path / "data").ensure()
     save_settings(paths, UserSettings(warm_cloud_catalog=False, prevent_sleep=False))
     backend = MockFaultInjectionBackend(authenticated=True)
-    app = create_app(paths=paths, backend=backend, session_token="demo",
-                     engine_kwargs={"base_backoff_sec": 0.01})
+    app = create_app(
+        paths=paths, backend=backend, session_token="demo", engine_kwargs={"base_backoff_sec": 0.01}
+    )
     source = tmp_path / "input"
     source.mkdir()
     (source / "one.jpg").write_bytes(b"original")
@@ -192,8 +193,9 @@ def test_pause_rechecks_remaining_files_preserving_initial_ids(setup):
 def test_deep_groups_require_both_live_resources(setup):
     client, backend, _, _ = setup
     for rid, video in (("a", b"same"), ("b", b"diff"), ("c", b"same")):
-        asset = backend.seed_remote_asset(asset_id=rid, filename=rid + ".heic",
-                                          payload=b"photo", live_video=video)
+        asset = backend.seed_remote_asset(
+            asset_id=rid, filename=rid + ".heic", payload=b"photo", live_video=video
+        )
         asset.checksum = None
     backend.seed_remote_asset(asset_id="x", filename="x.jpg", payload=b"alone!").checksum = None
     assert client.post(REPORT).json()["total"] == 0
@@ -208,11 +210,20 @@ def test_deep_groups_require_both_live_resources(setup):
 def test_diagnostics_correlate_conflict_without_recording_identifiers(setup):
     client, _, _, ctx = setup
     for status in (503, 409):
-        ctx.events.publish("upload_stage", {
-            "stage": "register", "http_status": status, "status": status, "seconds": 0.1,
-            "starts": 2, "service": "photosupload", "windows": (7, 18, 93),
-            "item_id": 23987877, "filename": "secret",
-        })
+        ctx.events.publish(
+            "upload_stage",
+            {
+                "stage": "register",
+                "http_status": status,
+                "status": status,
+                "seconds": 0.1,
+                "starts": 2,
+                "service": "photosupload",
+                "windows": (7, 18, 93),
+                "item_id": 23987877,
+                "filename": "secret",
+            },
+        )
     data = client.get("/api/journal").json()
     assert data["peaks_10_60_300s"]["photosupload"] == [7, 18, 93]
     for entry in data["items"][:2]:

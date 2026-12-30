@@ -29,8 +29,12 @@ def _system_locale() -> str:
         lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
         return locale.windows_locale.get(lang_id, "")
     return (
-        os.getenv("LC_ALL") or os.getenv("LC_MESSAGES") or os.getenv("LANGUAGE")
-        or os.getenv("LANG") or locale.getlocale()[0] or ""
+        os.getenv("LC_ALL")
+        or os.getenv("LC_MESSAGES")
+        or os.getenv("LANGUAGE")
+        or os.getenv("LANG")
+        or locale.getlocale()[0]
+        or ""
     )
 
 
@@ -72,7 +76,8 @@ def tr(key: str, *args: object) -> str:
 @lru_cache(maxsize=2)
 def _saved_messages(language: Language) -> dict[str, str]:
     return {
-        message: key for key, message in catalog(language).items()
+        message: key
+        for key, message in catalog(language).items()
         if key.startswith("msg.") and "{" not in message
     }
 

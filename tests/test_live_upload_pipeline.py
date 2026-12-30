@@ -68,7 +68,10 @@ def _setup(store, tmp_path, count=1):
     photos = _Photos()
     backend._api = SimpleNamespace(photos=photos, requires_2fa=False, is_trusted_session=True)
     job, plan = run_upload_dry_run(
-        store=store, sources=[source], settings=settings, service=backend.service_name,
+        store=store,
+        sources=[source],
+        settings=settings,
+        service=backend.service_name,
     )
     assert plan.live_pairs_to_transfer == plan.to_transfer_count == count
     engine = TransferEngine(store=store, backend=backend, events=EventBus(), settings=settings)
@@ -105,8 +108,10 @@ async def test_pair_receipts_release_senders_and_keep_one_job_entry(store, tmp_p
         stats = engine.get_runtime_stats(job)
         assert stats["awaiting_confirmation"] == count > stats["transfer_limit"]
         assert not stats["active_transfers"] and not stats["transfers"]
-        assert all(i.pending_asset_id == "a-" + i.filename and not i.remote_asset_id
-                   for i in store.list_items(job).items)
+        assert all(
+            i.pending_asset_id == "a-" + i.filename and not i.remote_asset_id
+            for i in store.list_items(job).items
+        )
         assert not photos.confirmed and not store.get_job(job).completed_items
     finally:
         release.set()
@@ -124,7 +129,10 @@ async def test_pair_receipts_release_senders_and_keep_one_job_entry(store, tmp_p
 
 @pytest.mark.parametrize("video", [False, True])
 async def test_pause_with_pending_component_only_confirms_on_resume(
-    store, tmp_path, monkeypatch, video,
+    store,
+    tmp_path,
+    monkeypatch,
+    video,
 ):
     engine, photos, job = _setup(store, tmp_path)
     entered, release = asyncio.Event(), asyncio.Event()
@@ -158,7 +166,10 @@ async def test_pause_with_pending_component_only_confirms_on_resume(
 
 @pytest.mark.parametrize("before_lookup", [False, True])
 async def test_another_worker_503_suppresses_new_lookup_and_mov(
-    store, tmp_path, monkeypatch, before_lookup,
+    store,
+    tmp_path,
+    monkeypatch,
+    before_lookup,
 ):
     engine, photos, job = _setup(store, tmp_path)
     confirm = engine.backend.confirm_upload
@@ -217,13 +228,18 @@ async def test_crash_before_still_checkpoint_keeps_receipt(store, tmp_path, monk
 
 @pytest.mark.parametrize("video", [False, True])
 async def test_lost_response_reconciles_only_missing_component(
-    store, tmp_path, monkeypatch, video,
+    store,
+    tmp_path,
+    monkeypatch,
+    video,
 ):
     engine, photos, job = _setup(store, tmp_path)
     item = store.get_next_runnable_item(job)
     photos.confirmed.add(item.filename)
     store.update_item_status(
-        item.id, "in_progress", remote_asset_id="a-" + item.filename if video else None,
+        item.id,
+        "in_progress",
+        remote_asset_id="a-" + item.filename if video else None,
     )
     assert store.recover_interrupted_jobs() == 1
 

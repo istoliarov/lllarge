@@ -51,13 +51,21 @@ def _sha256(path: Path) -> str:
 
 
 def schedule_update(
-    *, target: Path, downloaded: Path, expected_sha: str, failure_marker: Path, args: list[str],
+    *,
+    target: Path,
+    downloaded: Path,
+    expected_sha: str,
+    failure_marker: Path,
+    args: list[str],
     restart: bool = True,
 ) -> subprocess.Popen[bytes]:
     """Prepare on the target volume. Only return once the helper holds our process handle."""
     if (
-        target.is_symlink() or target.parent.is_symlink() or target.parent.is_junction()
-        or downloaded.is_symlink() or target.samefile(downloaded)
+        target.is_symlink()
+        or target.parent.is_symlink()
+        or target.parent.is_junction()
+        or downloaded.is_symlink()
+        or target.samefile(downloaded)
     ):
         raise PermanentAssetError(tr("msg.invalid_app_path"))
     target = target.resolve(strict=True)
@@ -79,7 +87,8 @@ def schedule_update(
         body = Path(__file__).with_name("apply_update.ps1").read_text(encoding="utf-8")
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         env = {
-            k: v for k, v in os.environ.items()
+            k: v
+            for k, v in os.environ.items()
             if not k.upper().startswith(("_PYI_", "LLLARGE_UPDATE_"))
         }
         env.update(
@@ -101,19 +110,29 @@ def schedule_update(
             LLLARGE_UPDATE_MSG_FAILED=tr("update.failed"),
         )
         process = subprocess.Popen(
-            [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-             "-Command", body],
-            env=env, close_fds=True, creationflags=subprocess.CREATE_NO_WINDOW,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            [
+                str(shell),
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                body,
+            ],
+            env=env,
+            close_fds=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         deadline = time.monotonic() + HELPER_TIMEOUT
         while process.poll() is None and time.monotonic() < deadline:
             if ready.is_file():
                 return process
             time.sleep(0.05)
-        raise PermanentAssetError(
-            tr("msg.installer_failed")
-        )
+        raise PermanentAssetError(tr("msg.installer_failed"))
     except Exception:
         # This process is still alive, so the helper cannot have begun replacing it.
         if process is not None and process.poll() is None:

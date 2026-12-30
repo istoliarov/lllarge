@@ -95,8 +95,12 @@ class _UploadPace:
             return
         self._successes += 1
         elapsed = end - self._since
-        if (self._successes < RECOVERY_SUCCESSES or self._count < 2
-                or elapsed < PROBE_WINDOW or start < self._hold_until):
+        if (
+            self._successes < RECOVERY_SUCCESSES
+            or self._count < 2
+            or elapsed < PROBE_WINDOW
+            or start < self._hold_until
+        ):
             return
 
         rate = self._bytes / elapsed
@@ -131,7 +135,9 @@ class RequestPacer:
     """Gate only the start of an HTTP operation, never the streaming body or retries."""
 
     def __init__(
-        self, *, remaining: Callable[[], float] = lambda: 0.0,
+        self,
+        *,
+        remaining: Callable[[], float] = lambda: 0.0,
         is_paused: Callable[[], bool] = lambda: False,
         observe: RequestObserver | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -166,9 +172,15 @@ class RequestPacer:
         # cannot speed up the transport between deciding and adding a sender.
         with self._lock:
             now = self._clock()
-            if (self._parallel_probe or self.remaining() > 0 or now < self._blocked_until
-                    or self._pace._changed > since or self._pace._baseline
-                    or now < self._pace._hold_until or (third and self._pace.gap > TRIAL_GAP)):
+            if (
+                self._parallel_probe
+                or self.remaining() > 0
+                or now < self._blocked_until
+                or self._pace._changed > since
+                or self._pace._baseline
+                or now < self._pace._hold_until
+                or (third and self._pace.gap > TRIAL_GAP)
+            ):
                 return False
             if third:
                 self._pre_trial_gap = self._pace.gap
@@ -251,7 +263,8 @@ class RequestPacer:
                         outcome.starts = sum(t > now - 1 for t in starts)
                         outcome.windows = (
                             sum(t > now - 10 for t in starts),
-                            sum(t > now - 60 for t in starts), len(starts),
+                            sum(t > now - 60 for t in starts),
+                            len(starts),
                         )
                         return now
                 self._sleep(min(due - now, 0.05))
@@ -296,8 +309,10 @@ class RequestPacer:
     @contextmanager
     def request(self, stage: str, *, media: bool = False) -> Iterator[RequestOutcome]:
         queued = self._clock()
-        service = "photosupload" if stage in CONTROL_STAGES else (
-            "media" if media or stage in ("upload", "download") else "cloudkit"
+        service = (
+            "photosupload"
+            if stage in CONTROL_STAGES
+            else ("media" if media or stage in ("upload", "download") else "cloudkit")
         )
         outcome = RequestOutcome(service=service)
         try:

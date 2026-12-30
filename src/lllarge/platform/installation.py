@@ -126,9 +126,7 @@ def _install(source: Path, target: Path) -> None:
         staged: list[tuple[Path, Path]] = []
         if _regular_file(target):
             if source.resolve() != target.resolve() and _digest(target) != _digest(source):
-                raise InstallationError(
-                    tr("install.existing_file")
-                )
+                raise InstallationError(tr("install.existing_file"))
         else:
             copy = _stage_file(cleanup, target)
             shutil.copyfile(source, copy)
@@ -162,9 +160,7 @@ def install_for_current_user() -> dict[str, bool | str | None]:
     try:
         _install(source, _target())
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        raise InstallationError(
-            tr("install.incomplete")
-        ) from exc
+        raise InstallationError(tr("install.incomplete")) from exc
     return install_status()
 
 
@@ -201,6 +197,4 @@ def launch_installed(*, data_dir: Path | None, port: int, browser: bool, no_brow
             close_fds=True,
         )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise InstallationError(
-            tr("install.launch_failed")
-        ) from exc
+        raise InstallationError(tr("install.launch_failed")) from exc

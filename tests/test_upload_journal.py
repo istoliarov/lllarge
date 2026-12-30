@@ -39,9 +39,16 @@ def test_limit_stats_measure_active_time_and_separate_modes(app_paths, store, mo
     assert manual["mode"] == "manual" and manual["active_ms"] == 4000
     assert manual["body_503"] == 1 and not manual["http_503"]
     assert auto == {
-        "mode": "auto", "limit": 2, "active_ms": 3000, "requests": 1,
-        "errors": 1, "http_503": 1, "body_503": 0, "confirmed_items": 1,
-        "confirmed_bytes": 240, "confirmed_bps": 80,
+        "mode": "auto",
+        "limit": 2,
+        "active_ms": 3000,
+        "requests": 1,
+        "errors": 1,
+        "http_503": 1,
+        "body_503": 0,
+        "confirmed_items": 1,
+        "confirmed_bytes": 240,
+        "confirmed_bps": 80,
     }
     journal.observe("registration_cache", {"action": "private"})
     journal.observe("transfer_level", {"auto": "secret", "limit": 7})
@@ -54,8 +61,14 @@ def test_speeds_charge_each_confirmation_once_at_current_gap(app_paths, store, m
     clock = SimpleNamespace(monotonic=lambda: now, time_ns=lambda: 1_800_000_000_000_000_000)
     monkeypatch.setattr("lllarge.journal.time", clock)
     level = {"auto": True, "limit": 2}
-    reply = {"seconds": 1, "stage": "register", "service": "photosupload",
-             "start_gap_ms": 500, "gap_ms": 1000, "http_status": 503}
+    reply = {
+        "seconds": 1,
+        "stage": "register",
+        "service": "photosupload",
+        "start_gap_ms": 500,
+        "gap_ms": 1000,
+        "http_status": 503,
+    }
     completed = {"direction": "upload", "confirmed_bytes": 400}
     journal.observe("transfer_level", level)
     now = 3.0
@@ -68,16 +81,27 @@ def test_speeds_charge_each_confirmation_once_at_current_gap(app_paths, store, m
     journal.observe("item_completed", {**completed, "direction": "download"})
     now = 107.0
     journal.observe("item_completed", completed)
-    journal.observe("upload_stage", {**reply, "start_gap_ms": 1000, "gap_ms": 500,
-                                     "http_status": 200})
+    journal.observe(
+        "upload_stage", {**reply, "start_gap_ms": 1000, "gap_ms": 500, "http_status": 200}
+    )
     now = 109.0
     journal.observe("item_completed", completed)
     snapshot = journal.snapshot()
     assert snapshot["photosupload_throughput"] == [
-        {"gap_ms": 500, "active_ms": 4000, "confirmed_items": 2,
-         "confirmed_bytes": 800, "confirmed_bps": 200},
-        {"gap_ms": 1000, "active_ms": 4000, "confirmed_items": 1,
-         "confirmed_bytes": 400, "confirmed_bps": 100},
+        {
+            "gap_ms": 500,
+            "active_ms": 4000,
+            "confirmed_items": 2,
+            "confirmed_bytes": 800,
+            "confirmed_bps": 200,
+        },
+        {
+            "gap_ms": 1000,
+            "active_ms": 4000,
+            "confirmed_items": 1,
+            "confirmed_bytes": 400,
+            "confirmed_bps": 100,
+        },
     ]
     assert snapshot["photosupload_intervals"][0]["http_503"] == 1
     assert sum(group["active_ms"] for group in snapshot["upload_limits"]) == 8000
@@ -91,19 +115,35 @@ def test_stage_totals_stay_in_memory_across_parallel_workers(app_paths, store):
 
     def worker(status):
         for _ in range(3500):
-            bus.publish("upload_stage", {
-                "stage": "confirm", "seconds": 0.125, "http_status": status, "waited": 0.01,
-                "filename": "private.jpg", "message": "sensitive", "url": "secret",
-            })
+            bus.publish(
+                "upload_stage",
+                {
+                    "stage": "confirm",
+                    "seconds": 0.125,
+                    "http_status": status,
+                    "waited": 0.01,
+                    "filename": "private.jpg",
+                    "message": "sensitive",
+                    "url": "secret",
+                },
+            )
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(worker, [200, None, 429, 503]))
     snapshot = journal.snapshot()
-    assert snapshot["upload_stages"] == [{
-        "stage": "confirm", "label": "Подтверждение", "count": 14000,
-        "mean_ms": 125, "wait_ms": 140000, "errors": 10500, "http_503": 3500,
-        "body_503": 0, "deferred": 0,
-    }]
+    assert snapshot["upload_stages"] == [
+        {
+            "stage": "confirm",
+            "label": "Подтверждение",
+            "count": 14000,
+            "mean_ms": 125,
+            "wait_ms": 140000,
+            "errors": 10500,
+            "http_503": 3500,
+            "body_503": 0,
+            "deferred": 0,
+        }
+    ]
     assert len(snapshot["items"]) == 1
     assert path.read_bytes() == original
     assert not Journal(app_paths, store, demo=True, recovered=0).snapshot()["upload_stages"]
@@ -126,24 +166,44 @@ async def test_stage_samples_never_displace_progress_in_sse(app_paths, store):
 def test_stage_snapshot_is_validated_and_requires_local_token(app_paths):
     save_settings(app_paths, UserSettings(prevent_sleep=False, warm_cloud_catalog=False))
     app = create_app(
-        paths=app_paths, backend=MockFaultInjectionBackend(), session_token="synthetic",
+        paths=app_paths,
+        backend=MockFaultInjectionBackend(),
+        session_token="synthetic",
     )
     with TestClient(app, base_url="http://127.0.0.1") as client:
         bus = app.state.ctx.events
         stages = ["reserve", "bytes", "register", "confirm", "reconcile", "catalog"]
         for stage in reversed(stages):
             for seconds in (0.2, 1.8):
-                bus.publish("upload_stage", {
-                    "stage": stage, "seconds": seconds, "http_status": 201, "extra": "private",
-                })
+                bus.publish(
+                    "upload_stage",
+                    {
+                        "stage": stage,
+                        "seconds": seconds,
+                        "http_status": 201,
+                        "extra": "private",
+                    },
+                )
         for invalid in (
-            {"stage": "private"}, {"stage": []}, {"seconds": float("nan")},
-            {"waited": float("inf")}, {"waited": -1}, {"seconds": 10**1000},
-            {"http_status": 600}, {"http_status": "503"}, {"seconds": True},
+            {"stage": "private"},
+            {"stage": []},
+            {"seconds": float("nan")},
+            {"waited": float("inf")},
+            {"waited": -1},
+            {"seconds": 10**1000},
+            {"http_status": 600},
+            {"http_status": "503"},
+            {"seconds": True},
         ):
-            bus.publish("upload_stage", {
-                "stage": "bytes", "seconds": 1, "http_status": 503, **invalid,
-            })
+            bus.publish(
+                "upload_stage",
+                {
+                    "stage": "bytes",
+                    "seconds": 1,
+                    "http_status": 503,
+                    **invalid,
+                },
+            )
         assert client.get("/api/journal").status_code == 401
         reply = client.get("/api/journal", headers={"X-LLLarge-Token": "synthetic"})
         assert reply.headers["cache-control"] == "no-store"
@@ -175,8 +235,8 @@ def test_export_button_saves_once_and_reveals_only_a_completed_export(ru_ui):
           return new Promise(resolve => { complete = resolve; });
         }
     """
-    script += html[html.index("function setBusy("):html.index("function copyError(")]
-    script += html[html.index("async function revealFile("):html.index("// Updates UI")]
+    script += html[html.index("function setBusy(") : html.index("function copyError(")]
+    script += html[html.index("async function revealFile(") : html.index("// Updates UI")]
     script += """
         (async () => {
           const button = ui("log-export"), notice = ui("log-saved");
@@ -213,7 +273,7 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows(ru_ui):
     html = ru_ui.read_text("utf-8")
     assert "renderStageStats(data.upload_stages, data.service_peaks)" in html
     start = html.index("function renderStageStats(")
-    script = html[start:html.index("async function refreshJournal", start)]
+    script = html[start : html.index("async function refreshJournal", start)]
     script += """
         const assert = require("node:assert/strict");
         const rows = [];

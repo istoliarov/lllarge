@@ -51,7 +51,12 @@ class TransferProgress:
             self._files.pop(item_id, None)
 
     def update(
-        self, item_id: int, done: int, total: int, offset: int, now: float,
+        self,
+        item_id: int,
+        done: int,
+        total: int,
+        offset: int,
+        now: float,
     ) -> int:
         with self._lock:
             file = self._files[item_id]
@@ -72,8 +77,13 @@ class TransferProgress:
     def snapshot(self, now: float) -> dict:
         with self._lock:
             rows = [
-                {"item_id": key, "filename": file.name, "bytes_done": file.done,
-                 "total_bytes": file.total, "speed_bps": file.recent.speed(now)}
+                {
+                    "item_id": key,
+                    "filename": file.name,
+                    "bytes_done": file.done,
+                    "total_bytes": file.total,
+                    "speed_bps": file.recent.speed(now),
+                }
                 for key, file in self._files.items()
             ]
             return {

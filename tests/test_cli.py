@@ -130,9 +130,15 @@ def test_native_install_restarts_after_window_backend_and_db_close(tmp_path, mon
     webview = SimpleNamespace(windows=[SimpleNamespace(destroy=destroy)])
     monkeypatch.setitem(sys.modules, "webview", webview)
     monkeypatch.setattr(cli.uvicorn, "Server", LocalServer)
-    monkeypatch.setattr(cli.installation, "install_for_current_user", lambda: {
-        "available": True, "installed": True, "running_installed": False,
-    })
+    monkeypatch.setattr(
+        cli.installation,
+        "install_for_current_user",
+        lambda: {
+            "available": True,
+            "installed": True,
+            "running_installed": False,
+        },
+    )
     monkeypatch.setattr(cli.installation, "launch_installed", launch)
     assert cli.main(["--port", "18765", "--data-dir", str(tmp_path)]) == 0
     notify.assert_called_once_with()

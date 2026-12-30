@@ -68,9 +68,9 @@ class _FakeSession:
         if "Range" in self.last_headers:
             offset = int(self.last_headers["Range"].split("=")[1].rstrip("-"))
             size = len(self.payload)
-            return _FakeResponse(206, self.payload[offset:], {
-                "Content-Range": f"bytes {offset}-{size - 1}/{size}"
-            })
+            return _FakeResponse(
+                206, self.payload[offset:], {"Content-Range": f"bytes {offset}-{size - 1}/{size}"}
+            )
         return _FakeResponse(200, self.payload)
 
 
@@ -196,15 +196,16 @@ async def test_catalog_probe_preserves_server_pause(tmp_path, route, status, del
         response = requests.Response()
         response.status_code = status
         response.headers["Retry-After"] = str(delay if status == 429 else 100)
-        response._content = b"maintenance" if status == 429 else (
-            f'{{"retryAfter": {delay}}}'
-        ).encode()
+        response._content = (
+            b"maintenance" if status == 429 else (f'{{"retryAfter": {delay}}}').encode()
+        )
         return nullcontext(response)
 
     backend = ICloudPhotosBackend(tmp_path / "sessions")
     backend._api = _FakePyiCloudService("synthetic")
     backend._api.photos = PhotosAPI(
-        session=SimpleNamespace(post=post), params={},
+        session=SimpleNamespace(post=post),
+        params={},
         webservices={"ckdatabasews": {"url": "https://mock.icloud.com"}},
     )
     error = ServiceUnavailableError if status == 503 else RateLimitError
@@ -437,9 +438,7 @@ async def test_icloud_download_http_error_mapping(
 ) -> None:
     svc = _FakePyiCloudService("user@icloud.com", password=None)
     response = _FakeResponse(status, b"", headers={"Retry-After": "5"})
-    svc.photos.session = SimpleNamespace(
-        get=lambda *a, **kw: response
-    )
+    svc.photos.session = SimpleNamespace(get=lambda *a, **kw: response)
     backend = ICloudPhotosBackend(tmp_path / "s", service_factory=lambda *a, **kw: svc)
     backend._api = svc
     backend._asset_cache["p-1"] = svc._photo
@@ -480,11 +479,14 @@ async def test_range_mismatch_preserves_partial_file(tmp_path: Path, content_ran
     assert part.read_bytes() == b"ab"
 
 
-@pytest.mark.parametrize("status, span, length", [
-    (200, "bytes 1-5/6", "6"),
-    (206, "bytes 2-3/6", "3"),
-    (206, "bytes 2-6/6", "5"),
-])
+@pytest.mark.parametrize(
+    "status, span, length",
+    [
+        (200, "bytes 1-5/6", "6"),
+        (206, "bytes 2-3/6", "3"),
+        (206, "bytes 2-6/6", "5"),
+    ],
+)
 async def test_inconsistent_response_never_truncates_prefix(tmp_path, status, span, length):
     svc = _FakePyiCloudService("test@example.invalid")
     svc._photo.size = 6
@@ -541,8 +543,10 @@ def test_photos_retry_after_from_http_error(status, wrapped):
 
 
 def test_photos_network_failure_and_header_date(monkeypatch):
-    assert isinstance(_classify_icloud_exception(requests.exceptions.ChunkedEncodingError()),
-                      TransientNetworkError)
+    assert isinstance(
+        _classify_icloud_exception(requests.exceptions.ChunkedEncodingError()),
+        TransientNetworkError,
+    )
     monkeypatch.setattr("lllarge.backends.photos_http.time.time", lambda: 60)
     assert parse_retry_after("Thu, 01 Jan 1970 00:11:00 GMT") == 600
     for invalid in ("nan", "inf", "bad date", "-5", ""):
@@ -556,19 +560,26 @@ def test_put_asset_individual_503():
     assert caught.value.retry_after == 17 and "private" not in str(caught.value)
 
 
-@pytest.mark.parametrize("payload", [None, [], [{"response": None}],
-                                      [{"response": {"status": 409}}], [{}, {}]])
+@pytest.mark.parametrize(
+    "payload", [None, [], [{"response": None}], [{"response": {"status": 409}}], [{}, {}]]
+)
 def test_never_infer_success_from_invalid_registration(payload):
     with pytest.raises(PermanentAssetError) as caught:
         _registration(payload)
     assert caught.value.upload_uncertain
 
 
-@pytest.mark.parametrize("url", [
-    "https://noticloud.com/", "https://apple.com.example.invalid/path",
-    "https://example.invalid@apple.com/", "https://apple.com:123/",
-    "https://example.invalid\\@icloud.com/", "http://icloud.com/",
-])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://noticloud.com/",
+        "https://apple.com.example.invalid/path",
+        "https://example.invalid@apple.com/",
+        "https://apple.com:123/",
+        "https://example.invalid\\@icloud.com/",
+        "http://icloud.com/",
+    ],
+)
 def test_untrusted_media_host(url):
     with pytest.raises(PermanentAssetError):
         trusted_url(url)
@@ -599,10 +610,17 @@ def test_redirected_original_preserves_range_and_closes_intermediate_responses(o
     result.close()
 
 
-@pytest.mark.parametrize("location", [
-    "https://external.invalid/private", "//external.invalid/file",
-    "http://mock.icloud.com/plain", "/original", "", "https://[invalid",
-])
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://external.invalid/private",
+        "//external.invalid/file",
+        "http://mock.icloud.com/plain",
+        "/original",
+        "",
+        "https://[invalid",
+    ],
+)
 def test_bad_redirect_never_starts_second_get(location):
     response = _FakeResponse(302, b"", {"Location": location})
 
@@ -653,12 +671,14 @@ async def test_live_video_resource_and_stale_plan(tmp_path: Path, monkeypatch):
     service._photo.resources = {
         "original_video": SimpleNamespace(size=len(payload), checksum="video-1")
     }
-    service._photo.master_record = SimpleNamespace(model_dump=lambda **kwargs: {
-        "fields": {
-            "resOriginalRes": {"value": {"fileChecksum": "still-1"}},
-            "resOriginalVidComplRes": {"value": {"fileChecksum": "video-1"}},
+    service._photo.master_record = SimpleNamespace(
+        model_dump=lambda **kwargs: {
+            "fields": {
+                "resOriginalRes": {"value": {"fileChecksum": "still-1"}},
+                "resOriginalVidComplRes": {"value": {"fileChecksum": "video-1"}},
+            }
         }
-    })
+    )
     versions = []
     service._photo.download_url = lambda version: (
         versions.append(version) or "https://mock.icloud.com/original"
@@ -679,8 +699,11 @@ async def test_live_video_resource_and_stale_plan(tmp_path: Path, monkeypatch):
     chunks = []
     monkeypatch.setattr(backend.bandwidth, "wait", chunks.append)
     result = await backend.download_asset(
-        meta.remote_asset_id, part, live_video=True,
-        expected_fingerprint="video-1", resume_offset=19,
+        meta.remote_asset_id,
+        part,
+        live_video=True,
+        expected_fingerprint="video-1",
+        resume_offset=19,
     )
     assert result == len(payload) and part.read_bytes() == payload
     assert versions == ["original_video"]

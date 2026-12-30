@@ -118,9 +118,7 @@ class MockFaultInjectionBackend:
             return None
         rule.triggered += 1
         if rule.error_type == "transient":
-            raise TransientNetworkError(
-                rule.message, http_status=rule.http_status or 504
-            )
+            raise TransientNetworkError(rule.message, http_status=rule.http_status or 504)
         if rule.error_type == "rate_limit":
             raise RateLimitError(
                 rule.message,

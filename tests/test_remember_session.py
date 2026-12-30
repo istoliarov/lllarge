@@ -13,9 +13,7 @@ ACCOUNT = "synthetic@example.invalid"
 
 
 class FakeService:
-    def __init__(
-        self, account, password, *, cookie_directory, authenticate=True, pause_2fa=False
-    ):
+    def __init__(self, account, password, *, cookie_directory, authenticate=True, pause_2fa=False):
         self.account_name = account
         self.session = IpdSession(account, cookie_directory)
         self.requires_2fa = False

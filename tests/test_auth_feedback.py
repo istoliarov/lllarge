@@ -12,7 +12,12 @@ def test_auth_actions_have_progress_labels_and_respect_reduced_motion(ru_ui):
     html = ru_ui.read_text(encoding="utf-8")
     actions = set(re.findall(r'onAuthAction\("([^"]+)"', html))
     assert actions == {
-        "btn-login", "btn-2fa", "btn-resend-2fa", "btn-cancel-2fa", "btn-refresh-auth", "btn-logout"
+        "btn-login",
+        "btn-2fa",
+        "btn-resend-2fa",
+        "btn-cancel-2fa",
+        "btn-refresh-auth",
+        "btn-logout",
     }
     for action in actions:
         button = html.split(f'id="{action}">', 1)[1].split("</button>", 1)[0]

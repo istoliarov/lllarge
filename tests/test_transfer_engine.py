@@ -92,9 +92,7 @@ async def test_transient_network_and_rate_limit_auto_recovery(
         health_poll_sec=0.01,
     )
 
-    job, _ = run_upload_dry_run(
-        store=store, sources=[src], service="mock", settings=UserSettings()
-    )
+    job, _ = run_upload_dry_run(store=store, sources=[src], service="mock", settings=UserSettings())
     await engine.start_job(job.id)
     await engine.wait_job(job.id, timeout=10.0)
 
@@ -135,9 +133,7 @@ async def test_permanent_error_quarantined_without_stopping_queue(
         base_backoff_sec=0.01,
     )
 
-    job, _ = run_upload_dry_run(
-        store=store, sources=[src], service="mock", settings=UserSettings()
-    )
+    job, _ = run_upload_dry_run(store=store, sources=[src], service="mock", settings=UserSettings())
     await engine.start_job(job.id)
     await engine.wait_job(job.id, timeout=10.0)
 
@@ -187,9 +183,7 @@ async def test_auth_expired_pauses_job_and_resumes_after_2fa(
         base_backoff_sec=0.01,
     )
 
-    job, _ = run_upload_dry_run(
-        store=store, sources=[src], service="mock", settings=UserSettings()
-    )
+    job, _ = run_upload_dry_run(store=store, sources=[src], service="mock", settings=UserSettings())
     await engine.start_job(job.id)
     await engine.wait_job(job.id, timeout=10.0)
 
@@ -300,9 +294,7 @@ async def test_concurrent_worker_pool_processes_all_items_once(
 
 
 @pytest.mark.asyncio
-async def test_pause_cancel_max_retries_and_event_bus(
-    store: StateStore, tmp_path: Path
-) -> None:
+async def test_pause_cancel_max_retries_and_event_bus(store: StateStore, tmp_path: Path) -> None:
     # Verify EventBus subscribe/publish/overflow
     bus = EventBus(max_queue=2)
     gen = bus.subscribe()
@@ -331,9 +323,7 @@ async def test_pause_cancel_max_retries_and_event_bus(
         base_backoff_sec=0.01,
         health_poll_sec=0.01,
     )
-    job, _ = run_upload_dry_run(
-        store=store, sources=[src], service="mock", settings=UserSettings()
-    )
+    job, _ = run_upload_dry_run(store=store, sources=[src], service="mock", settings=UserSettings())
     await engine.start_job(job.id)
     await engine.wait_job(job.id, timeout=10.0)
     done = store.get_job(job.id)
@@ -406,11 +396,14 @@ async def test_file_created_after_planning_is_not_overwritten(store: StateStore,
     assert store.get_job(job.id).failed_items == 1
 
 
-@pytest.mark.parametrize("result", [
-    UploadResult(remote_asset_id="remote", verified=False),
-    UploadResult(remote_asset_id="", verified=True),
-    UploadResult(remote_asset_id="remote", remote_size_bytes=1),
-])
+@pytest.mark.parametrize(
+    "result",
+    [
+        UploadResult(remote_asset_id="remote", verified=False),
+        UploadResult(remote_asset_id="", verified=True),
+        UploadResult(remote_asset_id="remote", remote_size_bytes=1),
+    ],
+)
 async def test_unconfirmed_upload_cannot_poison_dedup(
     store: StateStore, tmp_path: Path, result: UploadResult
 ):
@@ -421,18 +414,14 @@ async def test_unconfirmed_upload_cannot_poison_dedup(
     source = tmp_path / "img.jpg"
     source.write_bytes(b"data")
     settings = UserSettings(prevent_sleep=False)
-    job, _ = run_upload_dry_run(
-        store=store, service="mock", sources=[source], settings=settings
-    )
+    job, _ = run_upload_dry_run(store=store, service="mock", sources=[source], settings=settings)
     engine = TransferEngine(
         store=store, backend=UnconfirmedBackend(), events=EventBus(), settings=settings
     )
     await engine.start_job(job.id)
     await engine.wait_job(job.id, timeout=5)
     assert store.get_job(job.id).failed_items == 1
-    _, again = run_upload_dry_run(
-        store=store, service="mock", sources=[source], settings=settings
-    )
+    _, again = run_upload_dry_run(store=store, service="mock", sources=[source], settings=settings)
     assert again.to_transfer_count == 1
 
 
@@ -449,8 +438,9 @@ async def test_cancel_drains_only_its_own_workers(store: StateStore, tmp_path: P
             return await super().upload_file(source_path, on_progress=on_progress)
 
     settings = UserSettings(concurrency=2, prevent_sleep=False)
-    engine = TransferEngine(store=store, backend=BlockingBackend(), events=EventBus(),
-                            settings=settings)
+    engine = TransferEngine(
+        store=store, backend=BlockingBackend(), events=EventBus(), settings=settings
+    )
     assert engine._compute_backoff(1, 600) == 600
     jobs = []
     for prefix in ("first", "second"):
@@ -491,8 +481,9 @@ async def test_download_rejects_corrupt_bytes_and_foreign_partial(
     )
     part = tmp_path / "other.jpg.lllarge.part"
     part.write_bytes(b"prefix")
-    engine = TransferEngine(store=store, backend=be, events=EventBus(), settings=settings,
-                            max_retries=1)
+    engine = TransferEngine(
+        store=store, backend=be, events=EventBus(), settings=settings, max_retries=1
+    )
     await engine.start_job(job.id)
     await engine.wait_job(job.id, timeout=3)
     assert store.get_job(job.id).failed_items == 2
@@ -526,7 +517,9 @@ async def test_progress_coalesced_without_losing_bytes(store, tmp_path, monkeypa
     monkeypatch.setattr("lllarge.engine.runner.time", clock)
     monkeypatch.setattr("lllarge.engine.attempt.time", clock)
     engine = TransferEngine(
-        store=store, backend=FastUpload(), events=EventBus(observer=observe),
+        store=store,
+        backend=FastUpload(),
+        events=EventBus(observer=observe),
         settings=UserSettings(prevent_sleep=False),
     )
     await engine.start_job(job.id)
@@ -548,9 +541,12 @@ async def test_worker_progress_wakes_subscriber():
 
 def _synthetic_engine(store, backend):
     return TransferEngine(
-        store=store, backend=backend, events=EventBus(),
+        store=store,
+        backend=backend,
+        events=EventBus(),
         settings=UserSettings(concurrency=1, prevent_sleep=False),
-        base_backoff_sec=0.01, health_poll_sec=0.01,
+        base_backoff_sec=0.01,
+        health_poll_sec=0.01,
     )
 
 
@@ -703,8 +699,11 @@ async def test_live_export_conflict_resume_and_dedup(store: StateStore, tmp_path
 
     def plan(account=account_key, mode="pair"):
         return run_download_dry_run(
-            store=store, service="mock", target_dir=folder,
-            settings=UserSettings(live_photo_mode=mode), account_key=account,
+            store=store,
+            service="mock",
+            target_dir=folder,
+            settings=UserSettings(live_photo_mode=mode),
+            account_key=account,
         )
 
     job, summary = plan()
@@ -728,8 +727,11 @@ async def test_live_export_conflict_resume_and_dedup(store: StateStore, tmp_path
 
     def reimport():
         return run_upload_dry_run(
-            store=store, service="mock", sources=[photo, movie],
-            settings=UserSettings(), account_key=account_key
+            store=store,
+            service="mock",
+            sources=[photo, movie],
+            settings=UserSettings(),
+            account_key=account_key,
         )[1]
 
     assert reimport().remote_duplicate_count == 1

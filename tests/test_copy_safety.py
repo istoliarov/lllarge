@@ -16,7 +16,10 @@ from lllarge.scanner.discovery import run_download_dry_run, run_upload_dry_run
 
 async def _run(store: StateStore, backend: MockFaultInjectionBackend, job_id: str):
     engine = TransferEngine(
-        store=store, backend=backend, events=EventBus(), settings=UserSettings(prevent_sleep=False),
+        store=store,
+        backend=backend,
+        events=EventBus(),
+        settings=UserSettings(prevent_sleep=False),
         base_backoff_sec=0.01,
     )
     await engine.start_job(job_id)
@@ -26,11 +29,16 @@ async def _run(store: StateStore, backend: MockFaultInjectionBackend, job_id: st
 
 async def test_multiple_archives_share_live_components_only_once(store, tmp_path):
     files = {
-        "a/frame.jpg": b"still", "a/clip.mov": b"video",
-        "b/one.heic": b"still", "b/one.mov": b"video",
-        "c/two.heic": b"still", "c/two.mov": b"video",
-        "d/three.heic": b"still", "d/three.mov": b"different",
-        "e/four.heic": b"other", "e/four.mov": b"video",
+        "a/frame.jpg": b"still",
+        "a/clip.mov": b"video",
+        "b/one.heic": b"still",
+        "b/one.mov": b"video",
+        "c/two.heic": b"still",
+        "c/two.mov": b"video",
+        "d/three.heic": b"still",
+        "d/three.mov": b"different",
+        "e/four.heic": b"other",
+        "e/four.mov": b"video",
     }
     for name, payload in files.items():
         path = tmp_path / name
@@ -40,8 +48,11 @@ async def test_multiple_archives_share_live_components_only_once(store, tmp_path
     quota = sum(map(len, unique))
     backend = MockFaultInjectionBackend()
     job, plan = run_upload_dry_run(
-        store=store, sources=[tmp_path / d for d in "abcde"], service="mock",
-        settings=UserSettings(), quota_available_bytes=quota,
+        store=store,
+        sources=[tmp_path / d for d in "abcde"],
+        service="mock",
+        settings=UserSettings(),
+        quota_available_bytes=quota,
     )
     assert plan.discovered_files == 10 and plan.in_batch_duplicate_files == 6
     assert plan.live_pairs_to_transfer == 1 and plan.to_transfer_count == 3
@@ -62,7 +73,10 @@ def test_multi_source_refreshes_cached_hashes_and_requires_every_root(store, tmp
 
     def scan(sources):
         return run_upload_dry_run(
-            store=store, sources=sources, settings=UserSettings(), service="mock",
+            store=store,
+            sources=sources,
+            settings=UserSettings(),
+            service="mock",
         )[1]
 
     assert scan(paths).in_batch_duplicate_files == 1

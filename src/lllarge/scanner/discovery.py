@@ -56,6 +56,7 @@ def _iter_source_files(
     ignore_system_files: bool,
 ) -> list[Path]:
     """Deterministically collect eligible files from folder(s) or individual file paths."""
+
     def raise_scan_error(exc: OSError) -> None:
         raise exc
 
@@ -88,13 +89,15 @@ def _iter_source_files(
 
 def collect_upload_files(sources: list[Path], settings: UserSettings) -> list[Path]:
     return _iter_source_files(
-        sources, allowed_extensions={ext.lower() for ext in settings.allowed_extensions},
+        sources,
+        allowed_extensions={ext.lower() for ext in settings.allowed_extensions},
         ignore_system_files=settings.ignore_system_files,
     )
 
 
 def prepare_catalog(
-    sources: list[Path], settings: UserSettings,
+    sources: list[Path],
+    settings: UserSettings,
 ) -> tuple[list[Path], UploadCatalog]:
     files = collect_upload_files(sources, settings)
     return files, UploadCatalog({to_os_path(path).stat().st_size for path in files})
@@ -138,7 +141,8 @@ def _group_live_photos(files: list[Path], live_photo_mode: str) -> list[_Candida
                         continue
                     # Never omit an unrelated movie solely because its name matches.
                     if (
-                        live_photo_mode == "still_only" and not explicit
+                        live_photo_mode == "still_only"
+                        and not explicit
                         and not movie.has_still_image_time
                     ):
                         continue
@@ -158,21 +162,24 @@ def _group_live_photos(files: list[Path], live_photo_mode: str) -> list[_Candida
         cid = metadata[i].content_identifier
         if not cid and video is not None:
             cid = metadata[video].content_identifier
-        units.append(_CandidateUnit(
-            item_kind="live_photo_pair" if companion else "file",
-            primary_path=path,
-            companion_path=companion,
-            filename=normalize_filename(path.name),
-            primary_size=info.st_size,
-            companion_size=size,
-            total_size=info.st_size + size,
-            primary_mtime_ns=info.st_mtime_ns,
-            companion_mtime_ns=other.st_mtime_ns if other else None,
-            content_identifier=cid,
-            captured_at=metadata[i].captured_at,
-        ))
+        units.append(
+            _CandidateUnit(
+                item_kind="live_photo_pair" if companion else "file",
+                primary_path=path,
+                companion_path=companion,
+                filename=normalize_filename(path.name),
+                primary_size=info.st_size,
+                companion_size=size,
+                total_size=info.st_size + size,
+                primary_mtime_ns=info.st_mtime_ns,
+                companion_mtime_ns=other.st_mtime_ns if other else None,
+                content_identifier=cid,
+                captured_at=metadata[i].captured_at,
+            )
+        )
 
     if live_photo_mode != "separate":
+
         def sort_key(unit: _CandidateUnit) -> tuple[bool, str]:
             path = str(unit.primary_path).lower()
             return "camera roll" not in path, path
@@ -198,7 +205,8 @@ def _get_or_compute_hash(
 
 
 def _deduplicate_units(
-    units: list[_CandidateUnit], catalog: UploadCatalog | None = None,
+    units: list[_CandidateUnit],
+    catalog: UploadCatalog | None = None,
 ) -> Iterator[tuple[_CandidateUnit, str | None]]:
     """Keep intact pairs first, then emit each remaining distinct component once."""
     # Digest -> (first path, paired video digest if this is a paired still).
@@ -229,12 +237,22 @@ def _deduplicate_units(
             assert stamp is not None
             previous = seen.get(digest)
             seen.setdefault(digest, (str(path), None))
-            yield _CandidateUnit(
-                item_kind="file", primary_path=path, companion_path=None,
-                filename=normalize_filename(path.name), primary_size=size,
-                companion_size=0, total_size=size, primary_mtime_ns=stamp,
-                companion_mtime_ns=None, captured_at=unit.captured_at, sha256=digest,
-            ), previous[0] if previous else None
+            yield (
+                _CandidateUnit(
+                    item_kind="file",
+                    primary_path=path,
+                    companion_path=None,
+                    filename=normalize_filename(path.name),
+                    primary_size=size,
+                    companion_size=0,
+                    total_size=size,
+                    primary_mtime_ns=stamp,
+                    companion_mtime_ns=None,
+                    captured_at=unit.captured_at,
+                    sha256=digest,
+                ),
+                previous[0] if previous else None,
+            )
 
 
 def run_upload_dry_run(
@@ -270,8 +288,13 @@ def run_upload_dry_run(
         source_root=source_label,
         target_root=service,
         status="scanning",
-        config={**settings.model_dump(), "account_key": account_key, "preview": preview,
-                "check_remote": check_remote, "plan_stamp": catalog.stamp if catalog else None},
+        config={
+            **settings.model_dump(),
+            "account_key": account_key,
+            "preview": preview,
+            "check_remote": check_remote,
+            "plan_stamp": catalog.stamp if catalog else None,
+        },
     )
 
     discovered_files = len(raw_files)
@@ -320,24 +343,29 @@ def run_upload_dry_run(
             )
             if u.companion_path is not None and u.companion_mtime_ns is not None:
                 u.companion_sha256 = _get_or_compute_hash(
-                    store, u.companion_path, u.companion_size, u.companion_mtime_ns,
+                    store,
+                    u.companion_path,
+                    u.companion_size,
+                    u.companion_mtime_ns,
                     refresh=refresh,
                 )
         except OSError as exc:
             error = format_error(exc)
             unreadable += 1
-            items_to_insert.append({
-                "job_id": job.id,
-                "item_kind": u.item_kind,
-                "primary_path": str(u.primary_path),
-                "companion_path": str(u.companion_path) if u.companion_path else None,
-                "filename": u.filename,
-                "total_size_bytes": u.total_size,
-                "status": "failed",
-                "last_error_code": error.code,
-                "last_error_message": error.technical_detail,
-                "last_error_user_message": error.user_message,
-            })
+            items_to_insert.append(
+                {
+                    "job_id": job.id,
+                    "item_kind": u.item_kind,
+                    "primary_path": str(u.primary_path),
+                    "companion_path": str(u.companion_path) if u.companion_path else None,
+                    "filename": u.filename,
+                    "total_size_bytes": u.total_size,
+                    "status": "failed",
+                    "last_error_code": error.code,
+                    "last_error_message": error.technical_detail,
+                    "last_error_user_message": error.user_message,
+                }
+            )
             continue
 
         if on_progress and (idx % 25 == 0 or idx == len(units)):
@@ -364,9 +392,15 @@ def run_upload_dry_run(
             in_batch_dup_bytes += u.total_size
         else:
             # Level 2: Previously completed in local SQLite
-            prev_path = None if catalog is not None else store.has_completed_sha256(
-                u.sha256, service=service, companion_sha256=u.companion_sha256,
-                account_key=account_key,
+            prev_path = (
+                None
+                if catalog is not None
+                else store.has_completed_sha256(
+                    u.sha256,
+                    service=service,
+                    companion_sha256=u.companion_sha256,
+                    account_key=account_key,
+                )
             )
             if prev_path:
                 status = "skipped"
@@ -464,21 +498,20 @@ def run_upload_dry_run(
         if not total:
             warnings.append(tr("scan.empty_catalog"))
         elif missing:
-            warnings.append(
-                tr("scan.missing_hash", missing, total)
-            )
+            warnings.append(tr("scan.missing_hash", missing, total))
     if unreadable:
         warnings.append(tr("scan.unreadable", unreadable))
     if live_pairs_to_transfer:
-        warnings.append(
-            tr("scan.live_photo")
-        )
+        warnings.append(tr("scan.live_photo"))
     quota_sufficient = True
     if quota_available_bytes is not None and to_transfer_bytes > quota_available_bytes:
         quota_sufficient = False
         warnings.append(
-            tr("scan.quota", f"{to_transfer_bytes / 1024**3:.2f}",
-               f"{quota_available_bytes / 1024**3:.2f}")
+            tr(
+                "scan.quota",
+                f"{to_transfer_bytes / 1024**3:.2f}",
+                f"{quota_available_bytes / 1024**3:.2f}",
+            )
         )
 
     if on_progress:
@@ -521,11 +554,13 @@ def run_upload_dry_run(
 def _live_video(asset: RemoteAsset) -> RemoteAsset:
     base = Path(download_filename(asset.filename))
     suffix = "_live.MOV" if base.suffix.lower() == ".mov" else ".MOV"
-    return asset.model_copy(update={
-        "filename": base.stem + suffix,
-        "size_bytes": asset.live_video_size_bytes or 0,
-        "checksum": asset.live_video_checksum,
-    })
+    return asset.model_copy(
+        update={
+            "filename": base.stem + suffix,
+            "size_bytes": asset.live_video_size_bytes or 0,
+            "checksum": asset.live_video_checksum,
+        }
+    )
 
 
 def _known_digest(
@@ -555,7 +590,9 @@ def _download_targets(
             exists = os.path.lexists(dest)
             if exists:
                 if not (
-                    asset.checksum and not dest.is_symlink() and dest.is_file()
+                    asset.checksum
+                    and not dest.is_symlink()
+                    and dest.is_file()
                     and dest.stat().st_size == asset.size_bytes
                     and compute_sha256_streaming(dest) == asset.checksum
                 ):
@@ -631,9 +668,9 @@ def run_download_dry_run(
             variants.append(("live_photo_video", _live_video(asset)))
             live_pairs += 1
         resources = [
-            original.model_copy(update={
-                "checksum": _known_digest(store, service, account_key, original, variant)
-            })
+            original.model_copy(
+                update={"checksum": _known_digest(store, service, account_key, original, variant)}
+            )
             for variant, original in variants
         ]
         targets = _download_targets(resolved_target, resources, reserved)
@@ -649,20 +686,22 @@ def run_download_dry_run(
             else:
                 to_transfer_count += 1
                 to_transfer_bytes += resource.size_bytes
-            items_to_insert.append({
-                "job_id": job.id,
-                "item_kind": kind,
-                "primary_path": str(dest),
-                "filename": dest.name,
-                "total_size_bytes": resource.size_bytes,
-                "sha256": resource.checksum,
-                "remote_fingerprint": original.checksum,
-                "captured_at": asset.created_at,
-                "status": "skipped" if identical else "queued",
-                "skip_reason": "already_exists_local" if identical else None,
-                "duplicate_of_path": str(dest) if identical else None,
-                "remote_asset_id": asset.remote_asset_id,
-            })
+            items_to_insert.append(
+                {
+                    "job_id": job.id,
+                    "item_kind": kind,
+                    "primary_path": str(dest),
+                    "filename": dest.name,
+                    "total_size_bytes": resource.size_bytes,
+                    "sha256": resource.checksum,
+                    "remote_fingerprint": original.checksum,
+                    "captured_at": asset.created_at,
+                    "status": "skipped" if identical else "queued",
+                    "skip_reason": "already_exists_local" if identical else None,
+                    "duplicate_of_path": str(dest) if identical else None,
+                    "remote_asset_id": asset.remote_asset_id,
+                }
+            )
     store.add_items_bulk(items_to_insert)
     store.update_job_status(job.id, "ready")
 
@@ -671,8 +710,12 @@ def run_download_dry_run(
     quota_sufficient = free_disk >= to_transfer_bytes
     if not quota_sufficient:
         warnings.append(
-            tr("scan.disk_space", resolved_target, f"{to_transfer_bytes / 1024**3:.2f}",
-               f"{free_disk / 1024**3:.2f}")
+            tr(
+                "scan.disk_space",
+                resolved_target,
+                f"{to_transfer_bytes / 1024**3:.2f}",
+                f"{free_disk / 1024**3:.2f}",
+            )
         )
 
     refreshed_job = store.get_job(job.id)

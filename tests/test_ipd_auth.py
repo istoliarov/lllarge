@@ -23,8 +23,10 @@ PENDING = {"dsInfo": {"hsaVersion": 2}, "hsaChallengeRequired": True}
 SIGNED_IN = {
     "dsInfo": {"hsaVersion": 2, "dsid": "test"},
     "hsaTrustedBrowser": True,
-    "webservices": {"account": {"url": "https://account.icloud.com"},
-                    "ckdatabasews": {"url": "https://test.icloud.com"}},
+    "webservices": {
+        "account": {"url": "https://account.icloud.com"},
+        "ckdatabasews": {"url": "https://test.icloud.com"},
+    },
 }
 
 
@@ -69,7 +71,8 @@ def test_login_trust_restore_logout_and_quota(api, monkeypatch, tmp_path, sms):
     boot = json.dumps({"direct": {"twoSV": options}})
     api.routes.update(
         complete=(200, {}, {"X-Apple-Session-Token": "token", "scnt": "challenge"})
-        if sms else (409, {}, {"scnt": "challenge"}),
+        if sms
+        else (409, {}, {"scnt": "challenge"}),
         accountLogin=([(200, PENDING, {})] if sms else []) + [(200, SIGNED_IN, {})],
         auth=(200, f'<script type="application/json" class="boot_args">{boot}</script>', {}),
         phone=(200, {}, {}),
@@ -77,9 +80,17 @@ def test_login_trust_restore_logout_and_quota(api, monkeypatch, tmp_path, sms):
         trust=(204, "", {"X-Apple-TwoSV-Trust-Token": "trust", "X-Apple-Session-Token": "token"}),
         validate=(200, SIGNED_IN, {}),
         logout=(200, {"success": True}, {}),
-        storageUsageInfo=(200, {"storageUsageInfo": {
-            "usedStorageInBytes": 12, "totalStorageInBytes": 100,
-        }, "quotaStatus": {"almost-full": True}}, {}),
+        storageUsageInfo=(
+            200,
+            {
+                "storageUsageInfo": {
+                    "usedStorageInBytes": 12,
+                    "totalStorageInBytes": 100,
+                },
+                "quotaStatus": {"almost-full": True},
+            },
+            {},
+        ),
     )
 
     def sign_in(client, password):
@@ -159,9 +170,14 @@ def test_passive_lookup_never_triggers_challenge(api, status):
 def test_challenge_errors_and_throttle_do_not_send_fallback(api):
     service = api.service(authenticate=False)
     service._client.data = PENDING.copy()
-    api.routes["auth"] = (200, {
-        "hasTrustedDevices": True, "trustedPhoneNumber": {"id": 3},
-    }, {})
+    api.routes["auth"] = (
+        200,
+        {
+            "hasTrustedDevices": True,
+            "trustedPhoneNumber": {"id": 3},
+        },
+        {},
+    )
     api.routes["securitycode"] = [
         (429, "private", {"Retry-After": "65"}),
         (503, "private", {"Retry-After": "70"}),

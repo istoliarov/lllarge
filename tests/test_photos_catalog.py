@@ -32,7 +32,8 @@ def _count(n: int) -> dict:
 
 def _asset(name: str = "a", master: str = "m") -> dict:
     return {
-        "recordName": name, "recordType": "CPLAsset",
+        "recordName": name,
+        "recordType": "CPLAsset",
         "fields": {
             "masterRef": {"value": {"recordName": master}},
             "assetDate": {"value": 1234000},
@@ -42,17 +43,20 @@ def _asset(name: str = "a", master: str = "m") -> dict:
 
 def _master(name: str = "m") -> dict:
     return {
-        "recordName": name, "recordType": "CPLMaster",
+        "recordName": name,
+        "recordType": "CPLMaster",
         "fields": {
             "filenameEnc": {
                 "type": "ENCRYPTED_BYTES",
                 "value": base64.b64encode("кадр 01.heic".encode()).decode(),
             },
-            "resOriginalRes": {"value": {
-                "size": 1250,
-                "fileChecksum": "digest",
-                "downloadURL": "https://example.icloud-content.com/path/${f}",
-            }},
+            "resOriginalRes": {
+                "value": {
+                    "size": 1250,
+                    "fileChecksum": "digest",
+                    "downloadURL": "https://example.icloud-content.com/path/${f}",
+                }
+            },
         },
     }
 
@@ -79,15 +83,20 @@ def test_short_pages_shared_masters_and_missing_original_lookup():
     )
     assert photos[0].download_url("original_video") is None
     assert [path for path, _ in catalog.calls] == [
-        "/internal/records/query/batch", "/records/query", "/records/query",
-        "/records/lookup", "/records/query",
+        "/internal/records/query/batch",
+        "/records/query",
+        "/records/query",
+        "/records/lookup",
+        "/records/query",
     ]
     assert catalog.calls[3][1]["records"] == [{"recordName": "other"}]
     pages = [request for path, request in catalog.calls if path == "/records/query"]
     assert all(p["zoneID"]["zoneName"] == "PrimarySync" for p in pages)
     assert all(p["resultsLimit"] == 200 and "resOriginalRes" in p["desiredKeys"] for p in pages)
     assert [
-        f["fieldValue"]["value"] for p in pages for f in p["query"]["filterBy"]
+        f["fieldValue"]["value"]
+        for p in pages
+        for f in p["query"]["filterBy"]
         if f["fieldName"] == "startRank"
     ] == [0, 2, 4]
 
@@ -95,9 +104,13 @@ def test_short_pages_shared_masters_and_missing_original_lookup():
 def test_single_live_photo_by_id_and_resource_isolation():
     master = _master()
     asset = _asset()
-    asset["fields"]["resOriginalVidComplRes"] = {"value": {
-        "size": 2048, "fileChecksum": "video", "downloadURL": "https://example.icloud.com/v",
-    }}
+    asset["fields"]["resOriginalVidComplRes"] = {
+        "value": {
+            "size": 2048,
+            "fileChecksum": "video",
+            "downloadURL": "https://example.icloud.com/v",
+        }
+    }
     catalog = _Catalog({"records": [asset]}, {"records": [master]})
     photo = catalog.all.get("a")
     assert photo is not None and photo.is_live_photo
@@ -158,27 +171,36 @@ def test_large_catalog_is_lazy_and_advances_by_asset_count():
     assert next(stream, None) is None
 
 
-@pytest.mark.parametrize("responses", [
-    ({"batch": []},),
-    (_count(1), {}),
-    (_count(1), {"records": []}),
-    (_count(1), {"records": [_master()]}),
-    (_count(1), {"records": [_asset()]}, {"records": []}),
-    (_count(1), {"records": [_asset(), _asset("b"), _master()]}),
-    (_count(2), {"records": [_asset(), _master()]}, {"records": []}),
-    (_count(2), {"records": [_asset(), _master()]}, {"records": [_asset(), _master()]}),
-    (_count(0), {"records": [_asset(), _master()]}),
-])
+@pytest.mark.parametrize(
+    "responses",
+    [
+        ({"batch": []},),
+        (_count(1), {}),
+        (_count(1), {"records": []}),
+        (_count(1), {"records": [_master()]}),
+        (_count(1), {"records": [_asset()]}, {"records": []}),
+        (_count(1), {"records": [_asset(), _asset("b"), _master()]}),
+        (_count(2), {"records": [_asset(), _master()]}, {"records": []}),
+        (_count(2), {"records": [_asset(), _master()]}, {"records": [_asset(), _master()]}),
+        (_count(0), {"records": [_asset(), _master()]}),
+    ],
+)
 def test_incomplete_listing_never_publishes_as_success(responses):
     with pytest.raises(TransientNetworkError):
         list(_Catalog(*responses).all)
 
 
 def _zone(token: str, records: list, more: bool = False) -> dict:
-    return {"zones": [{
-        "zoneID": {"zoneName": "PrimarySync"}, "syncToken": token,
-        "records": records, "moreComing": more,
-    }]}
+    return {
+        "zones": [
+            {
+                "zoneID": {"zoneName": "PrimarySync"},
+                "syncToken": token,
+                "records": records,
+                "moreComing": more,
+            }
+        ]
+    }
 
 
 def test_cursor_and_empty_intermediate_change_page():
@@ -192,14 +214,17 @@ def test_cursor_and_empty_intermediate_change_page():
     assert list(_Catalog(_zone("first", [])).iter_changes(since="first")) == []
 
 
-@pytest.mark.parametrize(("response", "error"), [
-    ({"zones": []}, TransientNetworkError),
-    (_zone("first", [], True), TransientNetworkError),
-    ({"zones": [{"serverErrorCode": "THROTTLED"}]}, RateLimitError),
-    ({"zones": [{"serverErrorCode": "SERVICE_UNAVAILABLE"}]}, ServiceUnavailableError),
-    ({"zones": [{"serverErrorCode": "AUTHENTICATION_REQUIRED"}]}, RateLimitError),
-    ({"zones": [{"serverErrorCode": "AUTHENTICATION_FAILED"}]}, AuthExpiredError),
-])
+@pytest.mark.parametrize(
+    ("response", "error"),
+    [
+        ({"zones": []}, TransientNetworkError),
+        (_zone("first", [], True), TransientNetworkError),
+        ({"zones": [{"serverErrorCode": "THROTTLED"}]}, RateLimitError),
+        ({"zones": [{"serverErrorCode": "SERVICE_UNAVAILABLE"}]}, ServiceUnavailableError),
+        ({"zones": [{"serverErrorCode": "AUTHENTICATION_REQUIRED"}]}, RateLimitError),
+        ({"zones": [{"serverErrorCode": "AUTHENTICATION_FAILED"}]}, AuthExpiredError),
+    ],
+)
 def test_failed_cursor_check_cannot_validate_snapshot(response, error):
     with pytest.raises(error):
         list(_Catalog(response).iter_changes(since="first"))

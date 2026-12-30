@@ -26,17 +26,29 @@ _HEADERS = {"X-LLLarge-Token": _TOKEN}
 
 def test_service_wait_is_identified_without_private_details(tmp_path, store):
     journal = Journal(AppPaths(tmp_path).ensure(), store, demo=True, recovered=0)
-    journal.observe("network_offline", {
-        "http_status": 503, "attempt": 1, "retry_in_sec": 12, "message": "private",
-    })
+    journal.observe(
+        "network_offline",
+        {
+            "http_status": 503,
+            "attempt": 1,
+            "retry_in_sec": 12,
+            "message": "private",
+        },
+    )
     entry = journal.snapshot()["items"][0]
     assert "временно недоступен" in entry["message"]
     assert "Код 503" in entry["detail"] and "12 с" in entry["detail"]
     assert "private" not in str(entry)
     for _ in range(32):
-        journal.observe("network_offline", {
-            "http_status": 503, "confirming": True, "retry_in_sec": 16, "filename": "private",
-        })
+        journal.observe(
+            "network_offline",
+            {
+                "http_status": 503,
+                "confirming": True,
+                "retry_in_sec": 16,
+                "filename": "private",
+            },
+        )
     entries = journal.snapshot()["items"]
     assert "при проверке копии" in entries[0]["message"]
     assert "Код 503" in entries[0]["detail"] and "16 с" in entries[0]["detail"]
@@ -46,7 +58,9 @@ def test_service_wait_is_identified_without_private_details(tmp_path, store):
 def _client(paths: AppPaths, backend: MockFaultInjectionBackend) -> TestClient:
     save_settings(paths.ensure(), UserSettings(prevent_sleep=False))
     app = create_app(
-        backend=backend, paths=paths, session_token=_TOKEN,
+        backend=backend,
+        paths=paths,
+        session_token=_TOKEN,
         engine_kwargs={"base_backoff_sec": 0.01, "health_poll_sec": 0.01},
     )
     return TestClient(app, base_url="http://127.0.0.1")
@@ -62,12 +76,23 @@ def test_pending_at_start_is_not_counted_as_new_after_a_phase_change(tmp_path):
     with _client(paths, MockFaultInjectionBackend()) as client:
         store = client.app.state.ctx.store
         job = store.create_job(
-            direction="upload", service="mock", source_root="a", target_root="b", status="paused",
+            direction="upload",
+            service="mock",
+            source_root="a",
+            target_root="b",
+            status="paused",
         )
-        store.add_items_bulk([
-            {"job_id": job.id, "primary_path": str(i), "filename": str(i), "total_size_bytes": 5}
-            for i in range(3)
-        ])
+        store.add_items_bulk(
+            [
+                {
+                    "job_id": job.id,
+                    "primary_path": str(i),
+                    "filename": str(i),
+                    "total_size_bytes": 5,
+                }
+                for i in range(3)
+            ]
+        )
         a, b, c = store.list_items(job.id).items
         store.remember_upload_receipt(a.id, "private", "private")
         store.mark_upload_uncertain(b.id)
@@ -97,23 +122,50 @@ def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeyp
         url = "/api/journal/export"
         assert client.post(url).status_code == 401
         picker.assert_not_called()
-        client.put("/api/settings", headers=_HEADERS, json={
-            "concurrency": 2, "speed_limit_mbps": 5, "update_repo": "private-repo",
-        }).raise_for_status()
-        client.app.state.ctx.events.publish("upload_stage", {
-            "stage": "register", "seconds": 0.25, "service": "photosupload",
-            "http_status": 503, "status": 503, "starts": 2, "header_after": 5,
-            "start_gap_ms": 500, "gap_ms": 1000, "filename": "private.jpg", "url": "private-url",
-        })
+        client.put(
+            "/api/settings",
+            headers=_HEADERS,
+            json={
+                "concurrency": 2,
+                "speed_limit_mbps": 5,
+                "update_repo": "private-repo",
+            },
+        ).raise_for_status()
+        client.app.state.ctx.events.publish(
+            "upload_stage",
+            {
+                "stage": "register",
+                "seconds": 0.25,
+                "service": "photosupload",
+                "http_status": 503,
+                "status": 503,
+                "starts": 2,
+                "header_after": 5,
+                "start_gap_ms": 500,
+                "gap_ms": 1000,
+                "filename": "private.jpg",
+                "url": "private-url",
+            },
+        )
         store = client.app.state.ctx.store
         job = store.create_job(
-            direction="upload", service="mock", source_root="private", target_root="b",
+            direction="upload",
+            service="mock",
+            source_root="private",
+            target_root="b",
             status="paused",
         )
-        store.add_items_bulk([
-            {"job_id": job.id, "primary_path": str(i), "filename": "private", "total_size_bytes": 9}
-            for i in range(4)
-        ])
+        store.add_items_bulk(
+            [
+                {
+                    "job_id": job.id,
+                    "primary_path": str(i),
+                    "filename": "private",
+                    "total_size_bytes": 9,
+                }
+                for i in range(4)
+            ]
+        )
         a, b, c, d = store.list_items(job.id, tab="queue").items
         store.update_item_status(a.id, "retry_wait", error_code="RegistrationDeferred")
         store.remember_upload_receipt(b.id, "private", "private")
@@ -139,17 +191,25 @@ def test_export_only_redacted_events_and_current_session(tmp_path: Path, monkeyp
         assert report["upload_stages"][0]["http_503"] == 1
         assert "Retry-After 5 с" in report["items"][0]["detail"]
         view = client.get("/api/journal", headers=_HEADERS).json()
-        for key in ("items", "pending_uploads", "photosupload_intervals",
-                    "photosupload_throughput", "registration_checks", "registration_503"):
+        for key in (
+            "items",
+            "pending_uploads",
+            "photosupload_intervals",
+            "photosupload_throughput",
+            "registration_checks",
+            "registration_503",
+        ):
             assert report[key] == view[key]
         assert report["pending_uploads"] == {
-            "registration": 1, "confirmation": 1, "verification": 2,
+            "registration": 1,
+            "confirmation": 1,
+            "verification": 2,
         }
         assert report["photosupload_gap_ms"] == 1000
         assert report["pending_since_start"] == report["pending_uploads"]
         assert sum(report["pending_previous"].values()) == 0
         assert report["verification_reasons"] == {"timeout": 1, "unknown": 1}
-        group, = report["photosupload_intervals"]
+        (group,) = report["photosupload_intervals"]
         assert group["gap_ms"] == 500 and group["http_503"] == 1
         store.update_job_status(job.id, "cancelled")
         assert not store.pending_upload_states("mock")
@@ -182,9 +242,9 @@ def test_token_auth_privacy_and_restart(tmp_path: Path) -> None:
         assert client.post(
             "/api/auth/login", headers=_HEADERS, json={"apple_id": email, "password": password}
         ).json()["requires_2fa"]
-        assert client.post(
-            "/api/auth/2fa", headers=_HEADERS, json={"code": "986734"}
-        ).json()["auth"]["authenticated"]
+        assert client.post("/api/auth/2fa", headers=_HEADERS, json={"code": "986734"}).json()[
+            "auth"
+        ]["authenticated"]
         for _ in range(5):
             assert client.get("/api/auth/status", headers=_HEADERS).is_success
         response = client.get("/api/journal", headers=_HEADERS)
@@ -294,7 +354,9 @@ def test_copy_works_without_writable_journal(tmp_path: Path) -> None:
     (paths.logs_dir / "journal-demo.jsonl").mkdir()
     backend = MockFaultInjectionBackend()
     backend.seed_remote_asset(
-        asset_id="private-id", filename="private-photo.jpg", payload=b"mock-image",
+        asset_id="private-id",
+        filename="private-photo.jpg",
+        payload=b"mock-image",
         live_video=b"mock-video",
     )
     target = tmp_path / "private-target"
@@ -329,7 +391,7 @@ def test_cleanup_after_interrupted_journal_save(tmp_path: Path, monkeypatch: pyt
         patch.setattr(Path, "unlink", Mock(side_effect=PermissionError()))
         journal.record("index", 43)
     assert not journal.snapshot()["persisted"]
-    leftover, = set(paths.logs_dir.iterdir()) - {original}
+    (leftover,) = set(paths.logs_dir.iterdir()) - {original}
     Journal(paths, Mock(), demo=False, recovered=0)
     assert leftover.is_file()  # A recent snapshot might still be in use.
     os.utime(leftover, (1, 1))

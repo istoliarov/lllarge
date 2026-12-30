@@ -185,8 +185,13 @@ async def test_automatic_download_does_not_authorize_installation(
     async with asyncio.timeout(5), app.router.lifespan_context(app), client:
         while not ctx.pending_update:
             await asyncio.sleep(0.01)
-        for query in ("", "?on_exit=false", "?action=restart", "?version=1.0.0",
-                      "?action=unknown&version=1.0.0"):
+        for query in (
+            "",
+            "?on_exit=false",
+            "?action=restart",
+            "?version=1.0.0",
+            "?action=unknown&version=1.0.0",
+        ):
             assert (await client.post(DECIDE + query)).status_code == 422
         for action in ("restart", "on_exit"):
             stale = await client.post(DECIDE, params={"action": action, "version": "0.9.0"})
