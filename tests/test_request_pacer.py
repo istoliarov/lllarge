@@ -112,13 +112,13 @@ def test_sender_trial_blocks_pace_changes_and_releases_on_completion(monkeypatch
     assert control.limit == 3
     trial_start = clock.now
     # Enough successful requests to accelerate, but the third slot owns the trial.
-    for _ in range(2):
+    for _ in range(3):
         assert _sample(clock, pacer).gap_ms == 1000
         for _ in range(3):
             control.confirmed(200, started_at=trial_start)
         control.sample(clock.now)
-    assert control.limit == 3
-    assert _sample(clock, pacer).gap_ms == 500
+    assert control.limit == 3 and not pacer._parallel_probe
+    assert _sample(clock, pacer).gap_ms == 750
 
 
 @pytest.mark.parametrize("method", ["pause", "manual", "outage"])
@@ -159,6 +159,8 @@ def test_pace_trial_blocks_sender_probe_including_late_race():
     pacer = clock.pacer()
     _burst(clock, pacer)
     before = pacer.upload_pace_since()
+    assert _sample(clock, pacer).gap_ms == 750
+    assert not pacer.begin_upload_probe(clock.now)
     assert _sample(clock, pacer).gap_ms == 500
     after = pacer.upload_pace_since()
     assert after > before and not pacer.begin_upload_probe(after)
@@ -189,7 +191,7 @@ def test_parallel_probe_compares_last_three_minutes_only(monkeypatch, rate, expe
         control.confirmed(size)
         control.sample(clock.now)
     assert control.limit == 3
-    for _ in range(3):
+    for _ in range(6):
         clock.sleep(10)
         control.confirmed(rate, started_at=210)
         control.sample(clock.now)
@@ -201,13 +203,82 @@ def test_waiting_requests_and_confirmations_speed_up_recovery():
     pacer = clock.pacer()
     for expected in (500, 1000, 2000, 4000, 4000):
         assert _refused(clock, pacer).gap_ms == expected
-    for before, after in ((4000, 2000), (2000, 1000), (1000, 500)):
+    for before, after in ((4000, 2000), (2000, 1000), (1000, 750), (750, 500)):
         start = clock.now
         result = _sample(clock, pacer)
         assert 20 <= clock.now - start < 60
         assert (result.start_gap_ms, result.gap_ms) == (before, after)
         assert result.pace_change == "faster" and result.confirmed_bps > 0
     assert _sample(clock, pacer).gap_ms == 500
+
+
+def test_third_slot_stays_at_one_second_and_respects_stricter_intervals():
+    clock = Clock()
+    pacer = clock.pacer()
+    with pacer.request("reserve") as first:
+        first.status = 200
+    assert pacer.begin_upload_probe(clock.now, third=True)
+    with pacer.request("register") as second:
+        assert clock.now == 1.0
+        second.status = 200
+    assert second.start_gap_ms == second.gap_ms == 1000
+    pacer.end_upload_probe()
+    with pacer.request("reserve") as restored:
+        restored.status = 200
+    assert restored.start_gap_ms == 500
+    _burst(clock, pacer)
+    assert pacer.begin_upload_probe(clock.now, third=True)
+    assert _refused(clock, pacer).gap_ms == 2000
+    pacer.end_upload_probe()
+    assert not pacer.begin_upload_probe(clock.now, third=True)
+    with pacer.request("register") as guarded:
+        guarded.status = 200
+    assert guarded.start_gap_ms == 2000
+
+
+@pytest.mark.parametrize("recovery,expected", [(0, 3), (30, 2)])
+def test_third_slot_requires_stability_and_pays_for_recent_outage(monkeypatch, recovery, expected):
+    monkeypatch.setattr("lllarge.engine.adaptive.memory_pressure", lambda: False)
+    clock = Clock()
+    pacer = clock.pacer()
+    control = AdaptiveLimit(0, probes=pacer)
+
+    def sample(size):
+        clock.sleep(10)
+        control.confirmed(size, clock.now - 10)
+        control.sample(clock.now)
+
+    for volume in [100, 200, 400, 800, 1600, 3200]:
+        sample(volume)
+        assert control.limit == 2
+    # Give both runs the same reference, without the preceding synthetic spikes.
+    control.cancel_trial()
+    if recovery:
+        control.limit = 3
+        control.reduce(clock.now, cooldown=5, http=503, throttled=True)
+        clock.sleep(recovery)
+        control.sample(clock.now)
+        assert control.limit == 2
+    for _ in range(32):
+        sample(100)
+        if control.limit == 3:
+            break
+    assert control.limit == 3 and pacer._parallel_probe
+    for _ in range(5):
+        sample(110)
+        assert control.limit == 3 and pacer._parallel_probe
+    sample(110)
+    assert control.limit == expected and not pacer._parallel_probe
+
+
+def test_bad_half_second_probe_restores_750_ms_exactly():
+    clock = Clock()
+    pacer = clock.pacer()
+    _burst(clock, pacer)
+    assert _sample(clock, pacer).gap_ms == 750
+    assert _sample(clock, pacer).gap_ms == 500
+    assert _sample(clock, pacer, size=10).gap_ms == 500
+    assert _sample(clock, pacer, size=10).gap_ms == 750
 
 
 def test_recovery_needs_fresh_confirmations_not_just_successful_http_calls():
@@ -223,7 +294,7 @@ def test_recovery_needs_fresh_confirmations_not_just_successful_http_calls():
     pacer.confirmed(1000, clock.now)
     with pacer.request("reserve") as ok:
         ok.status = 200
-    assert ok.gap_ms == 500
+    assert ok.gap_ms == 750
 
 
 def test_no_early_probe_when_the_transfer_itself_is_slow():
@@ -234,15 +305,15 @@ def test_no_early_probe_when_the_transfer_itself_is_slow():
     clock.sleep(20)
     with pacer.request("reserve") as ok:
         ok.status = 200
-    assert ok.pace_change == "recovered" and ok.gap_ms == 500
+    assert ok.pace_change == "recovered" and ok.gap_ms == 750
 
 
 def test_two_slow_windows_restore_previous_pace_and_hold_before_retrying():
     clock = Clock()
     pacer = clock.pacer()
     _burst(clock, pacer)
-    assert _sample(clock, pacer).gap_ms == 500
-    assert _sample(clock, pacer, size=100).gap_ms == 500
+    assert _sample(clock, pacer).gap_ms == 750
+    assert _sample(clock, pacer, size=100).gap_ms == 750
     result = _sample(clock, pacer, size=100)
     assert result.pace_change == "slower" and result.gap_ms == 1000
     assert _sample(clock, pacer).gap_ms == 1000
@@ -250,15 +321,15 @@ def test_two_slow_windows_restore_previous_pace_and_hold_before_retrying():
     clock.sleep(10)
     with pacer.request("reserve") as ok:
         ok.status = 200
-    assert ok.gap_ms == 500
+    assert ok.gap_ms == 750
 
 
 def test_one_slow_window_does_not_reverse_a_successful_probe():
     clock = Clock()
     pacer = clock.pacer()
     _burst(clock, pacer)
-    assert _sample(clock, pacer).gap_ms == 500
-    assert _sample(clock, pacer, size=100).gap_ms == 500
+    assert _sample(clock, pacer).gap_ms == 750
+    assert _sample(clock, pacer, size=100).gap_ms == 750
     assert _sample(clock, pacer).gap_ms == 500
     assert _sample(clock, pacer, size=100).gap_ms == 500
 
@@ -267,16 +338,16 @@ def test_failed_probe_preserves_retry_after_and_prevents_immediate_regrowth():
     clock = Clock()
     pacer = clock.pacer()
     _burst(clock, pacer)
-    assert _sample(clock, pacer).gap_ms == 500
+    assert _sample(clock, pacer).gap_ms == 750
     with pytest.raises(ServiceUnavailableError), pacer.request("register") as error:
         raise ServiceUnavailableError("synthetic", retry_after=25)
-    assert error.gap_ms == 1000
+    assert error.gap_ms == 2000
     clock.sleep(20)
     with pytest.raises(RequestDeferred) as pending, pacer.request("reserve"):
         pytest.fail("The trial bypassed Retry-After")
     assert pending.value.retry_after == 5
     clock.sleep(5)
-    assert _sample(clock, pacer).gap_ms == 1000
+    assert _sample(clock, pacer).gap_ms == 2000
 
 
 @pytest.mark.parametrize("status", [421, 429])
@@ -292,7 +363,7 @@ def test_503_does_not_shorten_rate_limit_recovery(status):
     clock.sleep(300 - clock.now)
     with pacer.request("reserve") as ok:
         ok.status = 200
-    assert ok.gap_ms == 500
+    assert ok.gap_ms == 750
 
 
 def test_registration_gets_next_turn_without_starving_reservations():
@@ -698,14 +769,15 @@ async def test_pacing_changes_in_journal_are_automatic(store, tmp_path, app_path
         _burst(clock, backend._pacer)
         _sample(clock, backend._pacer)
         snap = journal.snapshot()
-        assert snap["photosupload_gap_ms"] == 500
+        assert snap["photosupload_gap_ms"] == 750
         assert snap["items"][0]["category"] == "Авто"
-        assert "1000 → 500 мс" in snap["items"][0]["detail"]
+        assert "1000 → 750 мс" in snap["items"][0]["detail"]
         assert "подтверждённых данных" in snap["items"][0]["detail"]
         _sample(clock, backend._pacer, size=100)
         _sample(clock, backend._pacer, size=100)
         snap = journal.snapshot()
         assert snap["photosupload_gap_ms"] == 1000
+        assert any(row["gap_ms"] == 750 for row in snap["photosupload_intervals"])
         assert "Возвращён прежний интервал" in snap["items"][0]["message"]
     finally:
         await engine.shutdown()

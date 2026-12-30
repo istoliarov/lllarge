@@ -33,7 +33,7 @@ from lllarge.backends.base import (
 )
 from lllarge.config import UserSettings
 from lllarge.db.store import StateStore, utc_now_iso
-from lllarge.engine.adaptive import HOLD_SECONDS, RECOVERY_WINDOW, AdaptiveLimit
+from lllarge.engine.adaptive import HOLD_SECONDS, RECOVERY_STEP, RECOVERY_WINDOW, AdaptiveLimit
 from lllarge.engine.events import EventBus
 from lllarge.engine.progress import TransferProgress
 from lllarge.errors import (
@@ -170,6 +170,8 @@ class TransferEngine:
         until, self._throttle_status = self.store.transfer_throttle(backend.service_name)
         remaining = until - time.time()
         self._unavailable_streak = int(remaining > 0 and self._throttle_status == 503)
+        self._last_503: float | None = None
+        self._isolated_503 = False
         self._rate_limited_until = now + remaining if remaining > 0 else 0.0
         self._adaptive = self._new_adaptive(now)
         self._inflight = 0
@@ -185,6 +187,8 @@ class TransferEngine:
     def _new_adaptive(self, now: float) -> AdaptiveLimit:
         last, until = self.store.auto_recovery(self.backend.service_name)
         wall = time.time()
+        if last and self._last_503 is None:
+            self._last_503 = now - max(0, wall - last)
         control = AdaptiveLimit(
             now, self._report_decrease,
             probes=self.backend if isinstance(self.backend, UploadProbeBackend) else None,
@@ -195,7 +199,7 @@ class TransferEngine:
             now < self._rate_limited_until or self._unavailable_streak
         ):
             control.reduce(
-                now, cooldown=max(0, self._rate_limited_until - now) + 10,
+                now, cooldown=max(0, self._rate_limited_until - now) + self._recovery_delay(),
                 throttled=True, http=self._throttle_status, new_outage=False,
             )
         return control
@@ -205,6 +209,10 @@ class TransferEngine:
             return 1
         mode = self.settings.concurrency
         return self._adaptive.limit if mode == "auto" else mode
+
+    def _recovery_delay(self) -> float:
+        # The admission loop already waits for a successful post-deadline probe.
+        return 0.0 if self._isolated_503 else 10.0
 
     def _measure_level(self) -> None:
         # Attribute replies and completions to the effective limit at that instant.
@@ -240,6 +248,7 @@ class TransferEngine:
             "starts": outcome.starts, "gap_ms": outcome.gap_ms,
             "start_gap_ms": outcome.start_gap_ms,
             "registration_hint": outcome.registration_hint,
+            "response_kind": outcome.response_kind, "response_bytes": outcome.response_bytes,
             "pace_change": outcome.pace_change, "confirmed_bps": outcome.confirmed_bps,
             "item_id": self._item.get(), "windows": outcome.windows,
         })
@@ -322,11 +331,17 @@ class TransferEngine:
         if exc.http_status == 503:
             # Count outage rounds, not simultaneous failures or attempts of one file.
             if new_outage:
+                self._isolated_503 = (
+                    not self._unavailable_streak and now >= self._rate_limited_until
+                    and (self._last_503 is None or now - self._last_503 > RECOVERY_STEP)
+                )
+                self._last_503 = now
                 self._unavailable_streak = min(10, self._unavailable_streak + 1)
             delay = max(exc.retry_after or 0, self._compute_backoff(
                 max(attempt, self._unavailable_streak)
             ))
         else:
+            self._isolated_503 = False
             delay = self._compute_backoff(attempt, retry_after=exc.retry_after)
         if now + delay > self._rate_limited_until:
             self._rate_limited_until = now + delay
@@ -338,7 +353,7 @@ class TransferEngine:
         if self.settings.concurrency == "auto":
             previous = self._adaptive.limit
             self._adaptive.reduce(
-                now, cooldown=delay + 10, throttled=True, http=exc.http_status,
+                now, cooldown=delay + self._recovery_delay(), throttled=True, http=exc.http_status,
                 new_outage=new_outage,
             )
             if exc.http_status == 503 and new_outage:

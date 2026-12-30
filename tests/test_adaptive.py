@@ -182,6 +182,30 @@ def test_overlapping_503_do_not_start_second_hold(store):
     assert store.auto_recovery("mock")[1] == 0
 
 
+def test_503_post_deadline_probe_is_required_but_needs_no_extra_timer(store, monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    engine = TransferEngine(
+        store=store, backend=MockFaultInjectionBackend(), settings=UserSettings(),
+        events=EventBus(), base_backoff_sec=0,
+    )
+    engine.defer_requests(ServiceUnavailableError("test", retry_after=20))
+    assert engine.service_wait() == 20
+    now += 20
+    assert engine._effective_limit() == 1
+    assert engine._adaptive._probe_after == now
+    engine._unavailable_streak = 0  # A successful post-deadline probe.
+    engine._adaptive.sample(now)
+    assert engine._effective_limit() == 2
+    engine.defer_requests(ServiceUnavailableError("test", retry_after=5))
+    assert engine._adaptive._probe_after == now + 15
+    now += 6
+    engine.defer_requests(ServiceUnavailableError("test", retry_after=12))
+    assert engine._adaptive._probe_after == now + 22
+    engine.defer_requests(RateLimitError("test", retry_after=40))
+    assert engine._adaptive._probe_after == now + 50
+
+
 def test_reduction_journal_reasons_and_no_duplicates(app_paths, store, monkeypatch):
     # A fractional uptime can make adjacent synthetic windows 9.999999999999943 s apart.
     monkeypatch.setattr(time, "monotonic", lambda: 1000.0)

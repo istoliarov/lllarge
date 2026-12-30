@@ -1901,6 +1901,9 @@
               <p id="log-confirmations" hidden></p>
               <p id="log-checks" hidden></p>
               <p id="log-registration-503" hidden></p>
+              <p id="log-responses-503" hidden></p>
+              <p id="log-audit-checks" hidden></p>
+              <p id="log-last-audit" hidden></p>
             </div>
             <div id="log-limits" hidden>
               <h3 class="m3-card-title">Загрузка по числу передач</h3>
@@ -3797,7 +3800,8 @@ function renderUploadDiagnostics(data) {
   line("log-checks", checks.scheduled || checks.verified || checks.unresolved
     ? "Адресная проверка после 503 · Назначено " + (checks.scheduled || 0)
       + " · Подтверждено " + checks.verified
-      + " · Отложено до сверки " + checks.unresolved : "");
+      + " · Отложено до сверки " + checks.unresolved
+      + (data.checksum_hints ? " · Подсказок по контрольной сумме " + data.checksum_hints : "") : "");
   const replies = data.registration_503 || {};
   const kinds = {pair:"Есть оба ID", missing:"Нет ID", partial:"Только один ID",
                  invalid:"Некорректные ID", object:"Объект вместо списка",
@@ -3806,6 +3810,22 @@ function renderUploadDiagnostics(data) {
     .map(([key, label]) => label + " " + replies[key]);
   line("log-registration-503", summary503.length
     ? "Регистрация с кодом 503 · " + summary503.join(" · ") : "");
+  const types = {empty:"пусто", html:"HTML", json:"JSON", text:"текст", other:"прочее"};
+  const responses = (data.photosupload_503 || []).map(row => {
+    const stage = row.stage === "register" ? "Регистрация" : "Адрес";
+    const size = row.min_bytes === row.max_bytes ? row.min_bytes : row.min_bytes + "–" + row.max_bytes;
+    return stage + " · " + types[row.kind] + " × " + row.count + " (" + size + " Б)";
+  });
+  line("log-responses-503", responses.length ? "Ответы HTTP 503 · " + responses.join(" · ") : "");
+  const pending = data.audit_checks || {};
+  line("log-audit-checks", pending.verified || pending.unresolved || pending.live_video
+    ? "Сверка спорных записей за сеанс · Подтверждено " + pending.verified
+      + " · Не подтверждено " + pending.unresolved + " · В очередь на отправку видео Live Photo " + pending.live_video : "");
+  const audit = data.last_audit;
+  line("log-last-audit", audit
+    ? "Последняя итоговая сверка · Совпадают " + audit.verified + " · Не найдено " + audit.missing
+      + " · Отличаются " + audit.different + " · Без хеша " + audit.unknown
+      + " · Спорных " + audit.unresolved + " · Новых копий " + audit.copies : "");
   const a = data.confirmation_attempts || {};
   const times = ms => (ms / 1000).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " с";
   const summary = [];

@@ -21,6 +21,8 @@ THROTTLED = (421, 429, 503)
 CONTROL_STAGES = ("reserve", "register")
 CONTROL_GAP = 0.5
 CONTROL_MAX_GAP = 4.0
+FASTER_GAP = {4.0: 2.0, 2.0: 1.0, 1.0: 0.75, 0.75: CONTROL_GAP}
+TRIAL_GAP = 1.0
 CONTROL_MEMORY = 300.0
 PROBE_WINDOW = 20.0
 RECOVERY_WINDOW = 60.0
@@ -37,6 +39,7 @@ class _UploadPace:
         self._last_503: float | None = None
         self._penalized = False
         self._baseline = 0.0
+        self._previous_gap = CONTROL_GAP
         self._weak = False
         self._last_start = 0.0
         self._reset_sample(0.0)
@@ -70,7 +73,8 @@ class _UploadPace:
             self._penalized = False
             self._last_503 = now if status == 503 else None
         if not self._penalized and (status != 503 or (new_outage and repeated)):
-            self.gap = min(CONTROL_MAX_GAP, self.gap * 2)
+            # Round up from 750 ms so a protective step never gets weaker.
+            self.gap = 2.0 if self.gap == 0.75 else min(CONTROL_MAX_GAP, self.gap * 2)
             self._penalized = True
         if status in (421, 429):
             self._hold_until = max(self._hold_until, now + CONTROL_MEMORY)
@@ -102,7 +106,7 @@ class _UploadPace:
                 self._weak = True
                 self._reset_sample(end)
                 return
-            self.gap = min(CONTROL_MAX_GAP, self.gap * 2)
+            self.gap = self._previous_gap
             self._hold_until = end + RECOVERY_WINDOW
             self._baseline = 0.0
             outcome.pace_change = "slower"
@@ -115,7 +119,8 @@ class _UploadPace:
             if self._delayed < 2 and elapsed < RECOVERY_WINDOW:
                 return
             self._baseline = rate
-            self.gap = max(CONTROL_GAP, self.gap / 2)
+            self._previous_gap = self.gap
+            self.gap = FASTER_GAP[self.gap]
             outcome.pace_change = "faster" if self._delayed >= 2 else "recovered"
         outcome.confirmed_bps = round(rate)
         self._weak = False
@@ -144,6 +149,7 @@ class RequestPacer:
         self._successes = 0
         self._pace = _UploadPace()
         self._parallel_probe = False
+        self._pre_trial_gap: float | None = None
         self._control_next = 0.0
         self._last_control_start = 0.0
         self._last_control_stage = ""
@@ -155,21 +161,28 @@ class RequestPacer:
         with self._lock:
             return self._pace._changed
 
-    def begin_upload_probe(self, since: float) -> bool:
+    def begin_upload_probe(self, since: float, *, third: bool = False) -> bool:
         # The check and reservation share the HTTP feedback lock. A late reply
         # cannot speed up the transport between deciding and adding a sender.
         with self._lock:
             now = self._clock()
             if (self._parallel_probe or self.remaining() > 0 or now < self._blocked_until
                     or self._pace._changed > since or self._pace._baseline
-                    or now < self._pace._hold_until):
+                    or now < self._pace._hold_until or (third and self._pace.gap > TRIAL_GAP)):
                 return False
+            if third:
+                self._pre_trial_gap = self._pace.gap
+                self._pace.gap = TRIAL_GAP
+                self._control_next = max(self._control_next, self._last_control_start + TRIAL_GAP)
             self._parallel_probe = True
             return True
 
     def end_upload_probe(self) -> None:
         with self._lock:
             self._parallel_probe = False
+            if self._pre_trial_gap is not None:
+                self._pace.gap = self._pre_trial_gap
+                self._pre_trial_gap = None
             self._pace._reset_sample(self._clock())
 
     def confirmed(self, size: int, started_at: float) -> None:
@@ -254,6 +267,8 @@ class RequestPacer:
                 self._busy.remove(stage)
                 self._lock.notify_all()
                 if outcome.status in THROTTLED:
+                    # A server response supersedes the temporary trial setting.
+                    self._pre_trial_gap = None
                     self._pace.throttle(end, outcome.status, start >= self._blocked_until)
                     self._control_next = max(self._control_next, end + self._pace.gap)
                 elif not self._parallel_probe and start >= self._blocked_until:

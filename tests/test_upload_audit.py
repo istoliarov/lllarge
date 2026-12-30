@@ -103,6 +103,8 @@ def test_registration_lost_one_final_pass_no_replay(setup, status):
     assert all(not i.upload_uncertain for i in ctx.store.list_items(job).items)
     journal = client.get("/api/journal").json()
     assert journal["full_scans"]["final"] == 1 and journal["catalog_hashed_bytes"] == 11
+    assert journal["audit_checks"] == {"verified": 4, "unresolved": 0, "live_video": 0}
+    assert journal["last_audit"]["verified"] == 4 and journal["last_audit"]["copies"] == 0
     assert "one.jpg" not in json.dumps(journal)
 
 
@@ -119,6 +121,9 @@ def test_unconfirmed_conflict_never_replayed_by_retry_all(setup):
     backend.upload_file = rejected
     job = client.post(PLAN, json={"paths": [str(source)]}).json()["job_id"]
     assert start(setup, job)["audit"]["unresolved"] == 1
+    journal = client.get("/api/journal").json()
+    assert journal["audit_checks"] == {"verified": 0, "unresolved": 1, "live_video": 0}
+    assert journal["last_audit"]["unresolved"] == 1
     url = "/api/jobs/" + job + "/retry-failed"
     client.post(url).raise_for_status()
     client.portal.call(ctx.engine.wait_job, job, 5)

@@ -55,6 +55,8 @@ class RequestOutcome:
     pace_change: str = ""
     confirmed_bps: int = 0
     registration_hint: str = ""
+    response_kind: str = ""
+    response_bytes: int | None = None
     deferred: bool = False
 
 
@@ -91,7 +93,7 @@ class ManagedUploadBackend(RegisteredUploadBackend, Protocol):
 
 @runtime_checkable
 class RegistrationCheckBackend(Protocol):
-    """Read only the hinted registration. Never enumerate or submit a file."""
+    """Bounded read-only recovery. Never walk the full library or submit a file."""
 
     async def check_registration(
         self, filename: str, size: int, sha256: str, *, can_poll: Callable[[], bool],
@@ -106,8 +108,8 @@ class UploadProbeBackend(Protocol):
         """Monotonic start of the current pacing sample."""
         ...
 
-    def begin_upload_probe(self, since: float) -> bool:
-        """Reserve a stable pace only if it held throughout the reference sample."""
+    def begin_upload_probe(self, since: float, *, third: bool = False) -> bool:
+        """Reserve the trial pace without accelerating service requests."""
         ...
 
     def end_upload_probe(self) -> None:

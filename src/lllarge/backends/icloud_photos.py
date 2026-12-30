@@ -209,8 +209,8 @@ class ICloudPhotosBackend:
     def upload_pace_since(self) -> float:
         return self._pacer.upload_pace_since()
 
-    def begin_upload_probe(self, since: float) -> bool:
-        return self._pacer.begin_upload_probe(since)
+    def begin_upload_probe(self, since: float, *, third: bool = False) -> bool:
+        return self._pacer.begin_upload_probe(since, third=third)
 
     def end_upload_probe(self) -> None:
         self._pacer.end_upload_probe()
@@ -760,7 +760,7 @@ class ICloudPhotosBackend:
             except Exception as exc:
                 error = _classify_icloud_exception(exc)
                 if body_read or getattr(exc, "registration_started", False):
-                    self._reconciliation.remember_hint(
+                    available = self._reconciliation.remember_hint(
                         api, source_path.name, total, getattr(exc, "receipt_hint", None),
                         getattr(exc, "original_checksum", None),
                     )
@@ -769,8 +769,10 @@ class ICloudPhotosBackend:
                     error.upload_uncertain = True
                     if (isinstance(error, ServiceUnavailableError)
                             and getattr(exc, "registration_started", False)
-                            and isinstance(getattr(exc, "receipt_hint", None), UploadReceipt)):
+                            and available):
                         error.registration_check_available = True
+                        if not isinstance(getattr(exc, "receipt_hint", None), UploadReceipt):
+                            self._pacer.registration_event("checksum_hint")
                 if error is exc:
                     raise
                 raise error from exc

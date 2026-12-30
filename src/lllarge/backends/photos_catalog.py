@@ -149,24 +149,32 @@ class PhotosCatalog:
                 return _text(zone.get("syncToken"))
         raise _incomplete()
 
+    def _change_page(self, token: str) -> tuple[dict, str]:
+        response = self.cloudkit("/changes/zone", {
+            "zones": [{"zoneID": _ZONE, "syncToken": _text(token), "reverse": False}],
+            "resultsLimit": 32,
+        })
+        zones = _entries(response, "zones")
+        if len(zones) != 1:
+            raise _incomplete()
+        zone = _checked(zones[0])
+        identity = zone.get("zoneID")
+        if (not isinstance(identity, dict) or identity.get("zoneName") != _ZONE["zoneName"]
+                or zone.get("deleted") or zone.get("moreComing") not in (True, False, None)):
+            raise _incomplete()
+        return zone, _text(zone.get("syncToken"))
+
+    def registration_page(self, cursor: str, checksum: str) -> tuple[str, Iterator[Photo]]:
+        """Read one bounded page. Never walk the library to resolve a lost reply."""
+        zone, token = self._change_page(cursor)
+        return token, _candidates(_entries(zone), {}, {checksum})
+
     def iter_changes(self, *, since: str, first_page_only: bool = False) -> Iterator[dict]:
         # Any record, including deletions and unfamiliar types, invalidates the snapshot.
         token = _text(since)
         seen = {token}
         while True:
-            response = self.cloudkit("/changes/zone", {
-                "zones": [{"zoneID": _ZONE, "syncToken": token, "reverse": False}],
-                "resultsLimit": 32,
-            })
-            zones = _entries(response, "zones")
-            if len(zones) != 1:
-                raise _incomplete()
-            zone = _checked(zones[0])
-            identity = zone.get("zoneID")
-            if (not isinstance(identity, dict) or identity.get("zoneName") != _ZONE["zoneName"]
-                    or zone.get("deleted") or zone.get("moreComing") not in (True, False, None)):
-                raise _incomplete()
-            token = _text(zone.get("syncToken"))
+            zone, token = self._change_page(token)
             for record in _entries(zone):
                 yield _checked(record)
             if first_page_only or not zone.get("moreComing"):

@@ -32,9 +32,11 @@ class Wire(requests.adapters.BaseAdapter):
         self.content = _DATA
         self.missing = False
         self.http_status = 200
+        self.html = False
+        self.fingerprint = "opaque"
 
     def records(self):
-        resource = {"size": len(_DATA), "fileChecksum": "opaque",
+        resource = {"size": len(_DATA), "fileChecksum": self.fingerprint,
                     "downloadURL": "https://mock.icloud.com/original"}
         return [
             {"recordName": "a", "recordType": "CPLAsset", "fields": {
@@ -59,6 +61,11 @@ class Wire(requests.adapters.BaseAdapter):
             body = {"singleFile": {"size": len(_DATA), "fileChecksum": "opaque"}}
         elif step == "putAsset":
             response.status_code = self.http_status
+            if self.html:
+                response.headers["Content-Type"] = "text/html; secret=private"
+                response.headers["Retry-After"] = "5"
+                response._content = b"<html>secret</html>"
+                return response
             item = {"response": self.register}
             if self.with_ids:
                 item.update(cplMaster="m", cplAsset="a")
@@ -112,12 +119,20 @@ def wire(tmp_path):
         assert source.read_bytes() == _DATA
 
 
-@pytest.mark.parametrize("case", ["reply", "http", "missing", "wrong", "no_ids", "expired"])
+@pytest.mark.parametrize("case", [
+    "reply", "http", "missing", "wrong", "no_ids", "expired", "checksum", "checksum_miss",
+])
 async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store, app_paths):
     source, backend, transport, clock = wire
     transport.register["retryAfter"] = 0.02
     transport.http_status = 503 if case == "http" else 200
-    transport.with_ids = case != "no_ids"
+    checksum = case.startswith("checksum")
+    transport.with_ids = case != "no_ids" and not checksum
+    if checksum:
+        assert await backend.catalog_cursor() == "before"
+        transport.steps.clear()
+    if case == "checksum_miss":
+        transport.fingerprint = "other"
     transport.missing = case == "missing"
     if case == "wrong":
         transport.content = b"different"
@@ -148,12 +163,12 @@ async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store
     await engine.start_job(job.id)
     await engine.wait_job(job.id, timeout=3)
     item, = store.list_items(job.id).items
-    matched = case in ("reply", "http")
+    matched = case in ("reply", "http", "checksum")
     checked = case not in ("no_ids", "expired")
     expected = ["createUploadUrl", "bytes", "putAsset"]
     if checked:
-        expected.append("lookup")
-        if case != "missing":
+        expected.append("zone" if checksum else "lookup")
+        if case not in ("missing", "checksum_miss"):
             expected.append("original")
     assert transport.steps == expected
     assert audits == [False, True]
@@ -166,7 +181,7 @@ async def test_scheduler_checks_only_hinted_original_after_503(wire, case, store
         "scheduled": int(case != "no_ids"),
         "verified": int(matched), "unresolved": int(not matched and case != "no_ids"),
     }
-    assert stats["registration_503"]["pair" if case != "no_ids" else "missing"] == 1
+    assert stats["registration_503"]["pair" if transport.with_ids else "missing"] == 1
     assert sum(stats["registration_503"].values()) == 1
     assert "example.mov" not in json.dumps(stats)
 
@@ -189,8 +204,60 @@ async def test_uncertain_fast_recovery_uses_bytes_not_receipt(wire, ids):
     assert transport.steps[-2:] == ["lookup" if ids else "zone", "original"]
     assert transport.steps.count("bytes") == 1 and "batch" not in transport.steps
     assert [e[0] for e in events[-2:]] == ["reconcile", "reconcile"]
-    assert events[-3][2].status == 503
+    assert [e[2].status for e in events if e[0] == "register"] == [503]
+    assert sum(e[0] == "registration_checksum_hint" for e in events) == int(not ids)
     assert set(p.name for p in source.parent.iterdir()) == {"example.mov", "fake"}
+
+
+@pytest.mark.parametrize("case", ["match", "wrong_hash", "different_token", "no_cursor", "paused"])
+async def test_non_json_registration_uses_bounded_read_only_check(
+    wire, case, store, app_paths,
+):
+    source, backend, transport, clock = wire
+    transport.http_status = 503
+    transport.html = True
+    if case == "wrong_hash":
+        transport.content = b"different"
+    if case == "different_token":
+        transport.fingerprint = "other"
+    if case != "no_cursor":
+        assert await backend.catalog_cursor() == "before"
+    journal = Journal(app_paths, store, demo=True, recovered=0)
+    engine = TransferEngine(
+        store=store, backend=backend, settings=UserSettings(prevent_sleep=False),
+        events=EventBus(observer=journal.observe),
+    )
+    try:
+        with pytest.raises(ServiceUnavailableError) as caught:
+            await backend.register_upload(source)
+        assert caught.value.retry_after == 5
+        assert caught.value.registration_check_available == (case != "no_cursor")
+        assert caught.value.upload_uncertain
+        if case != "no_cursor":
+            with pytest.raises(RequestDeferred):
+                await backend.check_registration(
+                    source.name, len(_DATA), "a", can_poll=lambda: True,
+                )
+        clock[0] += 5
+        found = await backend.check_registration(
+            source.name, len(_DATA), hashlib.sha256(_DATA).hexdigest(),
+            can_poll=lambda: case != "paused",
+        )
+        assert found == ("a" if case == "match" else None)
+        assert transport.steps.count("zone") == int(case not in ("no_cursor", "paused"))
+        assert transport.steps.count("original") == int(case in ("match", "wrong_hash"))
+        assert transport.steps.count("putAsset") == transport.steps.count("bytes") == 1
+        assert not set(transport.steps) & {"batch", "query", "lookup"}
+        report = journal.snapshot()
+        assert report["photosupload_503"] == [{
+            "stage": "register", "kind": "html", "count": 1, "min_bytes": 19, "max_bytes": 19,
+        }]
+        assert report["checksum_hints"] == int(case != "no_cursor")
+        assert "HTML · 19 Б" in report["items"][0]["detail"]
+        assert not any(k in json.dumps(report) for k in ("opaque", "secret", "private"))
+    finally:
+        await engine.shutdown()
+        await backend.close()
 
 
 @pytest.mark.parametrize("missing", [False, True])

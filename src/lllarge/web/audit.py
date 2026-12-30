@@ -151,7 +151,7 @@ class UploadAudit:
                     )
         self.store.update_plan_matches(changes)
 
-    def _resolve(self, item: ItemRecord, snapshot: Snapshot) -> bool:
+    def _resolve(self, item: ItemRecord, snapshot: Snapshot) -> str:
         # No name, timestamp or HTTP status alone can prove the original exists.
         parts = _parts(item, verify=True)
         ids = [snapshot.exact.get(key) for key in parts]
@@ -170,24 +170,27 @@ class UploadAudit:
             )
         elif len(ids) == 2 and ids[0] and not current:
             self.store.queue_live_video(item.id, ids[0])
-            return True
+            return "live_video"
         else:
             self.store.update_item_status(
                 item.id, "failed", error_code="UploadUnconfirmed",
                 error_user_message="Копия не подтверждена. Проверьте iCloud перед повтором.",
             )
-        return False
+            return "unresolved"
+        return "verified"
 
     def _finish(self, job: JobRecord, account: str, stop: asyncio.Event,
                 plan: UploadCatalog) -> bool:
         snapshot = Snapshot(self.store, job.service, account, plan)
-        again = False
+        pending = Counter()
         for item in self._items(job):
             if stop.is_set():
                 raise CatalogInterrupted
             if item.status == "verifying":
-                again |= self._resolve(item, snapshot)
-        if again:
+                pending[self._resolve(item, snapshot)] += 1
+        if pending:
+            self.cloud.events.publish("audit_checks", dict(pending))
+        if pending["live_video"]:
             return True
         items = self._items(job)
         results = [(snapshot.compare(i), i.id) for i in items if i.status == "completed"]

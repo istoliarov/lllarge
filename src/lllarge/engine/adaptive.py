@@ -16,6 +16,7 @@ HOLD_SECONDS = 300.0
 GROWTH_FACTOR = 1.08
 RECOVERY_STEP = 60.0
 TRIAL_SECONDS = 30.0
+THIRD_TRIAL_SECONDS = 60.0
 MIN_SUCCESSES = 6
 REFERENCE_SECONDS = 180.0
 
@@ -67,6 +68,9 @@ class AdaptiveLimit:
         self._trial_rate = 0.0
         self._trial_start = 0.0
         self._trial_fresh = 0
+        self._third_failure: float | None = None
+        self._recovery_cost = 0.0
+        self._cost_until = now
 
     def confirmed(self, size: int, started_at: float | None = None) -> None:
         # Only fresh verified payloads count, never metadata-only retries.
@@ -80,6 +84,7 @@ class AdaptiveLimit:
         """An interrupted trial has no evidence for keeping its extra sender."""
         if self._trial_rate:
             self.limit -= 1
+        self._third_failure = None
         self._reset_trial()
 
     def _reset_trial(self) -> None:
@@ -96,7 +101,9 @@ class AdaptiveLimit:
         since = self._recent[0][0]
         if now - since < TRIAL_SECONDS:
             return
-        if self._probes and not self._probes.begin_upload_probe(since):
+        if self._probes and not self._probes.begin_upload_probe(
+            since, third=self.limit == MIN_PARALLEL,
+        ):
             return
         self._trial_rate = self._window_rate(now)
         self._recent.clear()
@@ -139,6 +146,8 @@ class AdaptiveLimit:
                 # responses from one outage must not look like a second incident.
                 if previous >= 3:
                     self.hold_until = now + HOLD_SECONDS
+                    if previous == 3 and self._probes:
+                        self._third_failure = now
                 elif now < self.cautious_until:
                     # A failure at two is not another failed third-slot trial.
                     self.hold_until = max(self.hold_until, now + RECOVERY_STEP)
@@ -159,13 +168,19 @@ class AdaptiveLimit:
         """Evaluate a trial or try a third slot at a steady two-sender rate."""
         if self._trial_rate:
             elapsed = now - self._trial_start
-            if elapsed < TRIAL_SECONDS and not capped:
+            third = self._probes is not None and self.limit == 3
+            if elapsed < (THIRD_TRIAL_SECONDS if third else TRIAL_SECONDS) and not capped:
                 return True
             rate = self._window_rate(now)
+            if third and now < self._cost_until:
+                # Amortize the last failed third slot's recovery over one hold period.
+                rate *= HOLD_SECONDS / (HOLD_SECONDS + self._recovery_cost)
             if (capped or not self._trial_fresh or sum(n for _, _, n in self._recent) < 3
                     or rate < self._trial_rate * GROWTH_FACTOR):
                 self._lower(self.limit - 1, "trial")
                 self._probe_after = now + RECOVERY_STEP
+            elif third:
+                self._recovery_cost = 0.0
             self.rate = rate
             self._reset_trial()
             return True
@@ -183,13 +198,17 @@ class AdaptiveLimit:
         samples = list(self._recent)[-6:]
         ends = [start for start, _, _ in samples[1:]] + [now]
         rates = [v / (end - start) for (start, v, n), end in zip(samples, ends, strict=True) if n]
-        if not recovering and rates and max(rates) > 2 * min(rates):
-            return False
+        if rates and max(rates) > 2 * min(rates):
+            if self._probes:
+                return True
+            if not recovering:
+                return False
         if (sum(n for _, _, n in samples) >= MIN_SUCCESSES
                 and len(rates) >= 3 and self._recent[-1][2]):
             self._begin_trial(now)
             return True
-        return recovering
+        # Real uploads must pass the stability check even on a rising trend.
+        return recovering or self._probes is not None
 
     def sample(
         self, now: float, speed_mib: float | None = None, *, upload: bool = True,
@@ -198,6 +217,10 @@ class AdaptiveLimit:
         # must be able to leave single-transfer recovery.
         if self.limit < MIN_PARALLEL:
             if now >= self._probe_after:
+                if self._third_failure is not None:
+                    self._recovery_cost = min(HOLD_SECONDS, now - self._third_failure)
+                    self._cost_until = now + 2 * HOLD_SECONDS
+                    self._third_failure = None
                 self.limit = MIN_PARALLEL
                 self._next_growth = now + RECOVERY_STEP
                 self._take(now)

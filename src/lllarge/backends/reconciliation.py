@@ -62,12 +62,12 @@ class UploadReconciliation:
 
     def remember_hint(
         self, client: Any, name: str, size: int, ids: UploadReceipt | None, checksum: str | None,
-    ) -> None:
+    ) -> bool:
         # A failed registration is never evidence of a successful upload. These
         # short-lived hints only change search order and cannot skip a byte check.
         if not isinstance(ids, UploadReceipt):
             ids = None
-        if not isinstance(checksum, str) or not 0 < len(checksum) <= 256:
+        if not isinstance(checksum, str) or not checksum.strip() or len(checksum) > 256:
             checksum = None
         with self._lock:
             if (ids or checksum) and client is self._current():
@@ -75,6 +75,8 @@ class UploadReconciliation:
                 self._hints.move_to_end((name, size))
                 if len(self._hints) > MAX_HINTS:
                     self._hints.popitem(last=False)
+                return bool(ids or (checksum and self._cursor))
+        return False
 
     def _candidates(self, client: Any, remaining: dict[_Pair, set[str]]) -> Iterator[Any]:
         with self._lock:
@@ -104,23 +106,39 @@ class UploadReconciliation:
     def check_registration(
         self, client: Any, name: str, size: int, sha256: str, can_poll: Callable[[], bool],
     ) -> str | None:
-        """One lookup of the hinted pair. A miss must not start a catalog scan."""
+        """One pair lookup or one page of changes, then at most one original."""
         self._validate(client)
         with self._lock:
             hint = self._hints.get((name, size))
-        if not hint or not (pair := hint[0]) or not can_poll():
+            cursor = self._cursor
+        if not hint or not sha256 or not can_poll():
             return None
+        pair, checksum = hint
         photos = self._photos(client)
-        for photo in photos.recovery_candidates({pair.asset_id: pair.master_id}, None, set()):
+        if pair:
+            candidates = photos.recovery_candidates({pair.asset_id: pair.master_id}, None, set())
+        elif checksum and cursor and callable(getattr(photos, "registration_page", None)):
+            try:
+                token, candidates = photos.registration_page(cursor, checksum)
+            except PermanentAssetError:
+                # Expired hint. The final audit has an independent, complete snapshot.
+                token, candidates = None, ()
             self._validate(client)
-            if (photo.id, photo.filename, photo.size) != (pair.asset_id, name, size):
+            with self._lock:
+                if client is self._current() and self._cursor == cursor:
+                    self._cursor = token
+        else:
+            return None
+        for photo in candidates:
+            self._validate(client)
+            if (pair and photo.id != pair.asset_id) or (photo.filename, photo.size) != (name, size):
                 continue
             url = photo.download_url("original")
             if not url or not can_poll():
                 return None
             digest = self._hash_stream(client, url, size)
             self._validate(client)
-            return photo.id if digest == sha256 else None
+            return photo.id if digest == sha256 and can_poll() else None
         return None
 
     async def find(self, client: Any, name: str, size: int, sha256: str) -> str | None:

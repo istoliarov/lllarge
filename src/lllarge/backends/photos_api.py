@@ -34,6 +34,26 @@ _ZONE = {"zoneName": "PrimarySync", "zoneType": "REGULAR_CUSTOM_ZONE"}
 _DATABASE = "/database/1/com.apple.photos.cloud/production/private"
 
 
+def _describe_503(response: requests.Response, outcome: RequestOutcome) -> None:
+    # requests already buffered this small error response. Never forward its contents
+    # or the free-form Content-Type, which can carry arbitrary server data.
+    body = getattr(response, "content", None)
+    if not isinstance(body, bytes):
+        return
+    outcome.response_bytes = len(body)
+    mime = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+    if not body:
+        outcome.response_kind = "empty"
+    elif mime in ("text/html", "application/xhtml+xml"):
+        outcome.response_kind = "html"
+    elif mime == "application/json" or mime.endswith("+json"):
+        outcome.response_kind = "json"
+    elif mime.startswith("text/"):
+        outcome.response_kind = "text"
+    else:
+        outcome.response_kind = "other"
+
+
 def _object(value: Any) -> dict:
     if not isinstance(value, dict):
         raise TransientNetworkError("Unexpected iCloud response")
@@ -163,6 +183,8 @@ class PhotosAPI(PhotosCatalog):
             url, timeout=(15, 120), allow_redirects=False, **kwargs,
         ) as response:
             outcome.http_status = response.status_code
+            if response.status_code == 503 and stage in ("reserve", "register"):
+                _describe_503(response, outcome)
             outcome.header_after = parse_retry_after(response.headers.get("Retry-After"))
             delay = outcome.header_after or 0.0
             try:

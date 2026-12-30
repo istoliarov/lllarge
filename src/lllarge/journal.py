@@ -37,6 +37,10 @@ _ENDPOINTS = {
     "catalog": "Каталог", "download": "Скачивание",
 }
 _SERVICES = ("photosupload", "cloudkit", "media")
+_BODY_KINDS = {"empty": "Пустой", "html": "HTML", "json": "JSON", "text": "Текст",
+               "other": "Прочее"}
+_GAPS = (500, 750, 1000, 2000, 4000)
+_AUDIT_FIELDS = ("verified", "missing", "different", "unknown", "unresolved", "copies")
 _CODES = (
     "", "THROTTLED", "TRY_AGAIN_LATER", "SERVICE_UNAVAILABLE", "AUTHENTICATION_REQUIRED",
     "AUTHENTICATION_FAILED", "ACCESS_DENIED", "INTERNAL_ERROR",
@@ -214,7 +218,7 @@ def _delay_field(value: Any) -> int:
 
 def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
     index, service, status, nested, code, header, body, starts, gap = counts[:9]
-    if len(counts) not in (9, 13, 14):
+    if len(counts) not in (9, 13, 14, 16):
         raise ValueError
     if (index >= len(_ENDPOINTS) or service >= len(_SERVICES) or code >= len(_CODES)
             or status not in (409, 421, 429, 503) or (nested and not 100 <= nested <= 599)):
@@ -237,13 +241,18 @@ def _limit_text(http: int, counts: list[int]) -> tuple[str, str]:
         if serial:
             fields.append(f"Файл №{serial}")
         fields.append(f"За 10 / 60 / 300 с · {ten} / {minute} / {five}")
-    if len(counts) == 14 and counts[13]:
+    if len(counts) >= 14 and counts[13]:
         fields.append(f"Интервал при старте · {counts[13]} мс")
     if gap:
-        if len(counts) == 14 and gap == counts[13]:
+        if len(counts) >= 14 and gap == counts[13]:
             fields.append("Интервал сохранён")
         else:
             fields.append(f"Новый интервал · {gap} мс")
+    if len(counts) == 16:
+        kind, length = counts[14:]
+        if kind >= len(_BODY_KINDS):
+            raise ValueError
+        fields.append(f"Ответ · {tuple(_BODY_KINDS.values())[kind]} · {length} Б")
     return message, " · ".join(fields)
 
 
@@ -290,6 +299,10 @@ class Journal:
         self._speeds: dict[int, _Throughput] = {}
         self._gap_active: _Throughput | None = None
         self._checks = dict.fromkeys(("scheduled", "verified", "unresolved"), 0)
+        self._checksum_hints = 0
+        self._bodies: dict[tuple[str, str], dict[str, int]] = {}
+        self._audit_checks = dict.fromkeys(("verified", "unresolved", "live_video"), 0)
+        self._last_audit: dict[str, int] | None = None
         self._registration_503 = dict.fromkeys((
             "pair", "missing", "partial", "invalid", "object", "non_json", "unexpected",
         ), 0)
@@ -383,6 +396,13 @@ class Journal:
             return {
                 "registration_cache": dict(self._receipts),
                 "registration_checks": dict(self._checks),
+                "checksum_hints": self._checksum_hints,
+                "photosupload_503": [
+                    {"stage": stage, "kind": kind, **stats}
+                    for (stage, kind), stats in sorted(self._bodies.items())
+                ],
+                "audit_checks": dict(self._audit_checks),
+                "last_audit": dict(self._last_audit) if self._last_audit else None,
                 "registration_503": dict(self._registration_503),
                 "confirmation_attempts": {
                     **self._confirmations,
@@ -504,7 +524,10 @@ class Journal:
                     self._confirm_max = max(self._confirm_max, seconds)
         elif event == "registration_cache":
             action = data.get("action")
-            if type(action) is str and action in self._receipts:
+            if action == "checksum_hint":
+                with self._lock:
+                    self._checksum_hints += 1
+            elif type(action) is str and action in self._receipts:
                 with self._lock:
                     self._receipts[action] += 1
             elif type(action) is str and action in self._checks:
@@ -544,10 +567,18 @@ class Journal:
         elif event == "audit_pending":
             with self._lock:
                 self.record("pending", self._number(data), http=data.get("http_status"))
-        elif event == "audit_result":
-            self.record("audit", *(data.get(k, 0) for k in (
-                "verified", "missing", "different", "unknown", "unresolved", "copies"
-            )))
+        elif event in ("audit_result", "audit_checks"):
+            fields = _AUDIT_FIELDS if event == "audit_result" else self._audit_checks.keys()
+            counts = {k: data.get(k, 0) for k in fields}
+            if any(type(n) is not int or not 0 <= n < 2**63 for n in counts.values()):
+                return
+            with self._lock:
+                if event == "audit_result":
+                    self._last_audit = counts
+                    self.record("audit", *counts.values())
+                else:
+                    for key, value in counts.items():
+                        self._audit_checks[key] += value
         elif event == "auto_reduced":
             reason = data.get("reason")
             if type(reason) is str and reason in _AUTO_REASONS:
@@ -573,10 +604,10 @@ class Journal:
                     # The new interval returned in an error describes the *next* request.
                     gap = data.get("start_gap_ms")
                     if (service == "photosupload" and stage in ("reserve", "register")
-                            and type(gap) is int and 500 <= gap <= 8000 and gap % 500 == 0):
+                            and type(gap) is int and gap in _GAPS):
                         self._intervals.setdefault((gap, stage), _StageStats()).add(data)
                         after = data.get("gap_ms")
-                        if type(after) is int and after in (500, 1000, 2000, 4000):
+                        if type(after) is int and after in _GAPS:
                             if after != self._last_gap_ms:
                                 self._last_gap_ms = after
                                 self._switch_gap(time.monotonic())
@@ -602,6 +633,18 @@ class Journal:
                     if status == 503 and self._outage is None:
                         self._outage = time.monotonic()
                     if status in (409, 421, 429, 503):
+                        extra = ()
+                        kind, length = data.get("response_kind"), data.get("response_bytes")
+                        if (stage in ("register", "reserve") and data.get("http_status") == 503
+                                and type(kind) is str and kind in _BODY_KINDS
+                                and type(length) is int and 0 <= length < 2**63):
+                            extra = (tuple(_BODY_KINDS).index(kind), length)
+                            stats = self._bodies.setdefault((stage, kind), {
+                                "count": 0, "min_bytes": length, "max_bytes": length,
+                            })
+                            stats["count"] += 1
+                            stats["min_bytes"] = min(stats["min_bytes"], length)
+                            stats["max_bytes"] = max(stats["max_bytes"], length)
                         code = data.get("server_code")
                         self.record(
                             "request_limit", tuple(_ENDPOINTS).index(stage),
@@ -609,7 +652,7 @@ class Journal:
                             _CODES.index(code) if code in _CODES else 0,
                             _delay_field(data.get("header_after")),
                             _delay_field(data.get("body_after")), starts, data.get("gap_ms", 0),
-                            self._number(data), *windows, gap,
+                            self._number(data), *windows, gap, *extra,
                             http=data.get("http_status"),
                         )
         elif event == "job_status":

@@ -259,28 +259,38 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
         controls["log-throughput"] = {};
         controls["log-speed-rows"] = controls["log-stage-rows"];
         controls["log-interval-rows"] = controls["log-stage-rows"];
-        renderUploadIntervals([{label:"Регистрация", gap_ms:500, count:8, successes:6,
+        renderUploadIntervals([{label:"Регистрация", gap_ms:750, count:8, successes:6,
                                 http_503:1, body_503:1}],
                               {registration:4, confirmation:2, verification:1},
                               [{gap_ms:500,active_ms:3000,confirmed_items:2,
                                 confirmed_bytes:60,confirmed_bps:20}]);
         assert.deepEqual(rows[0].map(c=>c.textContent), ["0,5 с","3 с",2,"60 Б","20 Б/с"]);
-        assert.deepEqual(rows[1].map(c=>c.textContent), ["Регистрация","0,5 с",8,6,1,"12,5%",1]);
+        assert.deepEqual(rows[1].map(c=>c.textContent), ["Регистрация","0,75 с",8,6,1,"12,5%",1]);
         assert.match(ui("log-pending").textContent, /регистрации 4 · Подтверждения 2 · Сверки 1/);
         renderUploadIntervals();
         assert.ok(ui("log-intervals").hidden && ui("log-pending").hidden);
         assert.ok(ui("log-throughput").hidden);
         controls["log-checks"] = {};
         controls["log-registration-503"] = {};
+        for (const id of ["log-audit-checks","log-last-audit","log-responses-503"])
+          controls[id] = {};
         for (const id of ["log-backlog","log-reasons","log-confirmations"]) controls[id] = {};
         renderUploadDiagnostics({pending_previous:{verification:2},pending_since_start:{confirmation:1},
           registration_checks:{scheduled:3,verified:2,unresolved:1},
+          checksum_hints:2,
+          photosupload_503:[{stage:"register",kind:"html",count:4,min_bytes:30,max_bytes:44}],
+          last_audit:{verified:5,missing:1,different:0,unknown:0,unresolved:2,copies:3},
+          audit_checks:{verified:3,unresolved:2,live_video:1},
           registration_503:{pair:3,missing:2,non_json:4,secret:1},
           verification_reasons:{timeout:1,conflict:1},retried_bytes:15,confirmation_attempts:{
             confirmed:3,timeout:1,deferred:2,failed:0,mean_ms:1500,max_ms:2000}});
         assert.match(ui("log-backlog").textContent, /при запуске 2 · Добавились за сеанс 1/);
         assert.match(ui("log-reasons").textContent, /подтверждения 1 · конфликт 409 1/);
         assert.match(ui("log-checks").textContent, /Подтверждено 2 · Отложено до сверки 1/);
+        assert.match(ui("log-checks").textContent, /контрольной сумме 2/);
+        assert.match(ui("log-responses-503").textContent, /Регистрация · HTML × 4 [(]30–44 Б[)]/);
+        assert.match(ui("log-audit-checks").textContent, /Подтверждено 3 · Не подтверждено 2/);
+        assert.match(ui("log-last-audit").textContent, /Совпадают 5 .*Новых копий 3/);
         assert.equal(ui("log-registration-503").textContent,
                      "Регистрация с кодом 503 · Есть оба ID 3 · Нет ID 2 · Ответ без JSON 4");
         assert.match(ui("log-confirmations").textContent, /В среднем 1,5 с · Максимум 2 с/);
@@ -288,6 +298,8 @@ def test_stage_disclosure_renders_session_counts_and_clears_old_rows():
         renderUploadDiagnostics({});
         assert.ok(ui("log-backlog").hidden && ui("log-reasons").hidden);
         assert.ok(ui("log-confirmations").hidden);
+        assert.ok(ui("log-last-audit").hidden && ui("log-audit-checks").hidden);
+        assert.ok(ui("log-responses-503").hidden);
         assert.ok(ui("log-registration-503").hidden && ui("log-checks").hidden);
         assert.equal(rows.length,0);
     """
