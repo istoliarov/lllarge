@@ -1,10 +1,6 @@
-# Безопасность · Security
+# Security policy
 
-## Как сообщить о проблеме
-
-Не публикуйте описание уязвимости, файлы сессии или данные аккаунта в открытых Issues. Если кнопка **Report a vulnerability** доступна, используйте [закрытый отчёт GitHub](https://github.com/istoliarov/lllarge/security/advisories/new). Если форма отключена, запросите у [автора](https://github.com/istoliarov) приватный канал связи без технических подробностей.
-
-Укажите версию программы, версию Windows, возможные последствия и минимальные шаги воспроизведения на синтетических данных. Для обычных ошибок используйте [Issues](https://github.com/istoliarov/lllarge/issues).
+**English** · [Русский](SECURITY.ru.md)
 
 ## Private reporting
 

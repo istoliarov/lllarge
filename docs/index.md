@@ -1,34 +1,25 @@
 ---
 title: iCloud Photos transfer for Windows
-description: Upload folders and download original photos and videos with lllarge for Windows. Перенос фото между ПК и iCloud без синхронизации папок.
+description: Upload folders to iCloud Photos and download original photos and videos to an external drive with lllarge, a free Windows app with no folder sync.
 lang: en
 ---
 
-# lllarge · iCloud Photos transfer for Windows
+<div class="hero" markdown="1">
 
-**[English user guide](guide/en.md) · [Руководство на русском](guide/ru.md)**
+# Photos and videos between Windows and iCloud
 
-Upload photos and videos from several drives to iCloud Photos, or download originals directly to an external drive. This free Windows app checks for duplicates and keeps your place when you pause. No folder sync or extra copy of the archive on C required.
+Upload folders to iCloud and download originals to an external drive without syncing folders or making a second copy on your C drive.
 
-Копируйте фото и видео с нескольких дисков в «Фото iCloud» или скачивайте оригиналы на внешний диск. Бесплатная программа для Windows проверит дубли и сохранит очередь при паузе. Копировать весь архив на диск C и настраивать синхронизацию папок не нужно.
+[Download for Windows](https://github.com/istoliarov/lllarge/releases/latest)
+[User guide](guide/en.md)
 
-[Скачать для Windows x64 · Download](https://github.com/istoliarov/lllarge/releases/latest) · [Исходный код · Source on GitHub](https://github.com/istoliarov/lllarge)
+</div>
 
-| Что вы хотите сделать | English |
-| --- | --- |
-| [Установить приложение и войти](guide/ru.md#start) | [Install and sign in](guide/en.md#start) |
-| [Перенести архив, если на диске C мало места](guide/ru.md#storage) | [Transfer photos when the C drive is nearly full](guide/en.md#storage) |
-| [Загрузить папки с ПК в iCloud](guide/ru.md#upload) | [Upload folders from a PC to iCloud Photos](guide/en.md#upload) |
-| [Скачать оригиналы из iCloud на внешний диск](guide/ru.md#download) | [Download iCloud Photos to an external drive](guide/en.md#download) |
-| [Продолжить прерванную передачу](guide/ru.md#resume) | [Resume a transfer](guide/en.md#resume) |
-| [Разобраться с ошибками](guide/ru.md#help) | [Troubleshoot and export the journal](guide/en.md#help) |
+## Get started
 
-## Разработчикам · Development
-
-- [Код и участие в проекте](https://github.com/istoliarov/lllarge/blob/master/CONTRIBUTING.md)
-- [Интерфейс и локальный API](https://github.com/istoliarov/lllarge/blob/master/docs/architecture/ui-specification.md)
-- [Устройство приложения](https://github.com/istoliarov/lllarge/blob/master/docs/architecture/overview.md) и [история решений](https://github.com/istoliarov/lllarge/blob/master/docs/adr/index.md)
-- [Выпуск для Windows](https://github.com/istoliarov/lllarge/blob/master/docs/releases.md)
-- [Лицензия](https://github.com/istoliarov/lllarge/blob/master/LICENSE)
-
-Техническая документация и ранние исследования проекта написаны на русском. Обе версии руководства описывают текущий интерфейс.
+- [Install and sign in](guide/en.md#start)
+- [Low space on your C drive](guide/en.md#storage)
+- [Upload to iCloud](guide/en.md#upload)
+- [Download to your PC](guide/en.md#download)
+- [Pause and resume](guide/en.md#resume)
+- [Troubleshooting and logs](guide/en.md#help)

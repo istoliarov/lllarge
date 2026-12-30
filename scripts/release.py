@@ -26,6 +26,11 @@ def release_notes(version: str, changelog: str, dist: Path) -> str:
     if len(entries) != 1 or not (changes := entries[0].partition("\n")[2].strip()):
         raise ValueError(f"Expected one non-empty changelog section for {version}")
 
+    # Publish the English overview first while retaining earlier changelog formats.
+    local, delimiter, english = changes.partition("### English\n")
+    if delimiter:
+        changes = f"### English\n\n{english.strip()}\n\n### Русский\n\n{local.strip()}"
+
     name = f"lllarge-v{version}-windows-x64.exe"
     with (dist / name).open("rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
@@ -33,7 +38,9 @@ def release_notes(version: str, changelog: str, dist: Path) -> str:
         raise ValueError(f"SHA256SUMS.txt does not match {name}")
 
     return (
-        f"{changes}\n\n### Запуск Windows x64\n\n"
+        f"{changes}\n\n### Windows x64\n\n"
+        f"Download and run `{name}`. Installation is optional. "
+        f"For a demo without an Apple ID, run `.\\{name} --mock`.\n\n"
         f"Скачайте `{name}` и запустите двойным щелчком. Установка не требуется. "
         f"Для демонстрации без Apple ID используйте `.\\{name} --mock`.\n\n"
         f"**SHA-256** `{digest}`\n"

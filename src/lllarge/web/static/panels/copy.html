@@ -1,0 +1,130 @@
+      <!-- ==================== 2. НОВАЯ ЗАДАЧА ==================== -->
+      <section class="page" data-panel="new">
+        <div class="m3-banner calm" id="copy-signin" hidden>
+          <span>[[ui.sign_in_to_copy]]</span>
+          <button class="m3-btn filled sm" data-jump="account">[[ui.sign_in]]</button>
+        </div>
+        <div class="between copy-toolbar">
+          <div class="m3-seg" id="dir-seg" role="group" aria-label="[[ui.destination]]">
+            <button class="active" data-dir="upload" aria-pressed="true"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg> [[ui.to_icloud]]</button>
+            <button data-dir="download" aria-pressed="false"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> [[ui.to_computer]]</button>
+          </div>
+          <button id="copy-settings" class="m3-btn sm"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> [[ui.options]]</button>
+        </div>
+        <div id="new-upload" class="copy-stack">
+          <div class="m3-card" id="up-source">
+            <div class="copy-label">
+              <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg></span>
+              <div><h2 class="m3-card-title">[[ui.upload_sources]]</h2>
+                <p class="m3-subtitle">[[ui.upload_sources_hint]]</p>
+              </div>
+            </div>
+            <div class="row">
+              <button class="m3-btn tonal" id="btn-pick-folder">[[ui.add_folder]]</button>
+              <button class="m3-btn outlined" id="btn-pick-files">[[ui.add_files]]</button>
+            </div>
+            <details class="disclosure compact">
+              <summary>[[ui.enter_a_path_manually]]</summary>
+              <div class="row copy-path">
+                <input type="text" id="up-path" aria-label="[[ui.separate_paths_with_semicolons]]" placeholder="[[ui.enter_paths_separated_by_semicolons]]">
+                <button class="m3-btn tonal sm" id="btn-add-path">[[ui.add]]</button>
+              </div>
+            </details>
+            <div id="up-selection" hidden>
+              <div class="between">
+                <strong id="up-count" aria-live="polite"></strong>
+                <button class="m3-btn sm" id="btn-clear-sources">[[ui.clear_list]]</button>
+              </div>
+              <div id="up-list" class="inset"></div>
+              <div id="up-pages" class="row"></div>
+            </div>
+            <div class="between">
+              <label class="row" for="up-auto-start">
+                <span class="m3-switch">
+                  <input type="checkbox" role="switch" id="up-auto-start" autocomplete="off" aria-describedby="up-start-hint">
+                  <span class="m3-switch-track"></span>
+                </span>
+                [[ui.upload_after_check]]
+              </label>
+              <button class="m3-btn filled" id="btn-run-dryrun" disabled>[[ui.check]]</button>
+            </div>
+            <span class="muted" id="up-start-hint"></span>
+          </div>
+
+          <div id="dryrun-progress" class="m3-card" role="status" hidden>
+            <div class="between"><strong id="dr-step-label">[[ui.checking_files]]</strong><span id="dr-step-detail"></span></div>
+            <div class="m3-progress"><div class="m3-progress-bar" id="dr-step-fill"></div></div>
+          </div>
+          <div id="dryrun-result" class="m3-card simple-card" hidden>
+            <div class="between">
+              <div class="copy-label">
+                <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg></span>
+                <div><h2 class="m3-card-title" id="dr-source"></h2><span class="muted" id="dr-found"></span></div>
+              </div>
+              <button class="m3-btn tonal sm" id="btn-change-source">[[ui.edit]]</button>
+            </div>
+            <div class="copy-stack">
+              <div class="between">
+                <div>
+                  <span class="muted">[[ui.ready_to_upload]]</span>
+                  <div aria-live="polite"><strong id="dr-total"></strong> <span id="dr-volume"></span></div>
+                </div>
+                <span class="copy-status" id="dr-quota-badge"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3 3 5-6 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></svg><span></span></span>
+              </div>
+              <details class="disclosure compact" id="dr-duplicates">
+                <summary id="dr-skipped"></summary>
+                <div id="dr-kpis" class="inset"></div>
+                <div id="dr-skip-list" class="inset" aria-live="polite"></div>
+                <div id="dr-skip-pages" class="row"></div>
+              </details>
+              <div class="copy-alert" id="dr-extra" hidden>
+                <span id="dr-warning"></span>
+                <button class="m3-btn sm outlined" id="btn-verify-content" hidden>[[ui.verify_by_content]]</button>
+              </div>
+            </div>
+            <div class="between">
+              <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.local_originals_safe]]</span>
+              <button class="m3-btn filled" id="btn-start-from-dryrun" disabled><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg> [[ui.upload]]</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="new-download" class="m3-card simple-card" hidden>
+          <div class="row copy-filter">
+            <select id="dl-facets" aria-label="[[ui.filter_library]]"><option>[[ui.all_files]]</option></select>
+            <input type="search" id="dl-search" placeholder="[[ui.search_by_name]]" aria-label="[[ui.search_by_name]]">
+            <button class="m3-btn sm" id="btn-sync-remote" title="[[ui.refresh_icloud_catalog]]"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> [[ui.refresh]]</button>
+          </div>
+          <div id="dl-list">
+            <div class="table-wrap">
+              <table aria-label="[[ui.files_in_icloud]]"><tbody id="dl-tbody"></tbody></table>
+            </div>
+            <div id="dl-pages" class="pagination"></div>
+          </div>
+          <div class="row copy-path">
+            <label for="dl-target" class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z M3 10h18"/></svg> [[ui.save_to]]</label>
+            <input type="text" id="dl-target" placeholder="[[ui.folder_on_your_computer]]">
+            <button class="m3-btn tonal sm" id="btn-pick-dl-dir">[[ui.choose_folder]]</button>
+          </div>
+          <div class="between">
+            <div><strong id="dl-info" aria-live="polite"></strong>
+              <div class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.cloud_originals_safe]]</div>
+              <div id="dl-still-only" class="muted" hidden>[[ui.still_only_hint]]</div>
+            </div>
+            <button class="m3-btn filled" id="btn-start-download" disabled><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> <span>[[ui.download]]</span></button>
+          </div>
+        </div>
+        <div class="copy-alert" role="alert" id="copy-error" hidden>
+          <span></span><button class="m3-btn sm outlined" id="copy-login" data-jump="account">[[ui.sign_in_to_icloud]]</button>
+        </div>
+        <dialog id="confirm-download" aria-labelledby="dl-heading">
+          <form method="dialog" class="copy-stack">
+            <h2 class="m3-card-title" id="dl-heading"></h2>
+            <div id="dl-destination" class="muted"></div>
+            <div class="row">
+              <button class="m3-btn tonal" value="cancel" autofocus>[[ui.cancel]]</button>
+              <button class="m3-btn filled" value="start">[[ui.download]]</button>
+            </div>
+          </form>
+        </dialog>
+      </section>

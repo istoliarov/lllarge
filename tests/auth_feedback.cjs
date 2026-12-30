@@ -3,7 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const html = fs.readFileSync(process.argv[2], "utf8");
-const handlers = html.slice(html.indexOf("const codeInput ="), html.indexOf("function statusChip("));
+const path = require("node:path");
+const component = name => fs.readFileSync(path.join(path.dirname(process.argv[2]), name + ".js"), "utf8");
+const handlers = component("account");
 const controls = new Map();
 let now = 0, tick, elapsed, focus, request, posts = 0, cleared = 0;
 function element(id) {

@@ -15,7 +15,8 @@ from lllarge.backends.mock import MockFaultInjectionBackend
 from lllarge.config import load_settings
 from lllarge.errors import ServiceUnavailableError
 from lllarge.platform.tray import _short_eta, _tray_text
-from lllarge.web.app import STATIC_DIR, create_app
+from lllarge.web.app import create_app
+from lllarge.web.templates import STATIC_DIR, ui_template
 
 
 @pytest.mark.parametrize(
@@ -59,7 +60,11 @@ def test_catalogs_match_and_render_without_unresolved_keys():
             for text in (ru[key], en[key])
         ]
         assert fields[0] == fields[1], key
-    template = (STATIC_DIR / "index.html").read_text("utf-8")
+    template = ui_template()
+    assert "<!-- include" not in template
+    for folder in ("scripts", "styles", "panels"):
+        for fragment in (STATIC_DIR / folder).iterdir():
+            assert fragment.read_text("utf-8").strip() in template, fragment.name
     for language in i18n.LANGUAGES.values():
         page = i18n.render_ui(template, language)
         assert f'<html lang="{language}"' in page
@@ -151,7 +156,7 @@ def test_english_javascript_and_language_picker():
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is needed to exercise browser handlers")
-    html = i18n.render_ui((STATIC_DIR / "index.html").read_text("utf-8"), "en-US")
+    html = i18n.render_ui(ui_template(), "en-US")
     script = html.split("<script>")[-1].split("</script>")[0]
     subprocess.run([node, "--check", "-"], input=script.encode(), check=True, timeout=10)
     test = """
@@ -172,10 +177,9 @@ def test_english_javascript_and_language_picker():
           return {...savedSettings, ...options.body};
         }
     """
-    test += script[script.index("function fmtBytes(") : script.index("function escapeHtml(")]
-    test += script[script.index("const jdPlurals") : script.index("function jdTitle(")]
-    test += script[script.index("function formatTimeLeft(") : script.index("function jobTimeLeft(")]
-    test += script[script.index("const preferences =") : script.index("// Diagnostics are built")]
+    for name in ("format.js", "settings.js"):
+        source = (STATIC_DIR / "scripts" / name).read_text("utf-8")
+        test += i18n.render_ui(source, "en-US") + "\n"
     test += """
         assert.equal(jdFiles(1, true), "1 file");
         assert.equal(jdFiles(21), "21 files");

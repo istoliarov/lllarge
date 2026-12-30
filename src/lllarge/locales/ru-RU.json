@@ -179,6 +179,7 @@
   "ui.requests": "Запросов",
   "ui.average": "В среднем",
   "ui.wait_hint": "Сумма задержек перед запросами во всех потоках",
+  "ui.index_idle": "Ожидание",
   "ui.wait_time": "Ожидание",
   "ui.error_count": "Ошибок",
   "ui.http_status_hint": "HTTP-статус самого ответа",

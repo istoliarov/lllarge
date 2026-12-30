@@ -1,5 +1,12 @@
 <!doctype html>
-{% assign home = '/' | absolute_url %}
+{% assign en = '/' %}
+{% assign ru = '/ru/' %}
+{% if page.url contains '/guide/' %}
+  {% assign en = '/guide/en/' %}
+  {% assign ru = '/guide/ru/' %}
+{% endif %}
+{% assign home = '/' %}
+{% if page.lang == 'ru' %}{% assign home = '/ru/' %}{% endif %}
 {% assign canonical = page.url | absolute_url %}
 {% assign project = 'https://github.com/' | append: site.repository %}
 {% assign icon = '/assets/icon.png' | absolute_url %}
@@ -11,29 +18,30 @@
   <meta name="description" content="{{ page.description | escape }}">
   <link rel="canonical" href="{{ canonical }}">
   <link rel="sitemap" type="application/xml" href="{{ '/sitemap.xml' | absolute_url }}">
-  {% if page.url != '/' %}
-  <link rel="alternate" hreflang="en" href="{{ '/guide/en/' | absolute_url }}">
-  <link rel="alternate" hreflang="ru" href="{{ '/guide/ru/' | absolute_url }}">
-  <link rel="alternate" hreflang="x-default" href="{{ '/guide/en/' | absolute_url }}">
-  {% endif %}
+  <link rel="alternate" hreflang="en" href="{{ en | absolute_url }}">
+  <link rel="alternate" hreflang="ru" href="{{ ru | absolute_url }}">
+  <link rel="alternate" hreflang="x-default" href="{{ en | absolute_url }}">
+  <script src="{{ '/assets/language.js' | relative_url }}"></script>
   <meta property="og:site_name" content="lllarge">
-  <meta property="og:type" content="{% if page.url == '/' %}website{% else %}article{% endif %}">
+  <meta property="og:type" content="{% if page.url == home %}website{% else %}article{% endif %}">
   <meta property="og:locale" content="{% if page.lang == 'ru' %}ru_RU{% else %}en_US{% endif %}">
   <meta property="og:url" content="{{ canonical }}">
   <meta property="og:title" content="{{ page.title | escape }} · lllarge">
   <meta property="og:description" content="{{ page.description | escape }}">
-  <meta property="og:image" content="{{ icon }}">
-  <meta property="og:image:alt" content="lllarge">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="{{ '/assets/social-preview.png' | absolute_url }}">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="lllarge · {{ page.title | escape }}">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/png" href="{{ icon }}">
   <link rel="stylesheet" href="{{ '/assets/guide.css' | relative_url }}">
-  {% if page.url == '/' %}
+  {% if page.url == home %}
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "lllarge",
-    "url": {{ home | jsonify }},
+    "url": {{ canonical | jsonify }},
     "description": {{ page.description | jsonify }},
     "image": {{ icon | jsonify }},
     "author": {"@type": "Person", "name": "Igor Stolyarov"},
@@ -50,20 +58,30 @@
 </head>
 <body>
   <header>
-    <nav>
-      <a href="{{ home }}" class="brand"><img src="{{ icon }}" width="36" height="36" alt="">lllarge</a>
-      <a href="{{ project }}">GitHub</a>
-      <a class="download" href="{{ project }}/releases/latest">{% if page.lang == 'ru' %}Скачать{% else %}Download{% endif %} · Windows</a>
+    <nav aria-label="{% if page.lang == 'ru' %}Навигация{% else %}Navigation{% endif %}">
+      <a href="{{ home | relative_url }}" class="brand" aria-label="{% if page.lang == 'ru' %}lllarge — главная{% else %}lllarge home{% endif %}">
+        <img src="{{ icon }}" width="48" height="48" alt="">lllarge
+      </a>
+      <a class="project" href="{{ project }}" aria-label="GitHub">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.11.8-.25.8-.56l-.02-2.16c-3.22.7-3.9-1.36-3.9-1.36-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.77 2.72 1.26 3.38.96.1-.75.4-1.26.74-1.55-2.57-.3-5.28-1.29-5.28-5.74 0-1.26.45-2.3 1.2-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.19 1.19A11.1 11.1 0 0 1 12 6.28c.99 0 1.97.13 2.9.39 2.21-1.5 3.18-1.19 3.18-1.19.64 1.6.24 2.78.12 3.08.74.82 1.2 1.86 1.2 3.12 0 4.47-2.72 5.44-5.3 5.72.42.36.79 1.06.79 2.15l-.02 3.19c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></svg>
+        <span>GitHub</span>
+      </a>
+      <div class="languages" role="group" aria-label="{% if page.lang == 'ru' %}Язык сайта{% else %}Site language{% endif %}">
+        <a href="{{ ru | relative_url }}" lang="ru" hreflang="ru"{% if page.lang == 'ru' %} aria-current="page"{% endif %}>Русский</a>
+        <a href="{{ en | relative_url }}" lang="en" hreflang="en"{% if page.lang == 'en' %} aria-current="page"{% endif %}>English</a>
+      </div>
     </nav>
   </header>
-  <main class="{% if page.url == '/' %}overview{% else %}guide{% endif %}">
+  <main class="{% if page.url == home %}overview{% else %}guide{% endif %}">
     {{ content }}
   </main>
   <footer>
-    <a href="{{ home }}">lllarge</a>
-    <a href="{{ '/guide/en/' | relative_url }}" lang="en">English</a>
-    <a href="{{ '/guide/ru/' | relative_url }}" lang="ru">Русский</a>
-    <a href="{{ project }}/issues">{% if page.lang == 'ru' %}Сообщить об ошибке{% else %}Report an issue{% endif %}</a>
+    <div>
+      <a href="{{ home | relative_url }}">lllarge</a>
+      <a href="{{ project }}">{% if page.lang == 'ru' %}Исходный код{% else %}Source code{% endif %}</a>
+      <a href="{{ project }}/blob/master/LICENSE">{% if page.lang == 'ru' %}Лицензия{% else %}License{% endif %}</a>
+      <a href="{{ project }}/issues">{% if page.lang == 'ru' %}Сообщить об ошибке{% else %}Report an issue{% endif %}</a>
+    </div>
   </footer>
 </body>
 </html>

@@ -58,15 +58,9 @@ const ctx = vm.createContext({
     return {};
   },
 });
-function run(from, until) {
-  const a = html.indexOf(from), b = html.indexOf(until, a);
-  assert.ok(a >= 0 && b > a);
-  vm.runInContext(html.slice(a, b), ctx);
-}
-run("function fmtBytes(", "function renderPages(");
-run("const jdPlurals =", "function jdTitle(");
-run("const ui = id =>", "// Windows installation.");
-run("let storageRequest =", "// Serialize small preference updates");
+const path = require("node:path");
+const component = name => fs.readFileSync(path.join(path.dirname(process.argv[2]), name + ".js"), "utf8");
+for (const name of ["format", "selection", "copy", "storage"]) vm.runInContext(component(name), ctx);
 const press = id => el(id).click({currentTarget:el(id)});
 const starts = () => calls.filter(c => c.path.endsWith("/start")).length;
 function enableAutoStart() {

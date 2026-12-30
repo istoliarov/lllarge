@@ -1,0 +1,79 @@
+      <!-- ==================== 3. АККАУНТ ==================== -->
+      <section class="page" data-panel="account">
+        <span id="auth-announcement" role="status" aria-atomic="true"></span>
+        <div id="acc-connected" class="m3-card simple-card" style="display:none;">
+          <div class="between">
+            <div class="copy-label">
+              <span class="symbol"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 20a7 5 0 0 0-14 0M12 3a4 4 0 0 0 0 8 4 4 0 0 0 0-8"/></svg></span>
+              <div><h2 class="m3-card-title" id="acc-email"></h2>
+                <span class="copy-status"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l3 3 5-6 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></svg> [[ui.connected_to_icloud]]</span>
+              </div>
+            </div>
+            <button class="m3-btn sm auth-action" id="btn-logout">
+              <span>[[ui.sign_out]]</span><span class="auth-wait">[[ui.signing_out]]</span>
+            </button>
+          </div>
+          <div>
+            <div class="between">
+              <strong>[[ui.icloud_storage]]</strong>
+              <button class="m3-btn sm auth-action" id="btn-refresh-auth">
+                <span>[[ui.refresh]]</span><span class="auth-wait">[[ui.refreshing]]</span>
+              </button>
+            </div>
+            <div id="acc-quota-block"></div>
+            <p id="acc-warning" class="copy-alert" role="alert" hidden>[[ui.web_unverified]]</p>
+          </div>
+          <div class="between">
+            <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.sign_in_at_startup]]</span>
+            <span class="muted" id="acc-remember"></span>
+          </div>
+        </div>
+
+        <div id="acc-login" class="m3-card" style="max-width:30rem; display:none;">
+          <div>
+            <h2 class="m3-card-title">[[ui.sign_in_with_your_apple_id]]</h2>
+            <p class="m3-subtitle">[[ui.password_hint]]</p>
+          </div>
+          <div class="m3-field"><label for="in-email">Apple ID (Email)</label><input type="email" id="in-email" placeholder="user@icloud.com"></div>
+          <div class="m3-field"><label for="in-pass">[[ui.password]]</label><input type="password" id="in-pass" autocomplete="off" placeholder="••••••••"></div>
+          <label class="remember-login" for="remember-login">
+            <input type="checkbox" id="remember-login" checked>
+            <span>[[ui.remember_me_on_this_computer]]
+              <small class="muted" id="remember-hint">[[ui.remember_hint]]</small>
+            </span>
+          </label>
+          <p class="auth-error" id="login-error" role="alert"></p>
+          <div class="row">
+            <button class="m3-btn filled auth-action" id="btn-login">
+              <span>[[ui.sign_in_to_icloud]]</span><span class="auth-wait">[[ui.signing_in_to_icloud]]</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="acc-2fa" class="m3-card" style="max-width:30rem; display:none;">
+          <div>
+            <h2 class="m3-card-title">[[ui.two_factor]]</h2>
+            <p class="m3-subtitle" id="delivery-2fa" role="status"></p>
+          </div>
+          <div class="m3-field">
+            <label for="in-2fa">[[ui.verification_code]]</label>
+            <input type="text" id="in-2fa" inputmode="numeric" autocomplete="one-time-code"
+              maxlength="6" placeholder="[[ui.six_digits]]" class="mono" aria-describedby="delivery-2fa error-2fa">
+          </div>
+          <p class="auth-error" id="error-2fa" role="alert"></p>
+          <div class="row">
+            <button class="m3-btn filled auth-action" id="btn-2fa">
+              <span>[[ui.verify_code]]</span><span class="auth-wait">[[ui.verifying_code]]</span>
+            </button>
+            <button class="m3-btn sm auth-action" id="btn-cancel-2fa">
+              <span>[[ui.cancel_sign_in]]</span><span class="auth-wait">[[ui.canceling]]</span>
+            </button>
+          </div>
+          <div class="row">
+            <span class="m3-subtitle">[[ui.code_missing]]</span>
+            <button class="m3-btn tonal sm auth-action" id="btn-resend-2fa">
+              <span>[[ui.request_a_new_code]]</span><span class="auth-wait">[[ui.requesting_code]]</span>
+            </button>
+          </div>
+        </div>
+      </section>

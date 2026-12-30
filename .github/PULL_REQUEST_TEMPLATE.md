@@ -1,10 +1,12 @@
-## Изменение · Change
+## What changed?
 
-<!-- Опишите проблему и результат. Describe the problem and the result. -->
+<!-- Describe the problem and the result in English or Russian. -->
 
-## Проверка · Verification
+## How did you check it?
 
-- [ ] Тесты на синтетических данных · Tested with synthetic data
-- [ ] Проверены обе локали при изменении UI · Checked both languages for UI changes
-- [ ] Документация актуальна · Documentation is up to date
-- [ ] Нет личных данных, сессий и артефактов · No personal data, sessions or build artifacts
+- [ ] Tested with synthetic data
+- [ ] Checked both languages for UI changes
+- [ ] Updated the relevant documentation
+- [ ] Checked the diff for personal data, sessions and build output
+
+[Contributing](https://github.com/istoliarov/lllarge/blob/master/CONTRIBUTING.md) · [Как участвовать](https://github.com/istoliarov/lllarge/blob/master/CONTRIBUTING.ru.md)

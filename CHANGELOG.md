@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Исправлено отображение и восстановление старых задач после входа при наличии более 50 карточек.
+- Отчёты CSV и JSON передаются частями и сохраняют состояние задачи на момент начала экспорта.
+- Исправлена английская подпись индекса в состоянии ожидания.
+
 ## [0.16.0] - 2026-12-30
 
 ### Интерфейс и обновления
@@ -18,7 +22,13 @@
 
 ### English
 
-Choose English or Russian in **Settings → Appearance → Language**. The time estimate stays visible and refreshes at most every 30 seconds. Public updates work without GitHub sign-in. To upgrade, pause transfers, quit from the tray and run the new EXE with the same data directory.
+- Choose English or Russian in **Settings → Appearance → Language**. The app detects your system language on first launch.
+- The time estimate stays visible below the progress bar and refreshes at most once every 30 seconds.
+- Public updates no longer require GitHub sign-in. The app leaves previously saved credentials untouched and no longer uses them.
+- Read the [Windows user guide](https://istoliarov.github.io/lllarge/guide/en/) for instructions on uploading folders, downloading originals and resuming transfers.
+- The [lllarge Attribution License](https://github.com/istoliarov/lllarge/blob/v0.16.0/LICENSE) requires modified versions to retain the author’s name and original repository URL.
+
+**Upgrading from an earlier version** — pause transfers, quit from the Windows tray and run the new EXE with the same data directory. If you used `--data-dir`, keep the same path to retain tasks and settings. Local API clients should remove calls to `POST /api/updates/token` and references to GitHub authorization fields.
 
 ## [0.15.8] - 2026-12-30
 

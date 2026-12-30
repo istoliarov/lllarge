@@ -1,0 +1,93 @@
+      <section class="page" data-panel="journal">
+        <div class="between">
+          <button class="m3-btn sm" data-jump="settings"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg> [[ui.settings]]</button>
+          <div class="row">
+            <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.personal_data_hidden]]</span>
+            <button class="m3-btn tonal sm" id="log-export" type="button" title="[[ui.export_hint]]">
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> [[ui.export_journal]]
+            </button>
+          </div>
+        </div>
+        <div class="m3-card simple-card">
+          <div class="between" id="log-saved" hidden>
+            <span role="status">[[ui.export_complete]]</span>
+            <button class="m3-btn sm" id="log-reveal" type="button">[[ui.show_in_folder]]</button>
+          </div>
+          <div class="row copy-filter">
+            <input type="search" id="log-search" aria-label="[[ui.search_journal]]" placeholder="[[ui.search_journal]]">
+            <select id="log-filter" aria-label="[[ui.event_level]]">
+              <option value="">[[ui.all_events]]</option><option value="warning">[[ui.warnings]]</option><option value="error">[[ui.errors]]</option>
+            </select>
+            <button class="m3-btn sm" id="log-refresh"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> [[ui.refresh]]</button>
+          </div>
+          <div id="log-notice" class="muted" role="status" hidden></div>
+          <details class="disclosure" id="log-stages" hidden>
+            <summary>[[ui.icloud_session_statistics]] <span class="m3-chip warn" id="log-503" hidden></span></summary>
+            <p id="log-peaks" class="muted"></p>
+            <div class="table-wrap">
+              <table aria-label="[[ui.icloud_session_statistics]]">
+                <thead><tr>
+                  <th>[[ui.stage]]</th><th>[[ui.requests]]</th><th>[[ui.average]]</th>
+                  <th title="[[ui.wait_hint]]">[[ui.wait_time]]</th>
+                  <th>[[ui.error_count]]</th><th title="[[ui.http_status_hint]]">HTTP 503</th>
+                  <th title="[[ui.nested_status_hint]]">[[ui.nested_503]]</th>
+                  <th title="[[ui.deferred_hint]]">[[ui.deferred]]</th>
+                </tr></thead>
+                <tbody id="log-stage-rows"></tbody>
+              </table>
+            </div>
+            <p id="log-pending" class="muted" hidden></p>
+            <div id="log-diagnostics" class="muted">
+              <p id="log-backlog" hidden></p>
+              <p id="log-reasons" hidden></p>
+              <p id="log-confirmations" hidden></p>
+              <p id="log-checks" hidden></p>
+              <p id="log-registration-503" hidden></p>
+              <p id="log-responses-503" hidden></p>
+              <p id="log-audit-checks" hidden></p>
+              <p id="log-last-audit" hidden></p>
+            </div>
+            <div id="log-limits" hidden>
+              <h3 class="m3-card-title">[[ui.uploads_by_transfer_limit]]</h3>
+              <p class="muted" id="log-receipts"></p>
+              <div class="table-wrap">
+                <table aria-label="[[ui.uploads_by_transfer_limit]]">
+                  <thead><tr>
+                    <th>[[ui.mode]]</th><th>[[ui.limit]]</th><th>[[ui.time]]</th><th>[[ui.requests]]</th>
+                    <th>[[ui.error_count]]</th><th>HTTP 503</th><th>[[ui.nested_503]]</th>
+                    <th>[[ui.confirmed]]</th><th>[[ui.effective_speed]]</th>
+                  </tr></thead>
+                  <tbody id="log-limit-rows"></tbody>
+                </table>
+              </div>
+              <p class="muted">[[ui.limit_hint]]</p>
+            </div>
+            <div id="log-intervals" hidden>
+              <div id="log-throughput" hidden>
+                <h3 class="m3-card-title">[[ui.effective_speed_by_interval]]</h3>
+                <p class="muted">[[ui.speed_hint]]</p>
+                <div class="table-wrap">
+                  <table aria-label="[[ui.effective_speed_by_interval]]">
+                    <thead><tr>
+                      <th>[[ui.interval]]</th><th>[[ui.time]]</th><th>[[ui.files]]</th><th>[[ui.size]]</th><th>[[ui.effective_speed]]</th>
+                    </tr></thead>
+                    <tbody id="log-speed-rows"></tbody>
+                  </table>
+                </div>
+              </div>
+              <h3 class="m3-card-title">[[ui.photosupload_requests_by_interval]]</h3>
+              <p class="muted">[[ui.interval_hint]]</p>
+              <div class="table-wrap">
+                <table aria-label="[[ui.photosupload_requests_by_interval]]">
+                  <thead><tr>
+                    <th>[[ui.stage]]</th><th>[[ui.interval]]</th><th>[[ui.requests]]</th><th>[[ui.successful]]</th>
+                    <th>HTTP 503</th><th>[[ui.http_503_rate]]</th><th>[[ui.nested_503]]</th>
+                  </tr></thead>
+                  <tbody id="log-interval-rows"></tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+          <div id="log-entries"></div>
+        </div>
+      </section>

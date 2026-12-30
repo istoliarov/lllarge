@@ -1,0 +1,272 @@
+  /* Official M3 Buttons (40px height, pill radius) */
+  .m3-btn {
+    appearance: none;
+    border: 1px solid var(--md-sys-color-outline);
+    background: transparent;
+    color: var(--md-sys-color-primary);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    min-height: 2.5rem;
+    padding: 0 1.25rem;
+    border-radius: var(--md-sys-shape-full);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background 0.14s, box-shadow 0.14s;
+  }
+  .m3-btn:hover { background: var(--md-sys-color-surface-container); }
+  .m3-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  /* Reserve both labels so the action row stays still during a request. */
+  .m3-btn.auth-action { display: inline-grid; max-width: 100%; white-space: normal; }
+  .auth-action > span { grid-area: 1 / 1; }
+  .auth-wait {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    visibility: hidden;
+  }
+  .m3-btn[aria-busy="true"] { opacity: 1; cursor: progress; }
+  .auth-action[aria-busy="true"] > :first-child { visibility: hidden; }
+  .auth-action[aria-busy="true"] .auth-wait { visibility: visible; }
+  .auth-wait::before, .m3-btn:not(.auth-action)[aria-busy="true"]::before {
+    content: "";
+    flex: none;
+    width: 1.05em;
+    height: 1.05em;
+    border: 0.15em solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .auth-action[aria-busy="true"] .auth-wait::before,
+    .m3-btn:not(.auth-action)[aria-busy="true"]::before { animation: auth-spin 0.8s linear infinite; }
+  }
+  @keyframes auth-spin { to { transform: rotate(1turn); } }
+  .auth-elapsed { margin: 0; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+  #auth-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .auth-error { color: var(--md-sys-color-error); font-size: 0.875rem; margin: 0; }
+  .auth-error:empty { display: none; }
+  #btn-cancel-2fa { border-color: transparent; }
+  .remember-login {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .remember-login input {
+    margin: 0.08rem 0 0;
+    accent-color: var(--md-sys-color-primary);
+    width: 1.15rem;
+    height: 1.15rem;
+    flex: none;
+  }
+  .remember-login small {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.82rem;
+  }
+  #windows-install { gap: 0.75rem; }
+  #windows-install .install-summary { flex: 1 1 20rem; min-width: 0; }
+  #windows-install .install-heading { display: flex; gap: 0.6rem; align-items: center; }
+  #windows-install .ico { color: var(--md-sys-color-primary); }
+  #windows-install .m3-btn { white-space: normal; }
+  #install-path { overflow-wrap: anywhere; font-size: 0.8rem; }
+  .m3-btn.filled {
+    background: var(--md-sys-color-primary);
+    border-color: transparent;
+    color: var(--md-sys-color-on-primary);
+  }
+  .m3-btn.filled:hover { box-shadow: var(--md-sys-elevation-1); filter: brightness(1.06); }
+  .m3-btn.tonal {
+    background: var(--md-sys-color-secondary-container);
+    border-color: transparent;
+    color: var(--md-sys-color-on-secondary-container);
+  }
+  .m3-btn.tonal:hover { filter: brightness(0.96); }
+  .m3-btn.danger {
+    background: var(--md-sys-color-error-container);
+    border-color: transparent;
+    color: var(--md-sys-color-on-error-container);
+  }
+  .m3-btn.icon-only {
+    width: 2.5rem;
+    padding: 0;
+    border-color: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .m3-btn.sm {
+    min-height: 2.15rem;
+    padding: 0 0.95rem;
+    font-size: 0.825rem;
+  }
+
+  /* M3 Segmented Button */
+  .m3-seg {
+    display: inline-flex;
+    border: 1px solid var(--md-sys-color-outline);
+    border-radius: var(--md-sys-shape-full);
+    overflow: hidden;
+  }
+  .m3-seg button {
+    appearance: none;
+    border: none;
+    border-right: 1px solid var(--md-sys-color-outline);
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 500;
+    min-height: 2.4rem;
+    padding: 0 1.1rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .m3-seg button:last-child { border-right: none; }
+  .m3-seg button.active {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    font-weight: 600;
+  }
+
+  /* M3 Chips / Status Pills */
+  .m3-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.75rem;
+    border-radius: var(--md-sys-shape-sm);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .m3-chip.ok { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+  .m3-chip.info { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+  .m3-chip.warn { background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }
+  .m3-chip.err { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+  .m3-chip.neutral { background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface-variant); }
+
+  .status-dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--md-sys-color-tertiary); display: inline-block; }
+  .status-dot.warn { background: var(--md-sys-color-warning); }
+  .status-dot.err { background: var(--md-sys-color-error); }
+
+  /* M3 Primary Tabs */
+  .m3-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .m3-tabs button {
+    appearance: none;
+    border: none;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    padding: 0.7rem 1rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .m3-tabs button:hover { background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface); }
+  .m3-tabs button.active {
+    color: var(--md-sys-color-primary);
+    border-bottom-color: var(--md-sys-color-primary);
+  }
+
+  /* M3 Linear Progress Indicator */
+  .m3-progress {
+    height: 0.5rem;
+    border-radius: var(--md-sys-shape-full);
+    background: var(--md-sys-color-surface-container-high);
+    overflow: hidden;
+  }
+  .m3-progress-bar {
+    height: 100%;
+    background: var(--md-sys-color-primary);
+    border-radius: var(--md-sys-shape-full);
+    transition: width 0.25s ease;
+  }
+  .m3-progress-bar.ok { background: var(--md-sys-color-tertiary); }
+  @media (prefers-reduced-motion: no-preference) {
+    #dr-step-fill[data-scanning], #storage-progress .m3-progress-bar {
+      animation: catalog-scan 1.4s ease-in-out infinite alternate;
+    }
+    #drawer-index .info { animation: auth-spin .9s linear infinite; }
+    @keyframes catalog-scan { to { transform: translateX(200%); } }
+  }
+
+  /* M3 Outlined Inputs */
+  .m3-field { display: flex; flex-direction: column; gap: 0.35rem; }
+  .m3-field label { font-size: 0.82rem; font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
+  input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="number"], select {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.85rem;
+    border-radius: var(--md-sys-shape-sm);
+    border: 1px solid var(--md-sys-color-outline);
+    background: var(--md-sys-color-surface-container-lowest);
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+    font-size: 0.9375rem;
+  }
+  input:focus, select:focus {
+    border-color: var(--md-sys-color-primary);
+    box-shadow: 0 0 0 1px var(--md-sys-color-primary);
+    outline: none;
+  }
+
+  /* Authentic M3 Switch (52×32) */
+  .m3-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .m3-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .m3-switch-track {
+    width: 3.25rem;
+    height: 2rem;
+    border-radius: var(--md-sys-shape-full);
+    background: var(--md-sys-color-surface-container-high);
+    border: 2px solid var(--md-sys-color-outline);
+    position: relative;
+    transition: background 0.16s, border-color 0.16s;
+  }
+  .m3-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0.3rem;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 50%;
+    background: var(--md-sys-color-outline);
+    transform: translateY(-50%);
+    transition: left 0.16s, width 0.16s, height 0.16s, background 0.16s;
+  }
+  .m3-switch input:checked + .m3-switch-track {
+    background: var(--md-sys-color-primary);
+    border-color: var(--md-sys-color-primary);
+  }
+  .m3-switch input:checked + .m3-switch-track::after {
+    left: 1.45rem;
+    width: 1.4rem;
+    height: 1.4rem;
+    background: var(--md-sys-color-on-primary);
+  }

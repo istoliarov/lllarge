@@ -1,0 +1,42 @@
+name: "Сообщить об ошибке"
+description: "Помогите воспроизвести проблему в lllarge"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Не публикуйте личные фото, пути к файлам, пароли, коды подтверждения или журналы без проверки.
+        [Как сообщить об уязвимости приватно](https://github.com/istoliarov/lllarge/blob/master/SECURITY.ru.md)
+  - type: input
+    id: version
+    attributes:
+      label: "Версии lllarge и Windows"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Раздел"
+      options:
+        - "Загрузка"
+        - "Скачивание"
+        - "Вход"
+        - "Установка и обновления"
+        - "Другое"
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Как повторить ошибку"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Что должно было произойти"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Что произошло и какой код ошибки вы увидели"
+    validations:
+      required: true

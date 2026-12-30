@@ -1,0 +1,26 @@
+name: "Feature request"
+description: "Suggest a change to improve lllarge"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not post personal media, paths, passwords, verification codes or unreviewed logs.
+        [Report a security issue privately](https://github.com/istoliarov/lllarge/blob/master/SECURITY.md)
+  - type: textarea
+    id: goal
+    attributes:
+      label: "What are you trying to do and what gets in the way?"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "How should the improvement work?"
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: "What have you tried so far?"
+    validations:
+      required: false

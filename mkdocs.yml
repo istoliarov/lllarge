@@ -4,6 +4,9 @@ exclude_docs: |
   _config.yml
   _layouts/
   assets/guide.css
+  assets/language.js
+  assets/transfer.svg
+  assets/symbols.svg
   sitemap.xml
 repo_name: istoliarov/lllarge
 repo_url: https://github.com/istoliarov/lllarge
@@ -67,10 +70,11 @@ markdown_extensions:
 
 nav:
   - lllarge: index.md
+  - Главная: ru/index.md
   - Руководство пользователя: guide/ru.md
   - English user guide: guide/en.md
   - Выпуск версии Windows: releases.md
-  - Груминг:
+  - Проект и история решений:
       - grooming/index.md
       - Вопросы и решения: grooming/discovery.md
       - Дорожная карта: grooming/roadmap.md
@@ -82,8 +86,8 @@ nav:
       - Транзитивные пакеты: research/transitive-dependencies.md
       - Ускорение загрузки и HTTP 503: research/upload-efficiency.md
       - Ограничения и протоколы: research/icloud-constraints.md
-      - Анализ реального архива: research/sample-archive-analysis.md
-      - План PoC (Фаза 1): research/phase1-poc-plan.md
+      - Сценарии проверки архива: research/sample-archive-analysis.md
+      - Архив плана прототипа: research/phase1-poc-plan.md
   - Архитектура:
       - Обзор архитектуры: architecture/overview.md
       - База состояния (SQLite): architecture/state-database.md
@@ -117,3 +121,4 @@ nav:
           - ADR-0023 Проба третьей передачи: adr/0023-upload-trial.md
           - ADR-0024 Согласование числа передач и интервала: adr/0024-coordinated-upload.md
           - ADR-0025 Восстановление скорости и проверка квитанций: adr/0025-recovery-cost.md
+          - ADR-0026 Границы модулей и потоковые отчёты: adr/0026-module-boundaries.md

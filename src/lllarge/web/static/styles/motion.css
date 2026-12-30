@@ -1,0 +1,78 @@
+  /* M3 Snackbar */
+  .m3-snackbar {
+    position: fixed;
+    bottom: 1.5rem;
+    right: 1.5rem;
+    background: var(--md-sys-color-inverse-surface);
+    color: var(--md-sys-color-inverse-on-surface);
+    padding: 0.8rem 1.25rem;
+    border-radius: var(--md-sys-shape-sm);
+    box-shadow: var(--md-sys-elevation-3);
+    font-size: 0.88rem;
+    display: none;
+    z-index: 100;
+    max-width: min(32rem, calc(100vw - 3rem));
+  }
+  @media (max-width: 639px) { .m3-snackbar { bottom: 5.5rem; left: 1rem; right: 1rem; } }
+
+  /* Short, one-shot feedback. Never animate the rows rebuilt by progress events. */
+  @keyframes enter-surface {
+    from { opacity: 0; transform: translateY(6px) scale(.986); }
+    to   { opacity: 1; transform: none; }
+  }
+  @keyframes veil { from { opacity: 0; } }
+  @keyframes icon-settle {
+    0% { scale: .88; }
+    60% { scale: 1.10; }
+    100% { scale: 1; }
+  }
+  @keyframes segment-slide {
+    from { transform: translateX(var(--from-x, 0px)) scaleX(var(--from-width, 1)); }
+  }
+  @keyframes tab-line { from { transform: scaleX(.32); opacity: .4; } }
+  @keyframes draw-check { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: no-preference) {
+    :root { --motion-out: cubic-bezier(.2,.75,.22,1); }
+    .m3-btn, .m3-fab, .job-card {
+      transition: scale 150ms var(--motion-out), translate 170ms var(--motion-out),
+        background-color 150ms, color 150ms, box-shadow 160ms, border-color 150ms, filter 160ms;
+    }
+    :is(.m3-btn,.m3-fab,.job-card):enabled:active { scale: .976; translate: 0 1px; transition-duration: 75ms; }
+    .m3-nav-btn.active .ico { animation: icon-settle 285ms var(--motion-out); }
+    .jd-direction { transition: background-color 230ms, color 230ms; }
+    #jd-health { transition: background-color 160ms ease-out; }
+    .jd-detail[data-result="success"] .jd-check {
+      stroke-dasharray: 1; animation: draw-check 320ms var(--motion-out) 80ms backwards;
+    }
+    .m3-fab .ico, .jd-chevron, .disclosure > summary::after {
+      transition: transform 210ms var(--motion-out), margin-top 210ms var(--motion-out);
+    }
+    .m3-seg { position: relative; isolation: isolate; }
+    .m3-seg button { position: relative; font-weight: 600; transition: color 140ms; }
+    .m3-seg button.active { background: transparent; }
+    .m3-seg button.active::before {
+      content: ""; position: absolute; inset: 0; z-index: -1;
+      background: var(--md-sys-color-secondary-container);
+      transform-origin: left center;
+    }
+    .m3-seg button.active.sliding::before { animation: segment-slide 225ms var(--motion-out); }
+    .m3-tabs button.active { position: relative; border-bottom-color: transparent; }
+    .m3-tabs button.active::after {
+      content: ""; position: absolute; inset: auto 0 -3px; height: 3px; border-radius: 3px;
+      background: currentColor; animation: tab-line 195ms var(--motion-out);
+    }
+    dialog[open] { animation: enter-surface 210ms var(--motion-out); }
+    dialog[open]::backdrop { animation: veil 160ms ease-out; }
+    .disclosure[open] > :not(summary), .confirm-box.open, #jd-more:not([hidden]) {
+      transform-origin: top center; animation: enter-surface 180ms var(--motion-out);
+    }
+    .m3-snackbar { animation: enter-surface 220ms var(--motion-out); }
+    .m3-snackbar.leaving { animation: enter-surface 155ms ease-in reverse both; }
+    @media (hover: hover) {
+      .m3-fab:hover .ico { transform: rotate(90deg); }
+      :is(.m3-fab,.m3-btn.filled,.job-card):enabled:hover:not(:active) { translate: 0 -1px; }
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }

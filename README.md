@@ -5,8 +5,11 @@
 <h1 align="center">lllarge · iCloud Photos transfer for Windows</h1>
 
 <p align="center">
-  <strong>Загружайте фото и видео в iCloud с компьютера и скачивайте оригиналы на любой диск.</strong><br>
-  Upload folders to iCloud Photos or download originals in bulk without syncing your PC.
+  <strong>English</strong> · <a href="README.ru.md" lang="ru">Русский</a>
+</p>
+
+<p align="center">
+  <strong>Upload folders to iCloud Photos and download originals to any drive without syncing your PC.</strong>
 </p>
 
 <p align="center">
@@ -19,113 +22,110 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/istoliarov/lllarge/releases/latest"><strong>Скачать lllarge · Download for Windows x64</strong></a>
-  &nbsp; · &nbsp; <a href="https://istoliarov.github.io/lllarge/guide/ru/">Как пользоваться</a>
-  &nbsp; · &nbsp; <a href="https://istoliarov.github.io/lllarge/guide/en/">English guide</a>
-  &nbsp; · &nbsp; <a href="CHANGELOG.md">Что нового</a>
+  <a href="https://github.com/istoliarov/lllarge/releases/latest"><strong>Download for Windows x64</strong></a>
+  &nbsp; · &nbsp; <a href="https://istoliarov.github.io/lllarge/guide/en/">User guide</a>
+  &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog (in Russian)</a>
 </p>
 
 ---
 
-**lllarge** — бесплатная программа для массового переноса фото и видео между Windows и «Фото iCloud». Вы сами выбираете папки и направление копирования. Если потом удалить файл из исходной папки, это не удалит его копию в iCloud.
+**lllarge** is a free Windows app for copying photos and videos in bulk between your PC and iCloud Photos. It reads files directly from an external drive and leaves your originals untouched. Deleting a file from the source folder later won’t delete the copy in iCloud.
 
-| [Загрузить фото в iCloud с ПК](docs/guide/ru.md#upload) | [Скачать оригиналы из iCloud](docs/guide/ru.md#download) | [Продолжить передачу](docs/guide/ru.md#resume) |
+![lllarge in demo mode showing an upload, file progress and estimated time remaining](assets/tasks-en.png)
+
+| [Upload photos to iCloud](docs/guide/en.md#upload) | [Download originals](docs/guide/en.md#download) | [Resume a transfer](docs/guide/en.md#resume) |
 | --- | --- | --- |
-| Добавьте папки с нескольких дисков. Перед отправкой проверьте объём и возможные дубли. | Выберите отдельные фото и видео или все результаты поиска. Сохраните их сразу на внешний диск. | Поставьте задачу на паузу или сверните приложение в трей. Очередь сохраняется на компьютере. |
+| Add folders from several drives. Check the total size and review potential duplicates before uploading. | Select individual photos and videos or all matching results. Save them directly to an external drive. | Pause a task or minimize the app to the system tray. The queue stays on your PC. |
 
-**Using Windows with an external drive?** [Upload photos and videos to iCloud](docs/guide/en.md#upload) straight from the drive, or [download iCloud Photos to your PC](docs/guide/en.md#download). The free desktop app checks for duplicates and lets you [pause and resume transfers](docs/guide/en.md#resume). You don't need iCloud for Windows or a second copy of the library on C.
+> lllarge is an independent app that uses Apple’s web services. You can use it without installing iCloud for Windows. Try a few photos and videos first and keep a separate backup before transferring a large archive.
 
-> Независимое приложение для «Фото iCloud». Для работы не требуется «iCloud для Windows». Доступ к медиатеке зависит от веб-сервисов Apple. Перед большой передачей проверьте несколько фото и видео и сохраните резервную копию.
+## How to upload photos to iCloud from a Windows PC
 
-## Как загрузить фото в iCloud с компьютера
+1. Open the [latest release](https://github.com/istoliarov/lllarge/releases/latest) and download `lllarge-v<version>-windows-x64.exe` under **Assets**. Install the app or run it as a portable EXE.
+2. Open **Account**, sign in with your Apple ID and complete verification. To change the language, go to **Settings → Appearance → Language**.
+3. Choose **New task → To iCloud → Add folder → Check**. Review how many files the app will skip, then click **Upload**.
+4. Open **Tasks** to track progress. Closing the window minimizes the app to the system tray. To quit, right-click the tray icon and choose **Quit lllarge**.
 
-1. Откройте [последний выпуск](https://github.com/istoliarov/lllarge/releases/latest) и скачайте `lllarge-v<версия>-windows-x64.exe` из **Assets**. Можно установить приложение или запустить его без установки.
-2. Откройте **Аккаунт**, войдите с Apple ID и подтвердите вход. Сменить язык можно в **Настройки → Оформление → Язык** или **Settings → Appearance → Language**.
-3. Выберите **Новая задача → В iCloud → Добавить папку → Проверить**. Посмотрите, сколько файлов будет пропущено, и нажмите **Загрузить**.
-4. Откройте **Задачи** для проверки прогресса. Крестик сворачивает окно в трей. Через меню значка можно полностью выйти из приложения.
+## How to download iCloud photos and videos to an external drive
 
-## Как скачать фото и видео из iCloud на внешний диск
+1. Sign in and choose **New task → To computer → Refresh**.
+2. Select the files you want. To download the entire library, clear the selection and reset all filters.
+3. Click **Choose folder** and pick a folder on the external drive. Click **Download** for the selected files or **Download all…** for all matching results.
 
-После входа откройте **Новая задача → На компьютер → Обновить**. Отметьте нужные файлы, нажмите **Выбрать папку** и укажите папку на внешнем диске. Нажмите **Скачать**. Для всей выборки снимите отметки, проверьте фильтры и выберите **Скачать все…**.
+### What if my C drive is almost full?
 
-### Что делать, если на диске C мало места?
+You can upload a 500 GB archive directly from an external drive without making another copy on C. You still need some free space for the app, task database and journal. [You can store app data on another drive](docs/guide/en.md#storage).
 
-Архив на 500 ГБ можно отправить прямо с внешнего диска без промежуточной копии на C. Для работы программы, базы задач и журнала понадобится немного свободного места. [Служебные данные тоже можно хранить на другом диске](docs/guide/ru.md#storage).
+[Duplicate checks](docs/guide/en.md#upload) · [Pause and resume](docs/guide/en.md#resume) · [Troubleshooting and logs](docs/guide/en.md#help)
 
-[Проверка дублей](docs/guide/ru.md#upload) · [Пауза и продолжение](docs/guide/ru.md#resume) · [Ошибки и журнал](docs/guide/ru.md#help)
+## How lllarge compares with other iCloud Photos tools
 
-## Сравнение с конкурентами
-
-| Приложение | Без синхронизации | Отправка в «Фото iCloud» | Скачивание на ПК |
+| App | Works without sync | Upload to iCloud Photos | Download to PC |
 | --- | :---: | --- | --- |
-| **lllarge** · [бесплатно](LICENSE) | **Да** | **Папки с разных дисков без временных копий** | **В любую папку, с докачкой** |
-| [iCloud для Windows](https://support.apple.com/ru-ru/guide/icloud-windows/icw9f0ba665f/icloud) | Нет | Через папку «Фото iCloud» | [Оригиналы по запросу](https://support.apple.com/ru-ru/118445) |
-| [iCloud.com](https://support.apple.com/ru-ru/guide/icloud/mmb5dbaf376f/icloud) | Да | Выбор файлов в браузере | [До 1000 объектов за раз](https://support.apple.com/ru-ru/111762) |
-| [Skykeep](https://github.com/YashwanthKamireddi/Skykeep) · GPL-3.0 | Да | Из папки, [до 500 МиБ на файл](https://github.com/YashwanthKamireddi/Skykeep/blob/8b74711434dcbac7b64447fc08799275791e4e85/crates/quince-icloud/src/photos_upload.rs#L17-L100) | Альбом или вся медиатека |
-| [Skyfold](https://github.com/zoranmod/skyfold/blob/v1.6.0/README.md#L30-L39) · GPL-3.0 | Нет | Из одной отслеживаемой папки | Автоматически в ту же папку |
-| [iCloud Gallery Sync](https://github.com/Aaaa5458/icloud-gallery-sync/blob/bddbe15a74423b5a1b684fa620cafe9f42b5fe4b/src/igsync/cli.py#L59-L105) · MIT | Да | Из папок через Python | В указанную папку |
-| [iCloud Desk](https://github.com/CanderFlower/icloud-desk) · MIT | Да | [Временная копия всей партии](https://github.com/CanderFlower/icloud-desk/blob/4877d60a6683222712d343f1cc41254e18dbc3fe/app/routes/photos.py#L193-L215) | Выгрузка оригиналов |
-| [PhotoKeeper](https://photokeeper.app/en/) · платно | Да | [Папки и Live Photos](https://photokeeper.app/en/guides/upload-live-photos-icloud-windows/) | На диск, в том числе по расписанию |
-| [CopyTrans Cloudly](https://www.copytrans.net/copytranscloudly/) · платно | Да | Выбранные фото и видео | На диск или NAS |
-| [Blober](https://blober.io/kb/docs/providers/icloud) · платно | Да | [Потоком с диска](https://blober.io/transfer/local-to-icloud) | [В локальную папку](https://blober.io/transfer/icloud-to-local) |
-| [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) · MIT | Да | Нет | [Разово или регулярно](https://github.com/icloud-photos-downloader/icloud_photos_downloader/blob/master/docs/mode.md) |
+| **lllarge** · [free](LICENSE) | **Yes** | **Folders from multiple drives with no temporary copies** | **Any folder, with resumable downloads** |
+| [iCloud for Windows](https://support.apple.com/en-us/108994) | No | Via the iCloud Photos folder | [Originals on demand](https://support.apple.com/en-us/118445) |
+| [iCloud.com](https://support.apple.com/en-gb/guide/icloud/mmb5dbaf376f/icloud) | Yes | Select files in a browser | [Up to 1,000 items at a time](https://support.apple.com/en-us/111762) |
+| [Skykeep](https://github.com/YashwanthKamireddi/Skykeep) · GPL-3.0 | Yes | From a folder, [up to 500 MiB per file](https://github.com/YashwanthKamireddi/Skykeep/blob/8b74711434dcbac7b64447fc08799275791e4e85/crates/quince-icloud/src/photos_upload.rs#L17-L100) | An album or the entire library |
+| [Skyfold](https://github.com/zoranmod/skyfold/blob/v1.6.0/README.md#L30-L39) · GPL-3.0 | No | From one watched folder | Automatically to the same folder |
+| [iCloud Gallery Sync](https://github.com/Aaaa5458/icloud-gallery-sync/blob/bddbe15a74423b5a1b684fa620cafe9f42b5fe4b/src/igsync/cli.py#L59-L105) · MIT | Yes | Folders via Python | A chosen folder |
+| [iCloud Desk](https://github.com/CanderFlower/icloud-desk) · MIT | Yes | [Temporary copy of the entire batch](https://github.com/CanderFlower/icloud-desk/blob/4877d60a6683222712d343f1cc41254e18dbc3fe/app/routes/photos.py#L193-L215) | Original files |
+| [PhotoKeeper](https://photokeeper.app/en/) · paid | Yes | [Folders and Live Photos](https://photokeeper.app/en/guides/upload-live-photos-icloud-windows/) | Local drive, with optional scheduling |
+| [CopyTrans Cloudly](https://www.copytrans.net/copytranscloudly/) · paid | Yes | Selected photos and videos | Local drive or NAS |
+| [Blober](https://blober.io/kb/docs/providers/icloud) · paid | Yes | [Stream from disk](https://blober.io/transfer/local-to-icloud) | [A local folder](https://blober.io/transfer/icloud-to-local) |
+| [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) · MIT | Yes | No | [One-time or scheduled downloads](https://github.com/icloud-photos-downloader/icloud_photos_downloader/blob/master/docs/mode.md) |
 
 <details>
-<summary><strong>Как проходят проверка и массовое копирование</strong></summary>
+<summary><strong>How duplicate checks and bulk transfers work</strong></summary>
 
-
-- **Поиск дублей.** lllarge сравнивает SHA-256 файлов в очереди, использует свежий каталог iCloud или историю аккаунта при выключенной облачной сверке. По умолчанию каталог обновляется перед составлением плана. Если точная сверка невозможна, приложение предупредит о риске повторов.
-- **После загрузки.** Откройте «Посмотреть дубли» в карточке задачи. Для проверки всей медиатеки выберите «Настройки» → «Хранилище» → «Найти дубли в iCloud». Просмотр не удаляет файлы. Для обновления каталога во время передачи сначала поставьте задачу на паузу.
-- **Каталог iCloud.** В разделе «Настройки» → «Хранилище» видны размер индекса, ход обновления и время проверок. На широком экране раздел можно открыть по строке индекса слева внизу. Кнопка «Обновить сейчас» запрашивает только метаданные. По умолчанию каталог обновляется примерно раз в час в простое. Отключение фонового обновления сохраняет проверку перед отправкой.
-- **Live Photos.** Программа сопоставляет фото и MOV в одной папке по идентификатору Apple, затем по имени. Видео отправляется отдельно после подтверждения снимка. **Apple может показать пару как два объекта.** При скачивании по умолчанию сохраняются обе части с общей основой имени.
-- **Восстановление после сбоев.** При ответах HTTP 421, 429 и 503 программа увеличивает паузу между попытками и учитывает `Retry-After`. Ошибка отдельного файла не останавливает очередь. Прерванная отправка одного файла может начаться с первого байта.
-- **Диагностика 503.** Откройте «Настройки» → «Посмотреть журнал» → «Статистика iCloud за сеанс». Таблицы показывают полезную скорость по числу передач и интервалам запросов. Введите «Запрос» в поиске и раскройте запись, чтобы увидеть этап, код Apple и паузу, если сервер её указал.
-- **Скорость после 503.** Приложение выдерживает паузу iCloud и проверяет доступность одной передачей. Одиночный 503 сохраняет интервал запросов. Если в течение минуты приходит новый отказ, интервал увеличивается вплоть до 4 секунд. Пауза, которую требует iCloud, может быть дольше.
-- **Подбор скорости.** После одиночного 503 и успешной контрольной передачи «Авто» сразу возвращает второй поток. При ускорении есть промежуточный шаг 0,75 с. Третий поток проверяется минуту с интервалом запросов 1 с. Для сравнения учитываются до трёх минут подтверждённых передач и время недавнего восстановления. При приросте меньше 8% приложение возвращает предыдущий лимит.
-- **Спорные регистрации.** После 503 без идентификаторов приложение может найти кандидата по контрольной сумме из квитанции. Для проверки оно читает оригинал потоком. Если подтвердить копию сразу не удалось, запись остаётся на итоговую сверку. В журнале есть отдельные результаты сверки и сводка типов и размеров ответов HTTP 503.
-- **Докачка.** lllarge пишет данные в `*.lllarge.part` рядом с будущим файлом и может продолжить скачивание, если сервер поддерживает HTTP `Range`. После проверки размера файл получает окончательное имя. Существующий файл пропускается только при совпадении размера и SHA-256.
-- **Долгие передачи.** По умолчанию lllarge не даёт компьютеру уснуть во время копирования. В настройках можно задать общий лимит скорости отправки и скачивания в МиБ/с. Пустое поле снимает ограничение.
+- **Duplicate checks.** lllarge compares SHA-256 hashes within the queue. By default it refreshes the iCloud catalog before planning the upload. If cloud checks are off, it uses the account’s upload history. The app warns you when it can’t rule out duplicates.
+- **After an upload.** Choose **View duplicates** on the task card. To check the entire library, open **Settings → Storage → Find duplicates in iCloud**. Reviewing matches leaves the files intact. Pause any active transfer before refreshing the catalog.
+- **iCloud catalog.** Open **Settings → Storage** to see the index size, refresh progress and last check times. On wider screens, you can also click the index status at the bottom left. **Refresh now** retrieves metadata only. By default, the catalog refreshes about once an hour while idle. Turning off background refresh keeps the pre-upload check enabled.
+- **Live Photos.** lllarge pairs a photo and a MOV in the same folder by Apple identifier, then by file name. It uploads the video separately after iCloud confirms the photo. **Apple may show the pair as two items.** By default, the app downloads both parts with the same base name.
+- **Retries.** For HTTP 421, 429 and 503, lllarge increases the delay between attempts and honors `Retry-After`. Other files can continue if a single file fails. An interrupted upload may restart that file from the beginning.
+- **Investigating HTTP 503.** Open **Settings → Application → Diagnostics → View journal → iCloud session statistics**. The tables show throughput by transfer count and request interval. Search for **Request** and expand an entry to see the stage, Apple’s error code and any delay the server requested.
+- **Recovery after HTTP 503.** lllarge waits, then tries one transfer. A single 503 leaves the request interval unchanged. If another refusal arrives within a minute, the interval increases up to 4 seconds. iCloud can request a longer pause.
+- **Automatic speed control.** After an isolated 503 and a successful retry, **Auto** immediately restores a second transfer. As throughput recovers, the app can use a 0.75-second request interval. It tests a third transfer for one minute at a one-second interval. The comparison uses up to three minutes of confirmed transfers and accounts for recent recovery time. If throughput improves by less than 8%, the app restores the previous limit.
+- **Unconfirmed uploads.** If a 503 response leaves the app without item identifiers, it can use the upload receipt’s checksum to find a possible match. It streams the original to verify it. Unresolved items get a final check at the end of the task. The journal shows the results and summarizes HTTP 503 responses by type and size.
+- **Resumable downloads.** lllarge writes to `*.lllarge.part` in the destination folder and can resume when the server supports HTTP `Range`. The file gets its final name after the size check. The app skips an existing file only if both its size and SHA-256 hash match.
+- **Long transfers.** By default, lllarge keeps your PC awake during transfers. You can set a shared upload and download speed limit in MiB/s in Settings. Leave the field empty to remove the limit.
 
 </details>
 
 <details>
-<summary><strong>Архитектура приложения</strong></summary>
-
+<summary><strong>Application architecture</strong></summary>
 
 ```mermaid
 flowchart LR
-    UI["Desktop Web UI (127.0.0.1)"] <--> API["FastAPI + SSE"]
-    API --> ENG["Transfer Engine (Backoff, Anti-Sleep, Range)"]
-    ENG --> DB[("SQLite WAL (jobs, items, remote_index)")]
-    ENG --> SCAN["Read-Only Scanner + 3-Level Dedup"]
-    ENG --> BE["CloudBackend (iCloudPhotos / Mock)"]
+    UI["Desktop interface (127.0.0.1)"] <--> API["FastAPI + SSE"]
+    API --> ENG["Transfer engine (retries, sleep prevention, resume)"]
+    ENG --> DB[("SQLite WAL (tasks, files, index)")]
+    ENG --> SCAN["Read-only scanner and three levels of duplicate checks"]
+    ENG --> BE["CloudBackend (iCloud or mock)"]
 ```
 
 </details>
 
-## Обновления и диагностика
+## Updates and diagnostics
 
-В **Настройки → Приложение → Обновления** нажмите **Проверить сейчас**. Для публичных релизов вход в GitHub не нужен. После проверки SHA-256 выберите установку с перезапуском или при выходе.
+Go to **Settings → Application → Updates** and click **Check now**. Public releases download without a GitHub account. Once the app verifies the SHA-256 checksum, choose **Install and restart** or **Install on exit**.
 
-Если приложение ждёт подтверждения iCloud, дождитесь итоговой сверки. Перед ручной повторной отправкой проверьте медиатеку. Видео из Live Photo может появиться отдельно от снимка.
+If the app is waiting for iCloud to confirm a file, let the final check finish. Check your library before manually uploading the file again. The video from a Live Photo may appear separately.
 
-Для диагностики выберите **Настройки → Приложение → Диагностика → Посмотреть журнал → Экспорт журнала**. Проверьте JSON перед отправкой. Не прикладывайте файлы сессии, базу задач, пароли или личные фото.
+To export a diagnostic report, go to **Settings → Application → Diagnostics → View journal → Export journal**. Review the JSON before sharing it. Never attach session files, the task database, passwords or personal photos.
 
-## Разработка
+## Development
 
-Для работы из исходников нужны Python 3.12–3.15 и [uv](https://docs.astral.sh/uv/). Пробный запуск использует изолированные данные и имитацию облака.
+To run from source, install Python 3.12–3.15 and [uv](https://docs.astral.sh/uv/). Demo mode uses isolated data and a simulated cloud.
 
 ```powershell
 uv sync --locked --group dev --group docs --group build
 uv run --no-sync lllarge --mock
 ```
 
-[Как участвовать](CONTRIBUTING.md) · [Документация проекта](docs/index.md) · [Зависимости](docs/research/dependencies.md) · [Выпуск версии](docs/releases.md) · [Безопасность](SECURITY.md)
+[Contributing](CONTRIBUTING.md) · [Project documentation](docs/index.md) · [Roadmap (in Russian)](docs/grooming/roadmap.md) · [Dependency audit (in Russian)](docs/research/dependencies.md) · [Release process (in Russian)](docs/releases.md) · [Security](SECURITY.md)
 
-## Лицензия · License
+## License
 
-© 2026 Igor Stolyarov · [Исходный репозиторий](https://github.com/istoliarov/lllarge)
+© 2026 Igor Stolyarov · [Original repository](https://github.com/istoliarov/lllarge)
 
-[lllarge Attribution License](LICENSE). Программа предоставляется «как есть», без гарантий. Изменения разрешены при сохранении имени автора **Igor Stolyarov** и ссылки **https://github.com/istoliarov/lllarge**. При распространении включайте текст лицензии. Для сторонних компонентов действуют их собственные лицензии.
-
-Provided **as is**, without warranty. Modified versions must retain **Igor Stolyarov** and **https://github.com/istoliarov/lllarge**. Include the [license](LICENSE) with copies and distributions.
+The software is provided **as is**, without warranty. Modified versions must retain the author’s name **Igor Stolyarov** and the original repository URL **https://github.com/istoliarov/lllarge**. Include the copyright notice, repository URL and [lllarge Attribution License](LICENSE) when distributing copies. Third-party components retain their own licenses.

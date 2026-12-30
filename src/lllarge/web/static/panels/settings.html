@@ -1,0 +1,134 @@
+      <!-- ==================== 4. НАСТРОЙКИ ==================== -->
+      <section class="page" data-panel="settings">
+        <div>
+          <h2 class="group-title">[[ui.appearance]]</h2>
+          <div class="m3-card simple-card">
+            <div class="between">
+              <label class="copy-label" for="set-language">
+                <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>
+                </svg> [[ui.language]]
+              </label>
+              <select id="set-language" disabled>
+                <option value="en-US" lang="en-US">English (US)</option>
+                <option value="ru-RU" lang="ru-RU">Русский</option>
+              </select>
+            </div>
+            <div class="between">
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4 8.7 8.7 0 1 0 20 14z"/></svg> [[ui.theme]]</span>
+              <div class="m3-seg" id="set-theme-seg" role="group" aria-label="[[ui.app_theme]]">
+                <button data-theme-opt="system">[[ui.auto]]</button>
+                <button data-theme-opt="light">[[ui.light]]</button>
+                <button data-theme-opt="dark">[[ui.dark]]</button>
+              </div>
+            </div>
+            <div class="between">
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l6-15 6 15M6 14h8m3-1h5m-2.5-2.5v5"/></svg> [[ui.scale]]</span>
+              <div class="m3-seg" role="group" aria-label="[[ui.scale_hint]]">
+                <button id="scale-dec" title="[[ui.decrease_font_size]]">−</button>
+                <button id="scale-cur" title="[[ui.reset_scale_to_100]]">100%</button>
+                <button id="scale-inc" title="[[ui.increase_font_size]]">+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h2 class="group-title">[[ui.copy]]</h2>
+          <div class="m3-card simple-card">
+            <div class="between">
+              <label for="set-sleep" class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3M8 20h8"/></svg> [[ui.sleep_hint]]</label>
+              <label class="m3-switch"><input type="checkbox" id="set-sleep" aria-label="[[ui.prevent_sleep]]" disabled><span class="m3-switch-track"></span></label>
+            </div>
+            <details class="disclosure" id="copy-options">
+              <summary><span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> [[ui.copy_settings]]</span></summary>
+              <div class="inset">
+                <div class="between"><label for="up-check-remote">[[ui.catalog_check]]</label>
+                  <label class="m3-switch"><input type="checkbox" id="up-check-remote" aria-label="[[ui.catalog_check_hint]]" disabled><span class="m3-switch-track"></span></label>
+                </div>
+                <div class="between"><label for="set-conc">[[ui.concurrent_transfers]]</label>
+                  <select id="set-conc" disabled><option value="auto">[[ui.auto]]</option><option>1</option><option>2</option><option>3</option></select>
+                </div>
+                <div class="between"><label for="set-speed">[[ui.speed_mib_s]]</label>
+                  <input type="number" id="set-speed" min="0.5" max="1000" step="any" placeholder="[[ui.unlimited]]" disabled>
+                </div>
+                <div class="between"><label for="set-live">Live Photos</label>
+                  <select id="set-live" disabled>
+                    <option value="pair">[[ui.photo_and_video_together]]</option>
+                    <option value="still_only">[[ui.photo_only]]</option>
+                    <option value="separate">[[ui.separate_files]]</option>
+                  </select>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+        <div>
+          <h2 class="group-title" id="storage-card" tabindex="-1">[[ui.storage]]</h2>
+          <div class="m3-card simple-card">
+            <div class="index-summary">
+              <div class="between">
+                <div class="row"><strong>[[ui.icloud_index]]</strong>
+                  <span class="m3-chip neutral" id="storage-state" role="status">[[ui.loading]]</span>
+                </div>
+                <button class="m3-btn tonal sm" id="storage-refresh" disabled>[[ui.refresh_now]]</button>
+                <button class="m3-btn sm" id="storage-duplicates">[[ui.find_duplicates_in_icloud]]</button>
+              </div>
+              <div class="m3-progress" id="storage-progress" role="progressbar" aria-label="[[ui.updating_icloud_index]]" hidden>
+                <div class="m3-progress-bar"></div>
+              </div>
+              <p class="muted" id="storage-status" hidden></p>
+              <div class="row muted"><span>[[ui.indexed_items]]</span><span id="storage-count">—</span> · <span id="storage-index">—</span></div>
+              <div class="between muted"><span>[[ui.last_check]]</span><span id="storage-time">—</span></div>
+              <div class="between muted"><span>[[ui.next_check]]</span><span id="storage-next">—</span></div>
+            </div>
+            <details class="disclosure" id="storage-details">
+              <summary>
+                <span>[[ui.details]]</span>
+              </summary>
+              <div class="inset">
+                <div class="between"><span>[[ui.full_refresh]]</span><span id="storage-full">—</span></div>
+                <div class="between"><span>[[ui.entire_app_database]]</span><strong id="storage-database">—</strong></div>
+                <p class="muted" id="storage-note"></p>
+              </div>
+            </details>
+            <div class="between">
+              <label for="set-warm-cloud">[[ui.background_catalog]]</label>
+              <label class="m3-switch"><input type="checkbox" role="switch" id="set-warm-cloud" disabled><span class="m3-switch-track"></span></label>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h2 class="group-title">[[ui.application]]</h2>
+          <div class="m3-card simple-card">
+            <details class="disclosure" id="upd-settings" hidden>
+              <summary><span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> [[ui.updates]]</span>
+                <span class="m3-chip neutral" id="upd-status-chip"></span>
+              </summary>
+              <div class="inset">
+                <div class="between"><label for="set-auto-check">[[ui.check_at_startup]]</label>
+                  <label class="m3-switch"><input type="checkbox" id="set-auto-check" aria-label="[[ui.check_for_updates_at_startup]]" disabled><span class="m3-switch-track"></span></label>
+                </div>
+                <div class="between"><label for="set-auto-install">[[ui.auto_download]]</label>
+                  <label class="m3-switch"><input type="checkbox" id="set-auto-install" disabled><span class="m3-switch-track"></span></label>
+                </div>
+                <div class="copy-stack">
+                  <div class="muted" id="upd-settings-sub"></div>
+                  <div class="row">
+                    <button class="m3-btn tonal sm" id="btn-upd-check">[[ui.check_now]]</button>
+                    <button class="m3-btn filled sm" id="btn-upd-install-set" style="display:none;">[[ui.install_update]]</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <details class="disclosure" id="install-settings" hidden>
+              <summary><span class="copy-label" id="windows-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3M8 20h8"/></svg> <span>[[ui.windows_installation]]</span></span></summary>
+              <div id="install-slot"></div>
+            </details>
+            <div class="between">
+              <span class="copy-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4M3 7h3m-3 5h3m-3 5h3"/></svg> [[ui.diagnostics]]</span>
+              <button class="m3-btn tonal sm" data-jump="journal">[[ui.view_journal]]</button>
+            </div>
+          </div>
+        </div>
+        <p id="settings-feedback" role="status"></p>
+      </section>

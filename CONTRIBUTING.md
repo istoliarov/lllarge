@@ -1,18 +1,36 @@
-# Участие в проекте · Contributing
+# Contributing to lllarge
 
-Начните с [руководства](docs/guide/ru.md) или [описания архитектуры](docs/architecture/overview.md). Обсуждения и отчёты об ошибках принимаются на русском и английском.
+**English** · [Русский](CONTRIBUTING.ru.md)
 
-Issues and pull requests are welcome in English or Russian. Start with the [English guide](docs/guide/en.md). Target `master` and keep changes focused. Use synthetic data and a mock backend. Do not include real photos, file names, credentials, session data or local paths in commits or reports.
+We welcome issues and pull requests in English and Russian. Start with the [user guide](docs/guide/en.md). For a bug report, include the app and Windows versions, the steps to reproduce and what you expected. Report security issues [privately](SECURITY.md).
 
-## Изменения и проверка
+## Run the app locally
 
-1. Создайте ветку от `master`. Проверьте, что для коммитов выбран GitHub `noreply`.
-2. Установите Python 3.12–3.15 и uv. Выполните `uv sync --locked --group dev --group docs --group build`.
-3. Для проверки интерфейса запустите `uv run --no-sync lllarge --mock`. Облако в этом режиме существует в памяти. Используйте только синтетические файлы и отдельную пустую папку назначения.
-4. Добавьте тесты. Для текстов интерфейса обновите оба JSON в `src/lllarge/locales` и обе версии инструкций в `docs/guide`. Для тестов JavaScript нужен Node.js.
-5. Выполните проверки ниже. Если округлённое покрытие изменилось, добавьте обновлённый `assets/coverage.svg` в тот же коммит. CI сверяет его с измерением на Windows в Python 3.13.
+Install Python 3.12–3.15, [uv](https://docs.astral.sh/uv/) and Node.js for the JavaScript tests. Create a branch from `master` and use your GitHub noreply address for commits.
 
 ```powershell
+uv sync --locked --group dev --group docs --group build
+uv run --no-sync lllarge --mock
+```
+
+Demo mode simulates iCloud in memory. Use generated files and an empty destination. Keep real photos, credentials, session files, local paths and databases out of tests and commits.
+
+## Find your way around
+
+| Area | Where to start |
+| --- | --- |
+| Desktop app and translations | [Entry point](src/lllarge/cli.py) and [language files](src/lllarge/locales) |
+| Local API and UI | [Routes](src/lllarge/web/routes) and [UI shell](src/lllarge/web/static/index.html). Add panels, styles and scripts to the shell in load order. |
+| Transfers | [Scheduler](src/lllarge/engine/scheduler.py) and [individual attempts](src/lllarge/engine/attempt.py) |
+| Cloud access | [Backend contract](src/lllarge/backends/base.py) and [offline backend](src/lllarge/backends/mock.py) |
+| SQLite | [StateStore](src/lllarge/db/store.py) exposes the job, item and catalog operations. |
+
+## Check a change
+
+Add a deterministic test using a temporary folder and synthetic data. For UI changes, check both languages. Run the same checks as CI before opening a pull request.
+
+```powershell
+uv run --no-sync ruff format --check src tests scripts
 uv run --no-sync ruff check src tests scripts
 uv run --no-sync coverage run --source=lllarge -m pytest -v
 uv run --no-sync coverage report -m
@@ -21,14 +39,12 @@ uv run --no-sync zensical build --strict
 uv run --no-sync python scripts/check_dependencies.py --offline
 ```
 
-## Документация и сборка
+Use `uv run --no-sync ruff format src tests scripts` to apply formatting. Include an updated `assets/coverage.svg` if the rounded result changes. CI checks the badge on Windows with Python 3.13.
 
-Конфигурация сайта хранится в [mkdocs.yml](mkdocs.yml). Проект использует Zensical для просмотра и сборки. Локальный сервер запускается командой `uv run --no-sync zensical serve`.
+## Documentation and builds
 
-GitHub Pages публикует [руководства](https://istoliarov.github.io/lllarge/) из каталога `docs/` в `master` через Jekyll. Главная страница и оба перевода используют те же исходники, что и Zensical. При изменении адресов проверьте ссылки в README, `docs/sitemap.xml` и языковые ссылки в `docs/_layouts/default.html`. Технические разделы и прототип исключены из публичного сайта в `docs/_config.yml`.
+Keep [README.md](README.md) and [README.ru.md](README.ru.md) in sync. Preserve the language links and use matching UI labels. Update both guides and their shared section IDs. GitHub Pages builds the public pages from `docs/` on `master` with Jekyll. Zensical builds the full documentation for local review. Run `uv run --no-sync zensical serve` to preview it.
 
-Для повторной проверки опубликованных страниц откройте в GitHub Actions **Check public guides → Run workflow** и выберите `master`. Проверка читает сайт без авторизации и сверяет доступность страниц, адреса в карте сайта и ссылки между переводами.
+Build on Windows with `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1`. The script checks the executable in demo mode. Leave build output out of the commit.
 
-В Windows выполните `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1`. Скрипт проверяет EXE на изолированных данных. Каталоги сборки и служебные файлы не входят в коммит.
-
-В описании PR укажите проблему, поведение до и после изменений и выполненные проверки. Используйте Conventional Commits. Подробные правила приведены в [AGENTS.md](AGENTS.md). Изменения распространяются по [лицензии проекта](LICENSE).
+Use Conventional Commits. Target `master` and describe the problem, the result and your checks in the pull request. Changes follow the [project license](LICENSE). The detailed [project rules](AGENTS.md) and [release procedure](docs/releases.md) are in Russian.

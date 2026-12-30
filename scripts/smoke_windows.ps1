@@ -47,6 +47,10 @@ try {
         throw "Missing UI or session token"
     }
     $headers = @{"X-LLLarge-Token" = $Matches[1]}
+    if ($page.Content.Contains('<!-- include ') -or !$page.Content.Contains('id="job-detail-panel"') -or
+        !$page.Content.Contains('function refreshJobs(') -or !$page.Content.Contains('.jd-transfer')) {
+        throw "Packaged UI fragments were not assembled"
+    }
     $health = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/health" -Headers $headers -TimeoutSec 5
     $status = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/auth/status" -Headers $headers -TimeoutSec 5
     $info = ConvertFrom-Json $health.Content

@@ -9,7 +9,11 @@ permalink: /guide/en/
 
 <div lang="en-US" markdown="1">
 
+<div class="source-links" markdown="1">
+
 [Русский](ru.md) · [Download for Windows x64](https://github.com/istoliarov/lllarge/releases/latest) · [Home](../index.md)
+
+</div>
 
 Use lllarge to [upload folders to iCloud Photos](#upload) or [download originals to your PC](#download). Each task runs when you start it. Later edits and deletions in the source folder do not automatically propagate to the cloud. The app works with your Photos library. It does not manage iCloud Drive.
 
@@ -86,6 +90,8 @@ Use the same path on later launches. A different path opens a separate queue. Ch
 | Empty task list | Check your account, the `--data-dir` path and the launch mode. Demo mode (`--mock`) has a separate database. |
 
 **Journal.** Choose **Settings → Application → Diagnostics → View journal → Export journal**. Review the saved JSON before sharing it. For a bug report, start with the app version, transfer direction and steps to reproduce. Never post passwords, verification codes, session files, the task database or personal photos.
+
+<a id="update"></a>
 
 ## Updates
 

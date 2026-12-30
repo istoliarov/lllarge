@@ -61,11 +61,9 @@ const context = vm.createContext({
     return delayed || {items, total: items.length};
   },
 });
-const start = html.indexOf("function statusChip(");
-const end = html.indexOf('document.querySelectorAll("#dir-seg button")', start);
-assert.ok(start > 0 && end > start);
-vm.runInContext(html.slice(html.indexOf("function fmtBytes("), html.indexOf("function renderPages(")), context);
-vm.runInContext(html.slice(start, end), context);
+const path = require("node:path");
+const component = name => fs.readFileSync(path.join(path.dirname(process.argv[2]), name + ".js"), "utf8");
+for (const name of ["format", "tasks", "selection"]) vm.runInContext(component(name), context);
 
 function testPageEntrance() {
   const calls = [];
@@ -84,7 +82,7 @@ function testPageEntrance() {
     matchMedia: () => preference,
     document: {getElementById: () => panel, addEventListener() {}},
   });
-  vm.runInContext(html.slice(html.indexOf("const reduceMotion ="), html.indexOf("// Capture the old segment")), browser);
+  vm.runInContext(component("motion"), browser);
   browser.animatePage(panel);
   assert.deepEqual(calls.map(a => a.options.delay), [0, 18, 44]);
   preference.matches = true;

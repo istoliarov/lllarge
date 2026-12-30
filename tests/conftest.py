@@ -10,6 +10,7 @@ import pytest
 from lllarge.config import AppPaths
 from lllarge.db.store import StateStore
 from lllarge.i18n import render_ui
+from lllarge.web.templates import STATIC_DIR, ui_template
 
 
 @pytest.fixture(autouse=True)
@@ -36,9 +37,10 @@ def offline_tests(monkeypatch):
 
 @pytest.fixture
 def ru_ui(tmp_path: Path) -> Path:
-    template = Path(__file__).parents[1] / "src/lllarge/web/static/index.html"
+    for script in (STATIC_DIR / "scripts").glob("*.js"):
+        (tmp_path / script.name).write_text(render_ui(script.read_text("utf-8"), "ru-RU"), "utf-8")
     path = tmp_path / "index.html"
-    path.write_text(render_ui(template.read_text("utf-8"), "ru-RU"), encoding="utf-8")
+    path.write_text(render_ui(ui_template(), "ru-RU"), encoding="utf-8")
     return path
 
 

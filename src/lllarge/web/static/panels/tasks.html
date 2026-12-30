@@ -1,0 +1,142 @@
+      <!-- ==================== 1. ЗАДАЧИ ==================== -->
+      <section class="m3-card-tonal" id="windows-install" style="display:none" aria-labelledby="install-title">
+        <div class="between">
+          <div class="install-summary">
+            <div class="install-heading">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2h2v8h3l-4 4-4-4h3zM4 5h4v2H4v10h16V7h-4V5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2H10v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></svg>
+              <h2 class="m3-card-title" id="install-title">[[ui.install_lllarge_for_windows]]</h2>
+            </div>
+            <p class="m3-subtitle" id="install-description" role="status"></p>
+          </div>
+          <div class="row">
+            <button class="m3-btn sm" id="btn-portable">[[ui.skip_installation]]</button>
+            <button class="m3-btn filled sm" id="btn-install-app">[[ui.install]]</button>
+          </div>
+        </div>
+        <div class="mono muted" id="install-path"></div>
+        <p class="auth-error" id="install-error" role="alert"></p>
+      </section>
+
+      <section class="page active jd-page" data-panel="jobs">
+        <div class="grid-3 jd-picker" id="jobs-list" hidden></div>
+        <div class="m3-card jd-detail" id="job-detail-panel" hidden>
+          <div class="between">
+            <div class="jd-heading">
+              <span class="jd-direction">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 15v5h16v-5"/><path id="jd-arrow" d="M12 15V4m-5 5 5-5 5 5"/>
+                  <path class="jd-check" pathLength="1" d="m4.5 12.5 5 5 10-11"/>
+                </svg>
+                <span id="jd-health" role="img" tabindex="0" hidden></span>
+              </span>
+              <div id="jd-heading-frame">
+                <div id="jd-heading-content">
+                  <h2 class="m3-card-title" id="jd-title"></h2>
+                  <p class="m3-subtitle" id="jd-meta"></p>
+                </div>
+              </div>
+            </div>
+            <div class="row jd-actions">
+              <button class="m3-btn tonal" id="jd-toggle-btn">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path id="jd-toggle-icon"/></svg>
+                <span id="jd-toggle-label">[[ui.pause]]</span>
+              </button>
+              <button class="m3-btn" id="jd-close" aria-controls="jd-close-box" aria-expanded="false" hidden>
+                <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+                [[ui.remove_from_list]]
+              </button>
+              <button class="m3-btn icon-only" id="jd-more-btn" aria-label="[[ui.task_actions]]" aria-controls="jd-more" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+              </button>
+              <div class="m3-card jd-more" id="jd-more" hidden>
+                <button class="m3-btn sm" id="jd-report">[[ui.download_report]]</button>
+                <button class="m3-btn sm" data-jump="journal">[[ui.journal]]</button>
+                <button class="m3-btn sm" id="jd-cancel">[[ui.cancel_task]]</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="confirm-box" id="jd-close-box" role="group" aria-labelledby="jd-close-text">
+            <span id="jd-close-text">[[ui.remove_task_prompt]]</span>
+            <div class="row">
+              <button class="m3-btn sm" id="jd-close-no">[[ui.keep_task]]</button>
+              <button class="m3-btn tonal sm" id="jd-close-yes">[[ui.remove_from_list]]</button>
+            </div>
+          </div>
+
+          <div class="confirm-box" id="jd-cancel-box">
+            <span>[[ui.cancel_task_prompt]]</span>
+            <div class="row">
+              <button class="m3-btn sm" id="jd-cancel-no">[[ui.keep_task]]</button>
+              <button class="m3-btn danger sm" id="jd-cancel-yes">[[ui.confirm_cancel]]</button>
+            </div>
+          </div>
+          <div id="jd-live-frame">
+            <div id="jd-live">
+
+              <div>
+                <div class="between jd-stats">
+                  <div><strong id="jd-percent"></strong><span id="jd-prog-left" class="muted"></span></div>
+                  <span id="jd-prog-right" class="muted"></span>
+                </div>
+                <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="[[ui.files_copied]]">
+                  <div class="m3-progress-bar" id="jd-prog-fill" style="width:0%"></div>
+                </div>
+                <div id="jd-eta" class="muted" title="[[ui.eta_hint]]">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                  <span id="jd-eta-text">[[ui.estimating_time_remaining]]</span>
+                </div>
+                <div class="jd-activity muted" id="jd-activity-text" hidden></div>
+                <div id="jd-transfers" aria-label="[[ui.active_transfers]]" hidden></div>
+              </div>
+
+              <div class="m3-banner err" id="jd-auth-banner" hidden>
+                <span>[[ui.sign_in_to_icloud_to_continue]]</span>
+                <button class="m3-btn filled sm" data-jump="account">[[ui.sign_in]]</button>
+              </div>
+              <div class="m3-banner calm" id="jd-audit" hidden>
+                <span id="jd-audit-text" role="status"></span>
+                <button class="m3-btn sm" id="jd-recheck">[[ui.verify_again]]</button>
+                <button class="m3-btn tonal sm" id="jd-duplicates">[[ui.view_duplicates]]</button>
+              </div>
+              <div class="m3-banner err" id="jd-errors" hidden>
+                <span id="jd-failed-count" role="status"></span>
+                <button class="m3-btn sm" id="jd-show-errors">[[ui.show_errors]]</button>
+              </div>
+            </div>
+          </div>
+
+          <details class="jd-files" id="jd-files">
+            <summary>
+              <svg viewBox="0 0 24 24" class="muted" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></svg>
+              [[ui.file_queue]]
+              <svg viewBox="0 0 24 24" class="jd-chevron muted" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </summary>
+            <div class="m3-tabs" id="jd-subtabs">
+              <button class="active" data-sub="queue" aria-pressed="true">[[ui.queue]]</button>
+              <button data-sub="skips">[[ui.duplicates]]</button>
+              <button data-sub="quarantine">[[ui.errors]]</button>
+              <button data-sub="report">[[ui.report]]</button>
+            </div>
+            <div class="between">
+              <input type="text" id="jd-search" aria-label="[[ui.search_by_file_name]]" placeholder="[[ui.search_by_file_name]]">
+              <div class="row" id="jd-sub-actions">
+                <button class="m3-btn tonal sm" data-jump="journal">[[ui.journal]]</button>
+                <button class="m3-btn filled sm" id="btn-retry-all-q">[[ui.retry_all]]</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr id="jd-thead"></tr></thead>
+                <tbody id="jd-tbody"></tbody>
+              </table>
+            </div>
+            <div class="row" id="jd-pages"></div>
+          </details>
+        </div>
+        <div class="m3-card-tonal jd-empty" id="jobs-empty" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18H6a5 5 0 0 1-.5-10 7 7 0 0 1 13.2 1.5A4.3 4.3 0 0 1 18 18h-1M12 21V11m-4 4 4-4 4 4"/></svg>
+          <h2 class="m3-card-title">[[ui.no_tasks_yet]]</h2>
+          <button class="m3-btn filled" data-jump="new">[[ui.choose_files]]</button>
+        </div>
+      </section>

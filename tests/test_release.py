@@ -16,6 +16,8 @@ def test_project_version_and_changelog_agree(tmp_path: Path):
     check_version(project, __version__, f"v{project}")
     _fake_assets(tmp_path, project)
     notes = release_notes(project, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), tmp_path)
+    assert notes.startswith("### English") and "### Русский" in notes
+    assert "Download and run" in notes
     assert "[Unreleased]" not in notes and f"lllarge-v{project}-windows-x64.exe" in notes
 
 

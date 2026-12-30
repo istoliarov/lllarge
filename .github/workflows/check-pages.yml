@@ -31,7 +31,7 @@ jobs:
             return $response.Content
           }
           [xml]$map = Read-PublicPage ($base + 'sitemap.xml')
-          foreach ($path in @('', 'guide/en/', 'guide/ru/')) {
+          foreach ($path in @('', 'ru/', 'guide/en/', 'guide/ru/')) {
             $url = $base + $path
             if ($map.urlset.url.loc -cnotcontains $url) { throw "Missing from sitemap: $url" }
             $html = Read-PublicPage $url
@@ -39,9 +39,10 @@ jobs:
                 !$html.Contains('<meta name="description"') -or
                 $html -match '<meta[^>]+(noindex|name="robots"[^>]+none)' -or
                 $html -notmatch '<h1\b') { throw "Invalid metadata: $url" }
-            if (!$path) { continue }
+            $prefix = if ($path.StartsWith('guide/')) { 'guide/' } else { '' }
             foreach ($lang in @('en', 'ru')) {
-              $alternate = 'hreflang="{0}" href="{1}guide/{0}/"' -f $lang, $base
+              $suffix = if (!$prefix -and $lang -eq 'en') { '' } else { "$lang/" }
+              $alternate = 'hreflang="{0}" href="{1}{2}{3}"' -f $lang, $base, $prefix, $suffix
               if (!$html.Contains($alternate)) { throw "Missing $lang alternate: $url" }
             }
           }

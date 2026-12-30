@@ -1,0 +1,26 @@
+name: "Предложить улучшение"
+description: "Расскажите, как улучшить приложение"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Не публикуйте личные фото, пути к файлам, пароли, коды подтверждения или журналы без проверки.
+        [Как сообщить об уязвимости приватно](https://github.com/istoliarov/lllarge/blob/master/SECURITY.ru.md)
+  - type: textarea
+    id: goal
+    attributes:
+      label: "Что вы хотите сделать и что сейчас мешает?"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Как должно работать улучшение?"
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: "Какие способы вы уже пробовали?"
+    validations:
+      required: false

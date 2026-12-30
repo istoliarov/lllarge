@@ -179,6 +179,7 @@
   "ui.requests": "Requests",
   "ui.average": "Average",
   "ui.wait_hint": "Combined time spent waiting before requests across all transfers",
+  "ui.index_idle": "Idle",
   "ui.wait_time": "Wait time",
   "ui.error_count": "Errors",
   "ui.http_status_hint": "HTTP status of the response itself",

@@ -1,37 +1,42 @@
-name: "Ошибка · Bug report"
-description: "Сообщить об ошибке приложения · Report an app problem"
+name: "Bug report"
+description: "Help us reproduce a problem in lllarge"
 body:
   - type: markdown
     attributes:
       value: |
-        **Не публикуйте пароли, коды входа, адреса почты, пути к файлам и личные фото.**
-        Do not post credentials, email addresses, personal paths or media. For security issues see [SECURITY.md](https://github.com/istoliarov/lllarge/blob/master/SECURITY.md).
+        Do not post personal media, paths, passwords, verification codes or unreviewed logs.
+        [Report a security issue privately](https://github.com/istoliarov/lllarge/blob/master/SECURITY.md)
   - type: input
     id: version
     attributes:
-      label: "Версия lllarge и Windows · App and Windows versions"
+      label: "lllarge and Windows versions"
     validations:
       required: true
   - type: dropdown
     id: area
     attributes:
-      label: "Раздел · Area"
+      label: "Area"
       options:
-        - "Загрузка · Upload"
-        - "Скачивание · Download"
-        - "Вход · Sign-in"
-        - "Установка и обновления · Installation and updates"
-        - "Другое · Other"
+        - "Upload"
+        - "Download"
+        - "Sign-in"
+        - "Installation and updates"
+        - "Other"
   - type: textarea
     id: steps
     attributes:
-      label: "Шаги воспроизведения · Steps to reproduce"
+      label: "Steps to reproduce"
     validations:
       required: true
   - type: textarea
-    id: output
+    id: expected
     attributes:
-      label: "Ожидаемый и фактический результат · Expected and actual behavior"
-      description: "Если есть код ошибки, укажите его. Include the error code if available."
+      label: "Expected behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behavior and any error code"
     validations:
       required: true

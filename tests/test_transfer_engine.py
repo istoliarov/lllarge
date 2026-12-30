@@ -524,6 +524,7 @@ async def test_progress_coalesced_without_losing_bytes(store, tmp_path, monkeypa
 
     clock = SimpleNamespace(monotonic=lambda: 1.0, time=lambda: 1.0)
     monkeypatch.setattr("lllarge.engine.runner.time", clock)
+    monkeypatch.setattr("lllarge.engine.attempt.time", clock)
     engine = TransferEngine(
         store=store, backend=FastUpload(), events=EventBus(observer=observe),
         settings=UserSettings(prevent_sleep=False),
