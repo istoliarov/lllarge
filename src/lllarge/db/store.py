@@ -30,7 +30,12 @@ class StateStore(JobStore, ItemStore, CatalogStore):
                 raise KeyError(f"Job not found: {job_id}")
             job = self._hydrate_job(row, reader)
             rows = reader.execute("SELECT * FROM items WHERE job_id = ? ORDER BY id", (job_id,))
-            yield from report_chunks(job, (self._row_to_item(r) for r in rows), fmt)
+            exclusions = reader.execute(
+                "SELECT path,reason,size_bytes FROM scan_exclusions "
+                "WHERE job_id=? ORDER BY reason,path",
+                (job_id,),
+            )
+            yield from report_chunks(job, (self._row_to_item(r) for r in rows), fmt, exclusions)
 
     def export_job_report(self, job_id: str, fmt: str = "json") -> str:
         """Convenience for callers that explicitly need the whole document in memory."""

@@ -70,6 +70,17 @@ Use the same path on later launches. A different path opens a separate queue. Ch
 
 ## Track, pause and resume
 
+The bar tracks the percentage of planned bytes. If you have uploaded 60 small photos and 40 large videos remain, you might have transferred just 20% of the bytes. Batches count completed files. A single file shows live progress up to 99% while waiting for confirmation.
+
+### Why the upload can be smaller than the folder
+
+1. Select **ⓘ** beside the file count or open **File queue → Report** during or after upload. The first row shows file sizes at scan time. The current folder size and space allocated on disk can differ.
+2. Expand **Excluded from upload** and select a reason to see the files. The list separates copies, iCloud matches, upload history, excluded formats, system files and Live Photo videos omitted in still-only mode. A history match alone cannot confirm that a file is still in iCloud.
+3. Compare the plan with the uploaded, pending, failed and unconfirmed totals. Both files in a Live Photo count toward the total, but the queue and verification treat them as a pair. Older tasks show only recorded data. A missing size makes the reported total a lower bound.
+4. Check iCloud before resending unconfirmed files. Wait for final verification if enabled. You can inspect new copies in the report. Save CSV or JSON before removing the task. Exports include local paths, including excluded files.
+
+### Pausing and resuming
+
 - **Tasks** shows the average speed, file count and time remaining. After the first estimate, the time changes at most once every 30 seconds. The last estimate remains visible while waiting.
 - Green means the transfer is healthy, yellow indicates a temporary issue, and red means a stopped transfer or another issue requiring attention. Hover over the indicator for details.
 - Click **Pause** and let the current operations finish. Wait for **Paused** before disconnecting a drive. Use **Resume** on the same task. An interrupted upload may restart the individual file from the beginning.

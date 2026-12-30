@@ -18,8 +18,13 @@ from lllarge.models import (
 
 
 class ItemStore(Database):
-    def add_items_bulk(self, items: list[dict[str, Any]]) -> int:
-        if not items:
+    def add_items_bulk(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        exclusions: list[tuple[str, str, str, int | None]] | None = None,
+    ) -> int:
+        if not items and not exclusions:
             return 0
         now = utc_now_iso()
         rows = (
@@ -63,6 +68,11 @@ class ItemStore(Database):
                 """,
                 rows,
             )
+            if exclusions:
+                conn.executemany(
+                    "INSERT INTO scan_exclusions(job_id,reason,path,size_bytes) VALUES (?,?,?,?)",
+                    exclusions,
+                )
         return len(items)
 
     def throttle_until(self, service: ServiceName) -> float:
@@ -417,11 +427,30 @@ class ItemStore(Database):
                 )
             return int(cur.rowcount)
 
+    def list_exclusions(
+        self, job_id: str, reason: str, search: str, limit: int, offset: int
+    ) -> dict:
+        with self._lock:
+            query = "FROM scan_exclusions WHERE job_id=? AND reason=? AND path LIKE ?"
+            params = (job_id, reason, f"%{search}%")
+            count = self._conn.execute("SELECT COUNT(*) " + query, params).fetchone()[0]
+            rows = self._conn.execute(
+                "SELECT path,size_bytes " + query + " ORDER BY path LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            )
+            return {
+                "total": count,
+                "offset": offset,
+                "limit": limit,
+                "items": [dict(row) for row in rows],
+            }
+
     def list_items(
         self,
         job_id: str,
         *,
         tab: str | None = None,
+        reason: str | None = None,
         status: ItemStatus | None = None,
         search: str | None = None,
         limit: int = 50,
@@ -437,6 +466,11 @@ class ItemStore(Database):
             where.append("status IN ('queued','in_progress','verifying','retry_wait','completed')")
         elif tab == "skips":
             where.append("status = 'skipped'")
+            if reason:
+                where.append("COALESCE(skip_reason, 'other') = ?")
+                params.append(reason)
+        elif tab == "pending":
+            where.append("status NOT IN ('completed','skipped','failed')")
         elif tab == "quarantine":
             where.append("status = 'failed'")
 

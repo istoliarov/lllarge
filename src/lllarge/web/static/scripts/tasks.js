@@ -107,6 +107,7 @@ function selectJob(id) {
   jd("jd-cancel-box").classList.remove("open");
   jdConfirmClose(false);
   jdMenu(false);
+  reportExpanded = true;
   jdSetTab("queue");
 }
 async function refreshJobs() {
@@ -139,7 +140,7 @@ async function refreshJobs() {
       const path = j.direction === "upload" ? j.source_root : j.target_root;
       return `<button class="job-card ${active ? "selected" : ""}" aria-pressed="${active}" data-jid="${escapeHtml(j.id)}">
         <span class="job-title" title="${escapeHtml(path)}">${escapeHtml(jdTitle(j))}</span>${statusChip(j.status, j.failed_items)}
-        <span class="muted">${time}</span><span class="muted">${j.completed_items} [[markup:ui.of]] ${j.total_items - j.skipped_items}</span>
+        <span class="muted">${time}</span><span class="muted">${j.breakdown?.completed.files ?? j.completed_items} [[markup:ui.of]] ${j.breakdown?.planned.files ?? (j.total_items - j.skipped_items)}</span>
       </button>`;
     }).join("");
     if (focus) Array.from(list.children).find(b => b.dataset.jid === focus)?.focus({preventScroll: true});
@@ -157,7 +158,7 @@ jd("jobs-list").addEventListener("click", event => {
 
 function jdProgress(pct, bytes, total) {
   jd("jd-percent").textContent = pct === null ? "—" : `${pct}%`;
-  jd("jd-prog-right").textContent = pct === null ? "" : `${fmtBytes(bytes)} [[js:ui.of]] ${fmtBytes(total)}`;
+  jd("jd-volume").textContent = pct === null ? "" : `${fmtBytes(bytes)} [[js:ui.of]] ${fmtBytes(total)}`;
   jd("jd-progress").hidden = pct === null;
   jd("jd-progress").setAttribute("aria-valuenow", pct || 0);
   jd("jd-prog-fill").style.width = `${pct || 0}%`;
@@ -170,7 +171,7 @@ function jdActivity(name, bytes, total) {
   node.title = total ? `${fmtBytes(bytes)} [[js:ui.of]] ${fmtBytes(total)}` : "";
   // Для одного большого файла показываем ход копирования до подтверждения результата.
   const j = jdSelected();
-  if (name && total && j.total_items - j.skipped_items === 1 && !j.completed_items) {
+  if (name && total && singleFileProgress(j)) {
     jdProgress(Math.min(99, Math.floor(100 * bytes / total)), bytes, total);
   }
 }
@@ -231,6 +232,7 @@ function jobEstimateText(j, rt, files) {
     jobEstimates.delete(j.id);
     if (j.status === "cancelled") return "[[js:ui.canceled]]";
     if (j.status === "completed") {
+      if (j.breakdown) return reportOutcome(j);
       return j.failed_items ? "[[js:ui.completed_with_errors]]" : "[[js:ui.copy_complete]]";
     }
     return "[[js:ui.eta_after_start]]";
@@ -263,7 +265,7 @@ function jobHealth(j, rt) {
   if (j.status === "completed") {
     if (j.failed_items && !j.completed_items) return ["error", "[[js:ui.all_failed]]"];
     if (j.failed_items) return ["warning", "[[js:ui.copy_failed_prefix]] " + jdFiles(j.failed_items) + "."];
-    if (j.audit?.missing || j.audit?.different || j.audit?.unresolved) {
+    if (needsReview(j.audit)) {
       return ["warning", "[[js:ui.review_audit]]"];
     }
     return j.completed_items ? ["ok", "[[js:ui.copy_complete]]"] : null;
@@ -308,7 +310,7 @@ function renderRuntime(j) {
   } else {
     jdActivity(running && !awaiting && !files.length && rt.current_file, rt.current_file_bytes || 0, rt.current_file_total);
   }
-  if (j.total_items - j.skipped_items === 1 && !j.completed_items) {
+  if (singleFileProgress(j)) {
     if (awaiting) jdProgress(99, j.transfer_bytes, j.transfer_bytes);
     else if (files.length === 1 && files[0].total_bytes) {
       const f = files[0];
@@ -342,14 +344,14 @@ function renderSelectedJob() {
   const done = j.status === "completed", cancelled = j.status === "cancelled";
   const total = Math.max(0, j.total_items - j.skipped_items);
   const remaining = Math.max(0, total - j.completed_items - j.failed_items);
-  const pct = total ? Math.min(100, Math.floor(100 * j.completed_items / total)) : null;
+  const pct = jobProgress(j);
   jd("job-detail-panel").hidden = false;
   const report = done && upload && j.audit;
-  const review = report && (report.missing || report.different || report.unresolved);
+  const review = report && needsReview(report);
   const success = done && !review && total > 0 && !j.failed_items && j.completed_items === total;
   jd("jd-audit").hidden = !report;
   if (report) {
-    jd("jd-audit").className = "m3-banner " + (review ? "warn" : "calm");
+    jd("jd-audit").className = review ? "m3-banner warn" : "row";
     const parts = ["[[js:ui.verified_by_content]] " + (report.verified || 0)];
     if (report.unknown) parts.push("[[js:ui.not_fully_verified]] " + report.unknown);
     if (report.missing) parts.push("[[js:ui.not_yet_indexed]] " + report.missing);
@@ -366,7 +368,18 @@ function renderSelectedJob() {
   jd("jd-title").title = upload ? j.source_root : j.target_root;
   jd("jd-meta").textContent = running ? copying
     : done && j.failed_items ? "[[js:ui.completed_with_errors]]" : jdStatuses[j.status]?.[1] || copying;
-  jd("jd-prog-left").textContent = !total && j.skipped_items ? "[[js:ui.duplicates_only]]" : `${j.completed_items} [[js:ui.of]] ${jdFiles(total, true)}`;
+  const planFiles = j.breakdown?.planned.files ?? total;
+  const doneFiles = j.breakdown?.completed.files ?? j.completed_items;
+  const counts = !planFiles && upload ? "[[js:ui.no_upload_needed]]" :
+    !planFiles && j.skipped_items ? "[[js:ui.duplicates_only]]" :
+    `${doneFiles.toLocaleString("[[js:locale]]")} [[js:ui.of]] ${jdFiles(planFiles, true, true)}`;
+  jd("jd-file-count").textContent = counts;
+  jd("jd-info").setAttribute("aria-label", counts + " · [[js:ui.report]]");
+  jd("jd-outcome").hidden = !done;
+  jd("jd-outcome").textContent = j.failed_items ? "[[js:ui.issues_link]]" : "[[js:ui.report]]";
+  jd("jd-eta").setAttribute("data-result", done ? (j.failed_items || review ? "warning" : "done") : "");
+  jd("jd-eta").title = done ? "" : "[[js:ui.eta_hint]]";
+  jd("jd-state-icon").setAttribute("d", done ? (j.failed_items || review ? "M12 7v6m0 3v.5" : "m8 12 3 3 5-6") : "M12 7v5l3 2");
   jdProgress(pct, j.transferred_bytes, j.transfer_bytes);
   renderRuntime(j);
 
@@ -378,19 +391,26 @@ function renderSelectedJob() {
   if (jd("jd-close").hidden) jdConfirmClose(false);
   if (done || cancelled) jd("jd-cancel-box").classList.remove("open");
   jd("jd-auth-banner").hidden = j.status !== "paused_auth";
-  jd("jd-errors").hidden = !j.failed_items;
+  jd("jd-errors").hidden = !j.failed_items || (done && !!j.breakdown);
   jd("jd-failed-count").textContent = `[[js:ui.copy_failed_prefix]] ${jdFiles(j.failed_items)}`;
   jd("btn-retry-all-q").hidden = !j.failed_items || cancelled || j.status === "paused_auth";
   jd("btn-retry-all-q").textContent = `[[js:ui.retry_count_prefix]]${j.failed_items})`;
   if (jd("jd-files").open) renderJobItems();
 }
 
-function jdSetTab(tab) {
+function jdSetTab(tab, filter = "") {
   ++itemRequest;
   state.subtab = tab;
+  state.reportFilter = filter;
+  jd("jd-filter").hidden = !filter;
+  jd("jd-filter-name").textContent = reportLabels[filter] || "";
+  jd("jd-summary").hidden = true;
+  jd("jd-items").hidden = false;
+  jd("jd-tools").hidden = tab === "report";
+  jd("jd-info").setAttribute("aria-expanded", tab === "report" && jd("jd-files").open);
   state.itemOffset = 0;
   document.querySelectorAll("#jd-subtabs button").forEach(button => {
-    const active = button.dataset.sub === tab;
+    const active = button.dataset.sub === (tab === "exclusions" ? "report" : tab);
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", active);
   });
@@ -399,13 +419,14 @@ function jdSetTab(tab) {
   jd("jd-sub-actions").hidden = tab !== "quarantine";
   for (const id of ["jd-thead", "jd-tbody", "jd-pages"]) jd(id).replaceChildren();
 }
-function jdOpenTab(tab) {
-  jdSetTab(tab);
+function jdOpenTab(tab, filter = "") {
+  jdSetTab(tab, filter);
   if (jd("jd-files").open) renderJobItems();
   else jd("jd-files").open = true;
   document.querySelector("#jd-subtabs .active").focus();
 }
 jd("jd-files").addEventListener("toggle", () => {
+  jd("jd-info").setAttribute("aria-expanded", state.subtab === "report" && jd("jd-files").open);
   if (jd("jd-files").open) renderJobItems();
   else ++itemRequest;
 });
@@ -423,6 +444,11 @@ async function renderJobItems() {
   const thead = jd("jd-thead"), tbody = jd("jd-tbody");
   const base = `/api/jobs/${encodeURIComponent(jid)}`;
   if (state.subtab === "report") {
+    const job = jdSelected();
+    if (job?.breakdown) {
+      renderUploadReport(job, base);
+      return;
+    }
     thead.innerHTML = "<th>[[markup:ui.file_and_error_report]]</th><th>[[markup:ui.download]]</th>";
     tbody.innerHTML = ["csv", "json"].map(format => `<tr>
       <td>${format === "csv" ? "[[markup:ui.spreadsheet]]" : "[[markup:ui.data]]"}</td>
@@ -434,7 +460,10 @@ async function renderJobItems() {
   const search = encodeURIComponent(jd("jd-search").value.trim());
   let data;
   try {
-    data = await api(`${base}/items?tab=${state.subtab}&search=${search}&limit=50&offset=${state.itemOffset}`);
+    const filter = state.reportFilter;
+    const endpoint = scanReasons.includes(filter) ? "exclusions?" :
+      "items?tab=" + (filter === "pending" ? "pending" : state.subtab) + "&";
+    data = await api(`${base}/${endpoint}reason=${encodeURIComponent(filter)}&search=${search}&limit=50&offset=${state.itemOffset}`);
   } catch {
     if (request !== itemRequest) return;
     jd("jd-pages").replaceChildren();
@@ -449,10 +478,15 @@ async function renderJobItems() {
   }
   renderPages("jd-pages", data, offset => { state.itemOffset = offset; renderJobItems(); });
   const empty = label => `<tr><td colspan="4" class="muted">${search ? "[[markup:ui.no_results]]" : label}</td></tr>`;
-  if (state.subtab === "skips") {
+  if (scanReasons.includes(state.reportFilter)) {
+    thead.innerHTML = "<th>[[markup:ui.scan_paths]]</th><th>[[markup:ui.file_size]]</th>";
+    tbody.innerHTML = data.items.map(it =>
+      `<tr><td>${escapeHtml(it.path)}</td><td class="nowrap">${it.size_bytes == null ? "—" : fmtBytes(it.size_bytes)}</td></tr>`
+    ).join("") || empty("[[markup:ui.no_results]]");
+  } else if (state.subtab === "skips") {
     thead.innerHTML = "<th>[[markup:ui.skipped]]</th><th>[[markup:ui.reason]]</th><th>[[markup:ui.original]]</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td>${escapeHtml(it.primary_path)}</td>
+      <td>${[it.primary_path,it.companion_path].filter(Boolean).map(escapeHtml).join("<br>")}</td>
       <td>${jdSkipReasons[it.skip_reason] || "[[markup:ui.duplicate]]"}</td>
       <td class="muted">${escapeHtml(it.duplicate_of_path || "—")}</td>
     </tr>`).join("") || empty("[[markup:ui.no_duplicates]]");

@@ -63,7 +63,7 @@ const context = vm.createContext({
 });
 const path = require("node:path");
 const component = name => fs.readFileSync(path.join(path.dirname(process.argv[2]), name + ".js"), "utf8");
-for (const name of ["format", "tasks", "selection"]) vm.runInContext(component(name), context);
+for (const name of ["format", "tasks", "report", "selection"]) vm.runInContext(component(name), context);
 
 function testPageEntrance() {
   const calls = [];
@@ -211,10 +211,70 @@ async function testStableEstimate() {
   await context.refreshJobs();
 }
 
+async function testUploadReport() {
+  const totals = (files, gb) => ({files, bytes:Math.round(gb * 1024 ** 3), unknown_sizes:0});
+  const b = {
+    scan_recorded:true, source:totals(9100,72.74), excluded:totals(213,2.35),
+    reasons:{in_batch_duplicate:totals(201,2.24), excluded_format:totals(12,.11)},
+    planned:totals(8887,70.39), completed:totals(5119,28.28), pending:totals(3768,42.11),
+    failed:totals(0,0), unconfirmed:totals(0,0),
+  };
+  const job = {...upload, id:"job3", total_items:9088, skipped_items:201, completed_items:5119,
+    breakdown:b, transfer_bytes:b.planned.bytes, transferred_bytes:b.completed.bytes, runtime:{}};
+  jobs = [job];
+  await context.refreshJobs();
+  assert.equal(element("jd-percent").textContent, "40%");
+  assert.equal(element("jd-volume").textContent, "28,28 ГБ из 70,39 ГБ");
+  element("jd-info").click();
+  await context.renderJobItems();
+  assert.equal(element("jd-summary").hidden, false);
+  assert.equal(element("jd-report-title").textContent, "Загружено 40% объёма и 57% файлов");
+  assert.match(element("jd-explanation").textContent, /11,4 МБ.*5,7 МБ/);
+  assert.match(element("jd-ledger-rows").innerHTML, /42,11 ГБ/);
+  assert.match(element("jd-csv").href, /job3\/report\?format=csv/);
+  assert.match(element("jd-json").href, /job3\/report\?format=json/);
+  const hit = filter => element("jd-ledger-rows").click({target:{closest:()=>({dataset:{filter}})}});
+  hit("expand");
+  assert.doesNotMatch(element("jd-ledger-rows").innerHTML, /excluded_format/);
+  hit("expand");
+  assert.match(element("jd-ledger-rows").innerHTML, /excluded_format/);
+  job.status="completed";
+  job.transferred_bytes=job.transfer_bytes;
+  job.completed_items=8887;
+  b.completed=b.planned;
+  b.pending=totals(0,0);
+  context.renderSelectedJob();
+  assert.equal(element("jd-percent").textContent,"100%");
+  assert.match(element("jd-eta-text").textContent,/План выполнен.*2,35 ГБ/);
+  assert.match(element("jd-explanation").textContent,/2,24 ГБ.*0,11 ГБ/);
+  job.audit={different:1};
+  context.renderSelectedJob();
+  assert.match(element("jd-eta-text").textContent,/сверки/);
+  job.failed_items=1;
+  job.completed_items--;
+  b.completed=totals(8886,70.07);
+  job.transferred_bytes=b.completed.bytes;
+  b.unconfirmed=totals(1,.32);
+  b.scan_recorded=false;
+  context.renderSelectedJob();
+  assert.equal(element("jd-percent").textContent,"99%");
+  assert.match(element("jd-eta-text").textContent,/Нет подтверждения.*0,32 ГБ/);
+  assert.match(element("jd-scan-note").textContent,/нет данных/);
+  assert.doesNotMatch(element("jd-ledger-rows").innerHTML,/при запуске/);
+  assert.equal(context.reportSize({unknown_sizes:1,bytes:0}),"—");
+  assert.equal(context.jobProgress({...job,transfer_bytes:0}),99);
+  assert.equal(context.jobProgress({...job,skipped_items:job.total_items}),null);
+  element("jd-info").click();
+  assert.equal(element("jd-files").open,false);
+  jobs=[];
+  await context.refreshJobs();
+}
+
 async function test() {
   testPageEntrance();
   testJobLayout();
   await testStableEstimate();
+  await testUploadReport();
   assert.equal(context.formatTimeLeft(0.2), "менее одной минуты");
   assert.equal(context.formatTimeLeft(59.99), "менее одной минуты");
   assert.equal(context.formatTimeLeft(60), "примерно 1 минута");
@@ -260,7 +320,7 @@ async function test() {
   assert.equal(element("jobs-list").hidden, true);
   assert.equal(element("jd-title").textContent, "Лето → iCloud");
   assert.equal(element("jd-percent").textContent, "60%");
-  assert.equal(element("jd-prog-left").textContent, "144 из 240 файлов");
+  assert.equal(element("jd-file-count").textContent, "144 из 240 файлов");
   context.updateRuntime({job_id:upload.id, runtime:{
     transfer_limit:2, auto_concurrency:true, auto_hold_sec:881
   }});

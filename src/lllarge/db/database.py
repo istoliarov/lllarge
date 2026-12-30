@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     updated_at      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS scan_exclusions (
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    path TEXT NOT NULL,
+    size_bytes INTEGER,
+    PRIMARY KEY (job_id, reason, path)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS upload_baseline (
     job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     remote_id TEXT NOT NULL,

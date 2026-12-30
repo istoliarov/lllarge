@@ -48,6 +48,7 @@ try {
     }
     $headers = @{"X-LLLarge-Token" = $Matches[1]}
     if ($page.Content.Contains('<!-- include ') -or !$page.Content.Contains('id="job-detail-panel"') -or
+        !$page.Content.Contains('function renderUploadReport(') -or !$page.Content.Contains('id="jd-summary"') -or
         !$page.Content.Contains('function refreshJobs(') -or !$page.Content.Contains('.jd-transfer')) {
         throw "Packaged UI fragments were not assembled"
     }

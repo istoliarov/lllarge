@@ -11,9 +11,11 @@ from lllarge.db.database import Database, utc_now_iso
 from lllarge.i18n import tr
 from lllarge.models import (
     Direction,
+    FileTotals,
     JobRecord,
     JobStatus,
     ServiceName,
+    UploadBreakdown,
 )
 
 
@@ -83,35 +85,63 @@ class JobStore(Database):
             )
 
     def _hydrate_job(self, row: sqlite3.Row, conn: sqlite3.Connection) -> JobRecord:
-        stats = conn.execute(
+        # Aggregate once per state, never materialize the queue to refresh a card.
+        groups = conn.execute(
             """
-            SELECT
-                COUNT(*) AS total_items,
-                SUM(
-                    CASE WHEN status IN ('queued','in_progress','verifying','retry_wait')
-                    THEN 1 ELSE 0 END
-                ) AS queued_items,
-                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_items,
-                SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped_items,
-                SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_items,
-                COALESCE(SUM(total_size_bytes), 0) AS total_bytes,
-                COALESCE(
-                    SUM(CASE WHEN status != 'skipped' THEN total_size_bytes ELSE 0 END), 0
-                ) AS transfer_bytes,
-                COALESCE(
-                    SUM(CASE WHEN status = 'completed' THEN total_size_bytes ELSE 0 END), 0
-                ) AS transferred_bytes,
-                -- A registered original needs confirmation only. A Live Photo
-                -- still can also have a video that has yet to be sent.
-                SUM(CASE WHEN status IN ('queued','in_progress','verifying','retry_wait')
-                    AND (pending_asset_id IS NULL
-                         OR (item_kind = 'live_photo_pair' AND remote_asset_id IS NULL))
-                    THEN total_size_bytes ELSE 0 END) AS queued_bytes
-            FROM items
-            WHERE job_id = ?
-            """,
+            SELECT status, skip_reason,
+                   (status='failed' AND (upload_uncertain=1 OR
+                       COALESCE(last_error_code='UploadUnconfirmed',0))) AS uncertain,
+                   COUNT(*) AS items, SUM(1 + (companion_path IS NOT NULL)) AS files,
+                   SUM(total_size_bytes) AS size,
+                   SUM(CASE WHEN pending_asset_id IS NULL OR
+                         (item_kind='live_photo_pair' AND remote_asset_id IS NULL)
+                       THEN total_size_bytes ELSE 0 END) AS remaining
+            FROM items WHERE job_id=? GROUP BY status, skip_reason, uncertain
+        """,
             (row["id"],),
-        ).fetchone()
+        )
+        summary = None
+        if row["direction"] == "upload":
+            summary = UploadBreakdown(
+                scan_recorded=bool(json.loads(row["config_json"]).get("scan_recorded"))
+            )
+        counts: dict[str, int] = {}
+        total_bytes = skipped_bytes = completed_bytes = queued_bytes = 0
+        for group in groups:
+            status, size = group["status"], group["size"]
+            counts[status] = counts.get(status, 0) + group["items"]
+            total_bytes += size
+            if status == "completed":
+                completed_bytes += size
+            elif status == "skipped":
+                skipped_bytes += size
+            elif status in ("queued", "in_progress", "verifying", "retry_wait"):
+                # Pending registrations need confirmation, not another transfer.
+                queued_bytes += group["remaining"]
+            if summary is None:
+                continue
+            amount = FileTotals(files=group["files"], bytes=size)
+            if status == "skipped":
+                summary.exclude(group["skip_reason"] or "other", amount)
+                continue
+            summary.source.add(amount)
+            summary.planned.add(amount)
+            if status == "completed":
+                summary.completed.add(amount)
+            elif status == "failed":
+                target = summary.unconfirmed if group["uncertain"] else summary.failed
+                target.add(amount)
+            else:
+                summary.pending.add(amount)
+        if summary and summary.scan_recorded:
+            for reason, files, size, unknown in conn.execute(
+                """
+                SELECT reason, COUNT(*), COALESCE(SUM(size_bytes),0), COUNT(*)-COUNT(size_bytes)
+                FROM scan_exclusions WHERE job_id=? GROUP BY reason
+            """,
+                (row["id"],),
+            ):
+                summary.exclude(reason, FileTotals(files=files, bytes=size, unknown_sizes=unknown))
         return JobRecord(
             id=row["id"],
             direction=row["direction"],
@@ -123,15 +153,18 @@ class JobStore(Database):
             audit=json.loads(row["audit"]) if row["audit"] else None,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
-            total_items=int(stats["total_items"] or 0),
-            queued_items=int(stats["queued_items"] or 0),
-            completed_items=int(stats["completed_items"] or 0),
-            skipped_items=int(stats["skipped_items"] or 0),
-            failed_items=int(stats["failed_items"] or 0),
-            total_bytes=int(stats["total_bytes"] or 0),
-            transfer_bytes=int(stats["transfer_bytes"] or 0),
-            transferred_bytes=int(stats["transferred_bytes"] or 0),
-            queued_bytes=int(stats["queued_bytes"] or 0),
+            total_items=sum(counts.values()),
+            queued_items=sum(
+                counts.get(s, 0) for s in ("queued", "in_progress", "verifying", "retry_wait")
+            ),
+            completed_items=counts.get("completed", 0),
+            skipped_items=counts.get("skipped", 0),
+            failed_items=counts.get("failed", 0),
+            total_bytes=total_bytes,
+            transfer_bytes=total_bytes - skipped_bytes,
+            transferred_bytes=completed_bytes,
+            queued_bytes=queued_bytes,
+            breakdown=summary,
         )
 
     def get_job(self, job_id: str) -> JobRecord | None:
@@ -153,6 +186,7 @@ class JobStore(Database):
             )
             if changed.rowcount:
                 conn.execute("DELETE FROM upload_baseline WHERE job_id=?", (job_id,))
+                conn.execute("DELETE FROM scan_exclusions WHERE job_id=?", (job_id,))
             if not changed.rowcount:
                 if not conn.execute(
                     "SELECT 1 FROM jobs WHERE id = ? AND closed_at IS NULL", (job_id,)

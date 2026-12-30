@@ -119,7 +119,8 @@ def build_router(ctx: AppContext, cloud: CloudCatalog, job_actions: Counter[str]
     )
     async def list_job_items(
         job_id: str,
-        tab: str | None = Query(default=None, pattern="^(queue|skips|quarantine)$"),
+        tab: str | None = Query(default=None, pattern="^(queue|pending|skips|quarantine)$"),
+        reason: str | None = None,
         search: str | None = None,
         limit: int = Query(default=50, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
@@ -129,6 +130,7 @@ def build_router(ctx: AppContext, cloud: CloudCatalog, job_actions: Counter[str]
         page = ctx.store.list_items(
             job_id,
             tab=tab,
+            reason=reason,
             search=search,
             limit=limit,
             offset=offset,
@@ -137,6 +139,18 @@ def build_router(ctx: AppContext, cloud: CloudCatalog, job_actions: Counter[str]
             if item.last_error_user_message:
                 item.last_error_user_message = localized_error(item.last_error_user_message)
         return page
+
+    @router.get("/api/jobs/{job_id}/exclusions")
+    def list_exclusions(
+        job_id: str,
+        reason: str = Query(pattern="^(system_file|excluded_format|still_only)$"),
+        search: str = "",
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict:
+        if ctx.store.get_job(job_id) is None:
+            raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
+        return ctx.store.list_exclusions(job_id, reason, search, limit, offset)
 
     @router.get("/api/jobs/{job_id}/report")
     def export_report(

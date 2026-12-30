@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -49,62 +49,70 @@ class _CandidateUnit:
     companion_sha256: str | None = None
 
 
-def _iter_source_files(
-    sources: list[Path],
-    *,
-    allowed_extensions: set[str],
-    ignore_system_files: bool,
-) -> list[Path]:
-    """Deterministically collect eligible files from folder(s) or individual file paths."""
+@dataclass(slots=True)
+class UploadSelection:
+    files: list[Path] = field(default_factory=list)
+    exclusions: dict[Path, tuple[str, int | None]] = field(default_factory=dict)
+
+    def exclude(self, path: Path, reason: str) -> None:
+        # Never open filtered files. A missing size doesn't make them eligible
+        # for transfer and must not silently turn into a zero-byte file.
+        try:
+            size = to_os_path(path).stat().st_size
+        except OSError:
+            size = None
+        self.exclusions[path] = (reason, size)
+
+
+def _scan_selection(sources: list[Path], settings: UserSettings) -> UploadSelection:
+    selection = UploadSelection()
+    allowed = {ext.lower() for ext in settings.allowed_extensions}
+    accepted: set[Path] = set()
+
+    def visit(path: Path) -> None:
+        if settings.ignore_system_files and is_system_junk(path):
+            selection.exclude(path.absolute(), "system_file")
+        elif allowed and path.suffix.lower() not in allowed:
+            selection.exclude(path.absolute(), "excluded_format")
+        else:
+            # Overlapping selections must not enqueue or account for a file twice.
+            resolved = path.resolve()
+            if resolved not in accepted:
+                accepted.add(resolved)
+                selection.files.append(resolved)
 
     def raise_scan_error(exc: OSError) -> None:
         raise exc
 
-    collected: list[Path] = []
     for src in sources:
         os_src = to_os_path(src)
         if not os_src.exists():
             raise FileNotFoundError(str(src))
         if os_src.is_file():
-            if ignore_system_files and is_system_junk(src):
-                continue
-            if allowed_extensions and src.suffix.lower() not in allowed_extensions:
-                continue
-            collected.append(src.resolve())
+            visit(src)
         elif os_src.is_dir():
             for dirpath, dirnames, filenames in os.walk(os_src, onerror=raise_scan_error):
                 dirnames.sort(key=str.lower)
-                filenames.sort(key=str.lower)
-                for fn in filenames:
-                    fp = Path(dirpath) / fn
-                    if ignore_system_files and is_system_junk(fp):
-                        continue
-                    if allowed_extensions and fp.suffix.lower() not in allowed_extensions:
-                        continue
-                    collected.append(fp.resolve())
-    # A folder and one of its children may both be selected. Pair each resolved
-    # path only once, or a repeated still can also be uploaded as a standalone file.
-    return list(dict.fromkeys(collected))
+                for name in sorted(filenames, key=str.lower):
+                    visit(Path(dirpath) / name)
+    return selection
 
 
 def collect_upload_files(sources: list[Path], settings: UserSettings) -> list[Path]:
-    return _iter_source_files(
-        sources,
-        allowed_extensions={ext.lower() for ext in settings.allowed_extensions},
-        ignore_system_files=settings.ignore_system_files,
-    )
+    return _scan_selection(sources, settings).files
 
 
 def prepare_catalog(
     sources: list[Path],
     settings: UserSettings,
-) -> tuple[list[Path], UploadCatalog]:
-    files = collect_upload_files(sources, settings)
-    return files, UploadCatalog({to_os_path(path).stat().st_size for path in files})
+) -> tuple[UploadSelection, UploadCatalog]:
+    selection = _scan_selection(sources, settings)
+    return selection, UploadCatalog({to_os_path(path).stat().st_size for path in selection.files})
 
 
-def _group_live_photos(files: list[Path], live_photo_mode: str) -> list[_CandidateUnit]:
+def _group_live_photos(selection: UploadSelection, live_photo_mode: str) -> list[_CandidateUnit]:
     """Within a directory, match explicit Apple identifiers before filename stems."""
+    files = selection.files
     metadata = [extract_media_metadata(path) for path in files]
     pairs: dict[int, int] = {}
     paired_movies: set[int] = set()
@@ -153,6 +161,8 @@ def _group_live_photos(files: list[Path], live_photo_mode: str) -> list[_Candida
     units: list[_CandidateUnit] = []
     for i, path in enumerate(files):
         if i in paired_movies:
+            if live_photo_mode == "still_only":
+                selection.exclude(path, "still_only")
             continue
         video = pairs.get(i) if live_photo_mode == "pair" else None
         companion = files[video] if video is not None else None
@@ -262,7 +272,7 @@ def run_upload_dry_run(
     service: ServiceName,
     settings: UserSettings,
     quota_available_bytes: int | None = None,
-    prepared: tuple[list[Path], UploadCatalog] | None = None,
+    prepared: tuple[UploadSelection, UploadCatalog] | None = None,
     check_remote: bool = True,
     preview: bool = False,
     account_key: str | None = None,
@@ -280,8 +290,8 @@ def run_upload_dry_run(
     if on_progress:
         on_progress(1, tr("scan.folder"), 10.0, tr("scan.scanning", source_label))
 
-    raw_files, catalog = prepared or (collect_upload_files(sources, settings), None)
-    units = _group_live_photos(raw_files, settings.live_photo_mode)
+    selection, catalog = prepared or (_scan_selection(sources, settings), None)
+    units = _group_live_photos(selection, settings.live_photo_mode)
     job = store.create_job(
         direction="upload",
         service=service,
@@ -294,11 +304,11 @@ def run_upload_dry_run(
             "preview": preview,
             "check_remote": check_remote,
             "plan_stamp": catalog.stamp if catalog else None,
+            "scan_recorded": True,
         },
     )
 
-    discovered_files = len(raw_files)
-    del raw_files
+    discovered_files = len(selection.files)
     discovered_bytes = sum(u.total_size for u in units)
     max_file_bytes = max(
         (max(u.primary_size, u.companion_size) for u in units),
@@ -482,7 +492,13 @@ def run_upload_dry_run(
         on_progress(3, tr("scan.cloud"), 50.0, tr("scan.saving"))
 
     del readable
-    store.add_items_bulk(items_to_insert)
+    store.add_items_bulk(
+        items_to_insert,
+        exclusions=[
+            (job.id, reason, str(path), size)
+            for path, (reason, size) in selection.exclusions.items()
+        ],
+    )
     store.inherit_upload_checks(job.id)
     store.update_job_status(job.id, "ready")
 

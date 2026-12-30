@@ -74,6 +74,36 @@ class RemoteAsset(BaseModel):
     live_video_checksum: str | None = None
 
 
+class FileTotals(BaseModel):
+    files: int = 0
+    bytes: int = 0
+    unknown_sizes: int = 0
+
+    def add(self, other: FileTotals) -> None:
+        self.files += other.files
+        self.bytes += other.bytes
+        self.unknown_sizes += other.unknown_sizes
+
+
+class UploadBreakdown(BaseModel):
+    # Physical files, including both parts of a paired Live Photo. The engine
+    # still schedules (and audits) one item for the pair.
+    scan_recorded: bool
+    source: FileTotals = Field(default_factory=FileTotals)
+    excluded: FileTotals = Field(default_factory=FileTotals)
+    reasons: dict[str, FileTotals] = Field(default_factory=dict)
+    planned: FileTotals = Field(default_factory=FileTotals)
+    completed: FileTotals = Field(default_factory=FileTotals)
+    pending: FileTotals = Field(default_factory=FileTotals)
+    failed: FileTotals = Field(default_factory=FileTotals)
+    unconfirmed: FileTotals = Field(default_factory=FileTotals)
+
+    def exclude(self, reason: str, totals: FileTotals) -> None:
+        self.source.add(totals)
+        self.excluded.add(totals)
+        self.reasons.setdefault(reason, FileTotals()).add(totals)
+
+
 class JobRecord(BaseModel):
     id: str
     direction: Direction
@@ -94,6 +124,7 @@ class JobRecord(BaseModel):
     transferred_bytes: int = 0
     queued_bytes: int = 0
     audit: dict[str, int] | None = None
+    breakdown: UploadBreakdown | None = None
 
 
 class ItemRecord(BaseModel):

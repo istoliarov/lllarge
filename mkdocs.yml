@@ -122,3 +122,4 @@ nav:
           - ADR-0024 Согласование числа передач и интервала: adr/0024-coordinated-upload.md
           - ADR-0025 Восстановление скорости и проверка квитанций: adr/0025-recovery-cost.md
           - ADR-0026 Границы модулей и потоковые отчёты: adr/0026-module-boundaries.md
+          - ADR-0027 Объём загрузки и причины пропусков: adr/0027-upload-report.md

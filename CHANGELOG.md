@@ -2,9 +2,21 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-30
+
+- Полоса в карточке задачи показывает долю скопированного объёма. Справа остался счётчик файлов. У одной крупной передачи прогресс доходит до 99% и ждёт подтверждения.
+- Нажмите ⓘ рядом со счётчиком или откройте **Очередь файлов → Отчёт**. В процессе загрузки видны объём и число файлов на каждом этапе, после завершения — причины пропусков, ошибки и результат сверки с iCloud, если она проводилась.
+- Новые задачи учитывают исключённые форматы, служебные файлы и пропущенные видео Live Photos. Существующие задачи можно продолжить без пересоздания. Для них доступны только сохранённые данные. Названия и пути исключённых файлов могут попасть в экспорт.
 - Исправлено отображение и восстановление старых задач после входа при наличии более 50 карточек.
 - Отчёты CSV и JSON передаются частями и сохраняют состояние задачи на момент начала экспорта.
 - Исправлена английская подпись индекса в состоянии ожидания.
+
+### English
+
+- The task progress bar now tracks bytes. The file count stays visible on the right. A single file can reach 99% while awaiting confirmation.
+- Select ⓘ next to the file count or open **File queue → Report**. Check upload totals, inspect skipped files, review errors and see iCloud verification results when available.
+- New uploads record excluded formats, system files and omitted Live Photo videos. Existing tasks resume without a new scan and show only previously recorded data. Exports can contain excluded file names and paths.
+- Fixed task history and sign-in recovery beyond 50 tasks. CSV and JSON exports stream a consistent snapshot. Corrected the English label for an idle index.
 
 ## [0.16.0] - 2026-12-30
 

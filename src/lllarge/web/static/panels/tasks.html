@@ -76,15 +76,19 @@
 
               <div>
                 <div class="between jd-stats">
-                  <div><strong id="jd-percent"></strong><span id="jd-prog-left" class="muted"></span></div>
-                  <span id="jd-prog-right" class="muted"></span>
+                  <div><strong id="jd-percent"></strong><span id="jd-volume" class="muted"></span></div>
+                  <button id="jd-info" aria-controls="jd-files" aria-expanded="false" title="[[ui.report]]">
+                    <span id="jd-file-count" class="muted"></span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>
+                  </button>
                 </div>
-                <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="[[ui.files_copied]]">
+                <div class="m3-progress" id="jd-progress" role="progressbar" aria-label="[[ui.volume_progress]]">
                   <div class="m3-progress-bar" id="jd-prog-fill" style="width:0%"></div>
                 </div>
                 <div id="jd-eta" class="muted" title="[[ui.eta_hint]]">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path id="jd-state-icon" d="M12 7v5l3 2"/></svg>
                   <span id="jd-eta-text">[[ui.estimating_time_remaining]]</span>
+                  <button class="jd-text-btn" id="jd-outcome" hidden>[[ui.report]]</button>
                 </div>
                 <div class="jd-activity muted" id="jd-activity-text" hidden></div>
                 <div id="jd-transfers" aria-label="[[ui.active_transfers]]" hidden></div>
@@ -94,14 +98,9 @@
                 <span>[[ui.sign_in_to_icloud_to_continue]]</span>
                 <button class="m3-btn filled sm" data-jump="account">[[ui.sign_in]]</button>
               </div>
-              <div class="m3-banner calm" id="jd-audit" hidden>
-                <span id="jd-audit-text" role="status"></span>
-                <button class="m3-btn sm" id="jd-recheck">[[ui.verify_again]]</button>
-                <button class="m3-btn tonal sm" id="jd-duplicates">[[ui.view_duplicates]]</button>
-              </div>
-              <div class="m3-banner err" id="jd-errors" hidden>
+              <div class="row jd-issue" id="jd-errors" hidden>
                 <span id="jd-failed-count" role="status"></span>
-                <button class="m3-btn sm" id="jd-show-errors">[[ui.show_errors]]</button>
+                <button class="jd-text-btn" id="jd-show-errors">[[ui.show_errors]]</button>
               </div>
             </div>
           </div>
@@ -118,14 +117,41 @@
               <button data-sub="quarantine">[[ui.errors]]</button>
               <button data-sub="report">[[ui.report]]</button>
             </div>
-            <div class="between">
+            <div id="jd-summary" hidden>
+              <h3 id="jd-report-title"></h3>
+              <p class="muted" id="jd-explanation"></p>
+              <div class="table-wrap">
+                <table class="jd-ledger">
+                  <thead><tr><th>[[ui.task_breakdown]]</th><th>[[ui.files]]</th><th>[[ui.size]]</th></tr></thead>
+                  <tbody id="jd-ledger-rows"></tbody>
+                </table>
+              </div>
+              <p id="jd-scan-note" class="muted" hidden></p>
+              <div class="row" id="jd-audit" hidden>
+                <span id="jd-audit-text"></span>
+                <button class="m3-btn sm" id="jd-recheck">[[ui.verify_again]]</button>
+                <button class="m3-btn tonal sm" id="jd-duplicates">[[ui.view_duplicates]]</button>
+              </div>
+              <div class="between jd-export">
+                <span id="jd-audit-phase" class="muted"></span>
+                <div class="row">
+                  <a class="m3-btn tonal sm" id="jd-csv">[[ui.download]] CSV</a>
+                  <a class="m3-btn tonal sm" id="jd-json">[[ui.download]] JSON</a>
+                </div>
+              </div>
+            </div>
+            <div class="between" id="jd-filter" hidden>
+              <span id="jd-filter-name"></span>
+              <button class="jd-text-btn" id="jd-back-report">[[ui.back_report]]</button>
+            </div>
+            <div class="between" id="jd-tools">
               <input type="text" id="jd-search" aria-label="[[ui.search_by_file_name]]" placeholder="[[ui.search_by_file_name]]">
               <div class="row" id="jd-sub-actions">
                 <button class="m3-btn tonal sm" data-jump="journal">[[ui.journal]]</button>
                 <button class="m3-btn filled sm" id="btn-retry-all-q">[[ui.retry_all]]</button>
               </div>
             </div>
-            <div class="table-wrap">
+            <div class="table-wrap" id="jd-items">
               <table>
                 <thead><tr id="jd-thead"></tr></thead>
                 <tbody id="jd-tbody"></tbody>

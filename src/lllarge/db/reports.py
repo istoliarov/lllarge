@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+import sqlite3
 from collections.abc import Iterator
+from pathlib import Path
 
 from lllarge.models import ItemRecord, JobRecord
 
@@ -23,10 +26,14 @@ COLUMNS = (
     "retry_count",
     "error_user_message",
     "error_detail",
+    "audit_status",
+    "upload_uncertain",
 )
 
 
-def report_chunks(job: JobRecord, items: Iterator[ItemRecord], fmt: str) -> Iterator[str]:
+def report_chunks(
+    job: JobRecord, items: Iterator[ItemRecord], fmt: str, exclusions: Iterator[sqlite3.Row]
+) -> Iterator[str]:
     buffer = io.StringIO()
     if fmt == "csv":
         writer = csv.writer(buffer)
@@ -54,12 +61,37 @@ def report_chunks(job: JobRecord, items: Iterator[ItemRecord], fmt: str) -> Iter
                     it.retry_count,
                     it.last_error_user_message or "",
                     it.last_error_message or "",
+                    it.audit_status or "",
+                    it.upload_uncertain,
                 ]
             )
         else:
             if index:
                 buffer.write(",")
             buffer.write(it.model_dump_json())
+        if buffer.tell() >= 64 * 1024:
+            yield buffer.getvalue()
+            buffer.seek(0)
+            buffer.truncate()
+    if fmt != "csv" and job.breakdown and job.breakdown.scan_recorded:
+        buffer.write('],"excluded_files":[')
+    excluded_csv = csv.DictWriter(buffer, fieldnames=COLUMNS)
+    for index, row in enumerate(exclusions):
+        if fmt == "csv":
+            excluded_csv.writerow(
+                {
+                    "item_kind": "excluded",
+                    "filename": Path(row["path"]).name,
+                    "primary_path": row["path"],
+                    "total_size_bytes": row["size_bytes"],
+                    "status": "skipped",
+                    "skip_reason": row["reason"],
+                }
+            )
+        else:
+            if index:
+                buffer.write(",")
+            buffer.write(json.dumps(dict(row), ensure_ascii=False))
         if buffer.tell() >= 64 * 1024:
             yield buffer.getvalue()
             buffer.seek(0)

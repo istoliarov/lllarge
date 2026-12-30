@@ -19,11 +19,11 @@ function jdPlural(n) {
   const form = jdPlurals.select(n);
   return form === "other" ? "many" : form;
 }
-function jdFiles(n, genitive = false) {
+function jdFiles(n, genitive = false, grouped = false) {
   const plural = jdPlural(n);
   const word = genitive ? (plural === "one" ? "[[js:ui.file_gen_one]]" : "[[js:ui.file_many]]")
     : {one: "[[js:ui.file_one]]", few: "[[js:ui.file_few]]", many: "[[js:ui.file_many]]"}[plural];
-  return `${n} ${word}`;
+  return `${grouped ? n.toLocaleString("[[js:locale]]") : n} ${word}`;
 }
 
 function formatTimeLeft(seconds) {
