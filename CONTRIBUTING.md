@@ -27,6 +27,8 @@ uv run --no-sync python scripts/check_dependencies.py --offline
 
 GitHub Pages публикует [руководства](https://istoliarov.github.io/lllarge/) из каталога `docs/` в `master` через Jekyll. Главная страница и оба перевода используют те же исходники, что и Zensical. При изменении адресов проверьте ссылки в README, `docs/sitemap.xml` и языковые ссылки в `docs/_layouts/default.html`. Технические разделы и прототип исключены из публичного сайта в `docs/_config.yml`.
 
+Для повторной проверки опубликованных страниц откройте в GitHub Actions **Check public guides → Run workflow** и выберите `master`. Проверка читает сайт без авторизации и сверяет доступность страниц, адреса в карте сайта и ссылки между переводами.
+
 В Windows выполните `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1`. Скрипт проверяет EXE на изолированных данных. Каталоги сборки и служебные файлы не входят в коммит.
 
 В описании PR укажите проблему, поведение до и после изменений и выполненные проверки. Используйте Conventional Commits. Подробные правила приведены в [AGENTS.md](AGENTS.md). Изменения распространяются по [лицензии проекта](LICENSE).

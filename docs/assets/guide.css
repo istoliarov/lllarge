@@ -62,6 +62,8 @@ a[id] { scroll-margin-top: .8rem; }
   .brand { gap: .35rem; font-size: 1.1rem; }
   .brand img { width: 28px; height: 28px; }
   .download { padding: .55rem .7rem; }
+  .overview h1 + p { font-size: 1rem; }
+  .overview p a { display: inline-block; }
   th, td { padding: .7rem .32rem; font-size: .89rem; }
   .guide th:first-child { width: 32%; }
 }

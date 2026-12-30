@@ -58,7 +58,7 @@ Use the same path on later launches. A different path opens a separate queue. Ch
 1. Click **New task → To computer** and choose **Refresh**.
 2. Select individual items. To download all matching results, clear the selection and review the filters.
 3. Click **Choose folder** and select the destination. An empty folder works well for a first test.
-4. Click **Download** or **Download all…**. For all results, check the count and confirm. Files in progress use the `*.lllarge.part` suffix in your destination until the size check passes. Leave partial files in place so downloads can resume where supported.
+4. Click **Download** to save the selected files. Files in progress use the `*.lllarge.part` suffix in your destination until the size check passes. Leave partial files in place so downloads can resume where supported.
 
 **How do I download all my iCloud photos?** Refresh the library, clear the filters and deselect individual files. Click **Download all…** and check the item count before confirming. If a filter is active, the app downloads only the matching results.
 
