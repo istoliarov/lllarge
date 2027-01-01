@@ -402,29 +402,22 @@ class ItemStore(Database):
                     (now, job_id, item_ids[0]),
                 )
                 return int(cur.rowcount)
+            # A manual retry is due now, ahead of untouched files. Receipts and
+            # uncertainty survive, and the scheduler still enforces service cooldowns.
+            selected = ""
             if item_ids:
                 placeholders = ",".join("?" for _ in item_ids)
-                cur = conn.execute(
-                    f"""
-                    UPDATE items
-                    SET status = 'queued', retry_count = 0, next_retry_at = NULL,
-                        last_error_code = NULL, last_error_user_message = NULL,
-                        last_error_message = NULL, updated_at = ?
-                    WHERE job_id = ? AND status = 'failed' AND id IN ({placeholders})
-                    """,
-                    [now, job_id, *item_ids],
-                )
-            else:
-                cur = conn.execute(
-                    """
-                    UPDATE items
-                    SET status = 'queued', retry_count = 0, next_retry_at = NULL,
-                        last_error_code = NULL, last_error_user_message = NULL,
-                        last_error_message = NULL, updated_at = ?
-                    WHERE job_id = ? AND status = 'failed'
-                    """,
-                    (now, job_id),
-                )
+                selected = f" AND id IN ({placeholders})"
+            cur = conn.execute(
+                f"""
+                UPDATE items
+                SET status = 'retry_wait', retry_count = 0, next_retry_at = NULL,
+                    last_error_code = NULL, last_error_user_message = NULL,
+                    last_error_message = NULL, updated_at = ?
+                WHERE job_id = ? AND status = 'failed'{selected}
+                """,
+                [now, job_id, *(item_ids or [])],
+            )
             return int(cur.rowcount)
 
     def list_exclusions(

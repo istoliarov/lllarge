@@ -152,7 +152,7 @@ def create_app(
         on_throttle=engine.defer_requests,
     )
 
-    audit = UploadAudit(cloud, engine.set_review_deadline)
+    audit = UploadAudit(cloud, engine.set_review_deadline, engine.preflight_changed)
     engine.audit = audit.run
     cloud.busy = engine.has_running_jobs
     catalog_request = False

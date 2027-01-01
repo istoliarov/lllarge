@@ -59,6 +59,7 @@ class TransferEngine:
     ) -> None:
         self.audit: Callable[[JobRecord, bool, asyncio.Event], Awaitable[bool]] | None = None
         self.catalog_busy: Callable[[], bool] = lambda: False
+        self.preflight_changed = asyncio.Event()
         self._item: ContextVar[int] = ContextVar("transfer_item", default=0)
         self.store = store
         self.backend = backend
@@ -378,6 +379,11 @@ class TransferEngine:
         self._stop_flags[job_id] = stop_ev
         self._cancel_flags[job_id] = False
         self._runtime_stats[job_id] = {
+            "review_only": bool(
+                self.audit
+                and job.direction == "upload"
+                and self.store.review_state(job_id)["mode"] != "auto"
+            ),
             "active_transfers": 0,
             "current_file": None,
             "current_file_bytes": 0,
@@ -433,10 +439,25 @@ class TransferEngine:
         job = self.store.get_job(job_id)
         if job is None or job.status == "cancelled" or self._cancel_flags.get(job_id):
             raise ValueError(tr("msg.canceled"))
-        if self.audit and (self.has_running_jobs() or self.catalog_busy()):
-            raise ValueError(tr("msg.pause_and_wait"))
+        running = self.is_running(job_id)
+        if running:
+            if job.status != "running" or self._stop_flags[job_id].is_set():
+                raise ValueError(tr("msg.wait_task"))
+            # The active scheduler owns both the initial listing and the queue.
+            # A final or read-only review must never gain new work behind its back.
+            stats = self._runtime_stats[job_id]
+            if stats.get("audit_phase") == "final" or stats["review_only"]:
+                raise ValueError(tr("msg.retry_after_review"))
+            if confirm_resend:
+                raise ValueError(tr("msg.pause_and_wait"))
+        elif self.audit and (self.has_running_jobs() or self.catalog_busy()):
+            raise ValueError(tr("msg.wait_verification"))
         count = self.store.requeue_failed_items(job_id, item_ids, confirm_resend=confirm_resend)
-        if count > 0 and not self.is_running(job_id):
+        if count > 0 and running:
+            if self._runtime_stats[job_id].get("audit_phase") == "prepare":
+                self.preflight_changed.set()
+            self._capacity_changed.set()
+        elif count > 0:
             if job.direction == "upload":
                 self.store.begin_review(job_id, "auto")
             await self.start_job(job_id)

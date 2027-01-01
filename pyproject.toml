@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lllarge"
-version = "0.18.0"
+version = "0.18.1"
 description = "Bulk upload and download of iCloud Photos on Windows with duplicate detection and resumable transfers"
 keywords = ["icloud", "icloud-photos", "windows", "photo-transfer", "bulk-upload", "bulk-download"]
 readme = "README.md"

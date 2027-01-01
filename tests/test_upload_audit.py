@@ -191,6 +191,148 @@ def test_pause_rechecks_remaining_files_preserving_initial_ids(setup):
     assert not backend.upload_calls
 
 
+@pytest.mark.parametrize("case", ["missing", "present", "late_retry", "uncertain"])
+def test_retry_while_resuming_uses_same_fresh_catalog(setup, monkeypatch, case):
+    client, backend, source, ctx = setup
+    monkeypatch.setattr("lllarge.web.audit.UploadAudit.checkpoints", ())
+    job = client.post(PLAN, json={"paths": [str(source)]}).json()["job_id"]
+    url = "/api/jobs/" + job
+    item = ctx.store.get_next_runnable_item(job)
+    ctx.store.update_item_status(
+        item.id, "failed", retry_count=10, error_code="ServiceUnavailableError"
+    )
+    ctx.store.update_job_status(job, "paused")
+    if case == "uncertain":
+        ctx.store.mark_upload_uncertain(item.id)
+    if case in {"present", "late_retry"}:
+        backend.seed_remote_asset(asset_id="phone", filename="two.jpg", payload=b"original")
+
+    entered, release = threading.Event(), threading.Event()
+    listing, apply_matches = backend.iter_remote_assets, ctx.store.update_plan_matches
+    scans = []
+
+    async def catalog():
+        scans.append(len(backend.upload_calls))
+        if case != "late_retry":
+            entered.set()
+            await asyncio.to_thread(release.wait, 5)
+        async for asset in listing():
+            yield asset
+
+    def finish_plan(changes):
+        # Simulate a click after the local worker has already read the failed row.
+        if case == "late_retry":
+            entered.set()
+            release.wait(5)
+        apply_matches(changes)
+
+    backend.iter_remote_assets = catalog
+    monkeypatch.setattr(ctx.store, "update_plan_matches", finish_plan)
+    client.post(url + "/start").raise_for_status()
+    try:
+        assert entered.wait(5)
+        assert client.get(url).json()["runtime"]["audit_phase"] == "prepare"
+        assert client.post(url + "/retry-failed").json() == {"requeued": 1}
+        assert client.post(url + "/retry-failed").json() == {"requeued": 0}
+        retry = ctx.store.get_item(item.id)
+        assert retry.retry_count == 0 and retry.upload_uncertain == (case == "uncertain")
+        assert backend.upload_calls == []
+    finally:
+        release.set()
+    client.portal.call(ctx.engine.wait_job, job, 5)
+    result = ctx.store.get_item(item.id)
+    assert ctx.store.get_job(job).status == "completed"
+    assert backend.upload_calls == (["one.jpg"] if case == "missing" else [])
+    assert scans == [0, len(backend.upload_calls)]
+    if case == "uncertain":
+        assert result.status == "failed" and result.last_error_code == "UploadUnconfirmed"
+    else:
+        assert result.status == ("completed" if case == "missing" else "skipped")
+
+
+@pytest.mark.parametrize("slots", [1, 3])
+def test_active_retry_takes_next_free_slot(setup, slots):
+    client, backend, source, ctx = setup
+    ctx.engine.settings.concurrency = slots
+    request = {"paths": [str(source)]}
+    other = client.post(PLAN, json=request).json()["job_id"]
+    untouched = ctx.store.get_next_runnable_item(other)
+    ctx.store.update_item_status(untouched.id, "failed")
+    for name in ("two.jpg", "three.jpg"):
+        (source / name).write_bytes(name.encode())
+    job = client.post(PLAN, json=request).json()["job_id"]
+    first, second, last = sorted(ctx.store.list_items(job).items, key=lambda row: row.id)
+    ctx.store.update_item_status(last.id, "failed", retry_count=10)
+    entered, release = threading.Event(), threading.Event()
+    upload = backend.upload_file
+    retry_started = threading.Event()
+
+    async def blocked(path, *args, **kwargs):
+        if path.name == last.filename:
+            retry_started.set()
+        entered.set()
+        await asyncio.to_thread(release.wait, 5)
+        return await upload(path, *args, **kwargs)
+
+    backend.upload_file = blocked
+    url = "/api/jobs/" + job
+    client.post(url + "/start").raise_for_status()
+    try:
+        assert entered.wait(5)
+        assert client.post(f"/api/jobs/{other}/retry-failed").status_code == 409
+        assert ctx.store.get_item(untouched.id).status == "failed"
+        response = client.post(url + "/retry-failed", json={"item_ids": [last.id, first.id]})
+        assert response.json() == {"requeued": 1}
+        assert ctx.store.get_item(first.id).status == "in_progress"
+        if slots == 1:
+            assert ctx.store.get_next_runnable_item(job).id == last.id
+        else:
+            assert retry_started.wait(3)
+    finally:
+        release.set()
+    client.portal.call(ctx.engine.wait_job, job, 5)
+    if slots == 1:
+        assert backend.upload_calls == [first.filename, last.filename, second.filename]
+    else:
+        assert sorted(backend.upload_calls) == ["one.jpg", "three.jpg", "two.jpg"]
+    assert ctx.store.get_job(job).audit["verified"] == 3
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_retry_cannot_add_work_during_final_or_read_only_review(setup, manual):
+    client, backend, source, ctx = setup
+    job = client.post(PLAN, json={"paths": [str(source)]}).json()["job_id"]
+    url = "/api/jobs/" + job
+    item = ctx.store.get_next_runnable_item(job)
+    ctx.store.update_item_status(item.id, "failed")
+    if manual:
+        ctx.store.update_job_status(job, "completed")
+    entered, release = threading.Event(), threading.Event()
+    listing = backend.iter_remote_assets
+
+    async def blocked():
+        entered.set()
+        await asyncio.to_thread(release.wait, 5)
+        async for asset in listing():
+            yield asset
+
+    backend.iter_remote_assets = blocked
+    client.post(url + "/start").raise_for_status()
+    try:
+        assert entered.wait(5)
+        runtime = client.get(url).json()["runtime"]
+        assert runtime["audit_phase"] == "final" and runtime["review_only"] == manual
+        assert client.post(url + "/retry-failed").status_code == 409
+    finally:
+        release.set()
+    client.portal.call(ctx.engine.wait_job, job, 5)
+    assert ctx.store.get_item(item.id).status == "failed"
+    assert not backend.upload_calls
+    assert client.post(url + "/retry-failed").json() == {"requeued": 1}
+    client.portal.call(ctx.engine.wait_job, job, 5)
+    assert backend.upload_calls == ["one.jpg"]
+
+
 def test_deep_groups_require_both_live_resources(setup):
     client, backend, _, _ = setup
     for rid, video in (("a", b"same"), ("b", b"diff"), ("c", b"same")):

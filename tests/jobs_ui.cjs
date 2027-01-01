@@ -50,11 +50,12 @@ const context = vm.createContext({
     getElementById: element, addEventListener() {}, querySelectorAll: () => [],
     querySelector: () => ({focus() {}}),
   },
-  toast() {}, renderPages() {},
+  toast(message) { context.lastToast = message; }, renderPages() {},
   async api(path, options) {
     if (options?.method === "POST") {
       posts.push(path);
       bodies.push(options.body);
+      if (path.endsWith("/retry-failed")) return {requeued: 1};
       if (path.endsWith("/close/prepare")) return {challenge:"test-approval"};
       if (path.endsWith("/close")) jobs = jobs.filter(j => path !== `/api/jobs/${j.id}/close`);
       return {};
@@ -446,8 +447,24 @@ async function test() {
   checkHealth("error", /внутренней ошибки/);
   show("paused", {audit_failed:true});
   checkHealth("error", /Сверка не завершена/);
-  show("running", {}, {failed_items:1});
+  upload.failed_items = 1;
+  const retry = element("btn-retry-all-q"), waiting = element("jd-retry-wait");
+  update({audit_phase:"prepare"});
+  assert.equal(retry.hidden, false);
+  assert.equal(retry.textContent, "Повторить после сверки (1)");
+  await retry.click();
+  assert.equal(posts.pop(), "/api/jobs/job1/retry-failed");
+  assert.equal(bodies.pop(), undefined);
+  assert.match(context.lastToast, /после сверки.*1/);
+  for (const runtime of [{audit_phase:"final"}, {audit_phase:"prepare", review_only:true}]) {
+    update(runtime);
+    assert.ok(retry.hidden && !waiting.hidden);
+  }
+  update({});
+  assert.ok(!retry.hidden && waiting.hidden);
+  assert.equal(retry.textContent, "Повторить все (1)");
   checkHealth("warning", /продолжается/);
+  upload.failed_items = 0;
   show("completed", {}, {failed_items:3, completed_items:0});
   checkHealth("error", /ни одного файла/);
   show("completed", {}, {audit:{missing:1}});

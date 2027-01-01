@@ -312,6 +312,16 @@ for (const event of ["pointerenter", "focus"]) {
 
 function renderRuntime(j) {
   const running = j.status === "running", rt = j.runtime || {};
+  const canRetry = j.failed_items > 0 && !["cancelled", "paused_auth"].includes(j.status);
+  const reviewing = running && (rt.audit_phase === "final" || !!rt.review_only);
+  const retry = jd("btn-retry-all-q");
+  retry.hidden = !canRetry || reviewing;
+  jd("jd-retry-wait").hidden = !canRetry || !reviewing;
+  if (!retry.hidden) {
+    const prefix = running && rt.audit_phase === "prepare" ? "[[js:ui.retry_after_check_prefix]]" : "[[js:ui.retry_count_prefix]]";
+    const label = prefix + j.failed_items + ")";
+    if (retry.textContent !== label) retry.textContent = label;
+  }
   const files = running ? rt.transfers || [] : [];
   const awaiting = running && j.direction === "upload" && rt.awaiting_confirmation > 0;
   const eta = jobEstimateText(j, rt, files);
@@ -406,8 +416,6 @@ function renderSelectedJob() {
   jd("jd-auth-banner").hidden = j.status !== "paused_auth";
   jd("jd-errors").hidden = !j.failed_items || (done && !!j.breakdown);
   jd("jd-failed-count").textContent = `[[js:ui.copy_failed_prefix]] ${jdFiles(j.failed_items)}`;
-  jd("btn-retry-all-q").hidden = !j.failed_items || cancelled || j.status === "paused_auth";
-  jd("btn-retry-all-q").textContent = `[[js:ui.retry_count_prefix]]${j.failed_items})`;
   if (jd("jd-files").open) renderJobItems();
 }
 
@@ -510,7 +518,7 @@ async function renderJobItems() {
       <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
       <td>${escapeHtml(it.last_error_user_message || "[[markup:ui.copy_error]]")}</td>
       <td><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">[[markup:ui.show]]</button>
-        ${it.upload_uncertain && it.last_error_code === "UploadUnconfirmed" && jdSelected()?.status !== "cancelled"
+        ${it.upload_uncertain && it.last_error_code === "UploadUnconfirmed" && ["paused", "completed"].includes(jdSelected()?.status)
           ? `<button class="m3-btn sm" data-resend="${it.id}">[[markup:ui.upload_again]]</button>` : ""}
       </td>
     </tr>`).join("") || empty("[[markup:ui.no_errors]]");
@@ -640,7 +648,10 @@ async function jdAction(action, body) {
       if (j.id === state.selectedJobId) selectJob(null);
       toast("[[js:ui.task_removed_from_list]]");
     }
-    if (action === "retry-failed") toast(`[[js:ui.requeued]] ${res.requeued}`);
+    if (action === "retry-failed") {
+      const preparing = j.status === "running" && j.runtime?.audit_phase === "prepare";
+      toast((preparing ? "[[js:ui.queued_after_check]]" : "[[js:ui.requeued]]") + " " + res.requeued);
+    }
     if (j.id === state.selectedJobId) jd("jd-cancel-box").classList.remove("open");
   } catch (e) {
     toast(e.message);

@@ -173,7 +173,9 @@ async def run_job(engine: TransferEngine, job: JobRecord, stop_ev: asyncio.Event
                 continue
 
             if active_tasks:
-                await asyncio.wait(active_tasks, return_when=asyncio.FIRST_COMPLETED)
+                # A manual retry can fill a free slot before a long transfer ends.
+                engine._capacity_changed.clear()
+                await engine._capacity_changed.wait()
                 continue
 
             # Check if any items are waiting for retry_wait backoff

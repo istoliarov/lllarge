@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import unicodedata
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 SYSTEM_JUNK_NAMES = frozenset(
     {
@@ -134,19 +134,62 @@ def detect_system_dark_mode() -> bool:
     return False
 
 
+def _reveal_windows(path: Path | PureWindowsPath) -> bool:
+    """Pass an absolute item ID to Explorer, avoiding its /select command-line parser."""
+    shell = ctypes.WinDLL("shell32")
+    ole = ctypes.WinDLL("ole32")
+    ptr = ctypes.c_void_p
+    ole.CoInitializeEx.argtypes = [ptr, ctypes.c_uint]
+    ole.CoUninitialize.argtypes = []
+    ole.CoUninitialize.restype = None
+    ole.CoTaskMemFree.argtypes = [ptr]
+    ole.CoTaskMemFree.restype = None
+    shell.SHParseDisplayName.argtypes = [
+        ctypes.c_wchar_p,
+        ptr,
+        ctypes.POINTER(ptr),
+        ctypes.c_uint,
+        ptr,
+    ]
+    shell.SHOpenFolderAndSelectItems.argtypes = [ptr, ctypes.c_uint, ptr, ctypes.c_uint]
+
+    # Explorer expects a shell path, not the extended-length prefix used for file I/O.
+    name = str(path)
+    unc_prefix = "\\\\?\\UNC\\"
+    if name.upper().startswith(unc_prefix):
+        name = "\\\\" + name[len(unc_prefix) :]
+    elif name.startswith("\\\\?\\") and PureWindowsPath(name[4:]).is_absolute():
+        name = name[4:]
+
+    # The API runs on an asyncio worker thread. Balance both S_OK and S_FALSE.
+    initialized = ole.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED
+    if initialized < 0 and initialized & 0xFFFFFFFF != 0x80010106:  # RPC_E_CHANGED_MODE
+        return False
+    item = ptr()
+    try:
+        if shell.SHParseDisplayName(name, None, ctypes.byref(item), 0, None) != 0 or not item:
+            return False
+        # With cidl=0 the shell opens the parent and selects this single item.
+        return shell.SHOpenFolderAndSelectItems(item, 0, None, 0) == 0
+    finally:
+        if item:
+            ole.CoTaskMemFree(item)
+        if initialized >= 0:
+            ole.CoUninitialize()
+
+
 def reveal_in_file_manager(path: Path | str) -> bool:
     """Highlight file in Windows Explorer or macOS Finder."""
-    p = Path(path).resolve()
-    if not p.exists():
-        return False
     try:
+        if not path or not Path(path).is_absolute():
+            return False
+        p = Path(path).resolve(strict=True)
         if sys.platform == "win32":
-            subprocess.Popen(["explorer", f"/select,{p}"])
-            return True
+            return _reveal_windows(p)
         if sys.platform == "darwin":
             subprocess.Popen(["open", "-R", str(p)])
             return True
         subprocess.Popen(["xdg-open", str(p.parent)])
         return True
-    except OSError:
+    except (OSError, RuntimeError, ValueError):
         return False

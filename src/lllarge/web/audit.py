@@ -150,8 +150,14 @@ class UploadAudit:
     # Measured from the first incomplete snapshot, never from the last attempt.
     checkpoints = (300, 900, 1800)
 
-    def __init__(self, cloud: CloudCatalog, progress: Callable[[str, float], None]):
+    def __init__(
+        self,
+        cloud: CloudCatalog,
+        progress: Callable[[str, float], None],
+        preflight_changed: asyncio.Event,
+    ):
         self.progress = progress
+        self.preflight_changed = preflight_changed
         self.cloud = cloud
         self.store = cloud.store
 
@@ -338,6 +344,8 @@ class UploadAudit:
         read_only = state["mode"] != "auto"
         if not check and not read_only and not (final and (pending or job.audit)):
             return False
+        if not final:
+            self.preflight_changed.clear()
         auth = await self.cloud.backend.get_auth_state(include_quota=False)
         if not account or not auth.authenticated or account != auth.account_key:
             raise AuthExpiredError("Account changed")
@@ -350,10 +358,15 @@ class UploadAudit:
                 await self.cloud.refresh(
                     account, UploadCatalog(set()), phase="resume", stop=stop.is_set
                 )
-                await asyncio.to_thread(self._replan, job, account)
+                self.preflight_changed.set()
             await asyncio.to_thread(
                 self.store.prepare_audit, job, account, capture=job.status == "ready"
             )
+            # A retry can land after the worker read the queue. Reconcile against
+            # the same published catalog again, without another iCloud listing.
+            while self.preflight_changed.is_set() and not stop.is_set():
+                self.preflight_changed.clear()
+                await asyncio.to_thread(self._replan, job, account)
             return False
 
         # A resumed review preserves its deadline. A manual check is one read-only pass.

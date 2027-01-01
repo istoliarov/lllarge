@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.18.1] - 2027-01-01
+
+- В разделе **Очередь файлов → Ошибки** кнопка **Показать** открывает в Проводнике Windows папку с исходным файлом и выделяет его. Если файл недоступен, приложение сообщает об этом.
+- **Повторить все** возвращает файлы с ошибками в текущую очередь без паузы. Во время начальной сверки нажмите **Повторить после сверки**. Повтор получит приоритет перед новыми файлами с учётом пауз iCloud. При спорной отправке приложение сначала проверит копию. Во время итоговой или ручной сверки дождитесь её окончания.
+- Поставьте активную задачу на паузу и обновитесь через настройки или запустите новый EXE. Существующую задачу можно продолжить. Ошибки доступности iCloud, включая HTTP 503, по-прежнему возможны.
+
+### English
+
+- Under **File queue → Errors**, **Show** opens the source folder in Windows Explorer and selects the file. If the file is unavailable, the app reports the problem.
+- **Retry all** returns failed files to the active queue without pausing. During the initial check, choose **Retry after verification**. Retries take priority over new files and respect iCloud cooldowns. If iCloud may already have accepted a file, the app checks for a copy first. During final or manual verification, wait for the check to finish.
+- Pause any running task and update in Settings or launch the new executable. You can resume existing tasks. Temporary iCloud errors, including HTTP 503, may still occur.
+
 ## [0.18.0] - 2027-01-01
 
 - В конце загрузки карточка показывает результат сверки, ошибки и новые копии. Перейдите к расхождениям или запустите полную сверку. Она читает оригиналы из iCloud потоком и может израсходовать столько трафика, сколько весит вся загрузка.

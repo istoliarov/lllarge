@@ -81,6 +81,8 @@ The bar tracks the percentage of planned bytes. If you have uploaded 60 small ph
 
 ### Checking the upload result
 
+In **File queue → Errors**, select **Retry all** to return failed files to the current task without pausing. During the initial check, select **Retry after verification**. Retries take priority over new files once a transfer slot is free and any iCloud cooldown has ended. If iCloud may already have accepted a file, the app checks it without resending it. During final or manual verification, wait for the check to finish.
+
 Leave the app open after the last transfer. With catalog checking enabled, lllarge refreshes the iCloud index and can retry a network failure once if no data was sent, the source is unchanged and the catalog rules out a match. Uncertain uploads and missing entries get another check at 5, 15 and 30 minutes after the first incomplete check. You can pause during this wait. Only one task can run at a time.
 
 - **Completed and verified** means the uploaded items match by size and SHA-256 and no new duplicates were identified in the available data. This check can use cached hashes.
