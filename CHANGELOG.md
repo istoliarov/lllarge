@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2027-01-01
+
+- В конце загрузки карточка показывает результат сверки, ошибки и новые копии. Перейдите к расхождениям или запустите полную сверку. Она читает оригиналы из iCloud потоком и может израсходовать столько трафика, сколько весит вся загрузка.
+- При включённой проверке каталога приложение один раз возвращает в очередь файлы после безопасных сетевых сбоев до отправки. Спорные записи и объекты, которых ещё нет в индексе, проверяются через 5, 15 и 30 минут. Приложение не отправляет их повторно без подтверждения.
+- Удаление задачи из списка требует ввода `УДАЛИТЬ` или `DELETE` и повторного подтверждения через 5 секунд. Сохраните отчёт заранее. Фотографии и видео остаются на месте, в том числе дубли в iCloud.
+- Обновитесь через настройки или запустите новый EXE. Задачи и настройки сохраняются. Для внешних клиентов локального API изменился порядок вызова `/close` (см. [ADR-0028](https://github.com/istoliarov/lllarge/blob/v0.18.0/docs/adr/0028-final-review.md)).
+
+### English
+
+- Completed uploads show a summary with errors, new copies and a link to discrepancies. The optional full check streams originals from iCloud and can use as much bandwidth as the entire upload.
+- With catalog checking enabled, files that failed before sending any data get one extra recovery pass when safe. Uncertain writes and missing entries are checked again at 5, 15 and 30 minutes. They are never blindly uploaded again.
+- To remove a task from the list, type `DELETE` and confirm again after five seconds. Save your report first. All media, including iCloud duplicates, stays in place.
+- Update in Settings or launch the new executable. Tasks and preferences carry over. Local API clients must use the new two-step [task removal procedure](https://github.com/istoliarov/lllarge/blob/v0.18.0/docs/adr/0028-final-review.md).
+
 ## [0.17.0] - 2026-12-30
 
 - Полоса в карточке задачи показывает долю скопированного объёма. Справа остался счётчик файлов. У одной крупной передачи прогресс доходит до 99% и ждёт подтверждения.

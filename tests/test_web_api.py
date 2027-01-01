@@ -360,7 +360,8 @@ def test_upload_dry_run_execution_reports_and_settings(
         assert client.post("/api/auth/logout", headers=hdr).status_code == 200
 
 
-def test_retry_after_crash_requires_per_item_consent(tmp_path):
+def test_retry_after_crash_requires_per_item_consent(tmp_path, monkeypatch):
+    monkeypatch.setattr("lllarge.web.audit.UploadAudit.checkpoints", ())
     app, client, backend = _make_client(tmp_path, MockFaultInjectionBackend(authenticated=True))
     source = tmp_path / "test.jpg"
     source.write_bytes(b"synthetic")
@@ -418,7 +419,9 @@ def test_multi_folder_preview_and_start(tmp_path: Path):
         assert sorted(backend.remote_payloads.values()) == [b"distinct", b"original"]
 
 
-def test_close_finished_job_preserves_files_and_dedup_after_restart(tmp_path: Path):
+def test_close_finished_job_preserves_files_and_dedup_after_restart(
+    tmp_path: Path, confirm_removal
+):
     app, client, backend = _make_client(tmp_path, MockFaultInjectionBackend(authenticated=True))
     source = tmp_path / "sample.jpg"
     source.write_bytes(b"original")
@@ -434,7 +437,7 @@ def test_close_finished_job_preserves_files_and_dedup_after_restart(tmp_path: Pa
         client.post(f"{url}/start").raise_for_status()
         client.portal.call(app.state.ctx.engine.wait_job, job, 5)
         assert client.get(url).json()["completed_items"] == 1
-        assert client.post(f"{url}/close").json() == {"closed": True}
+        assert confirm_removal(client, url).json() == {"closed": True}
         assert client.get("/api/jobs").json()["jobs"] == []
         for suffix in ("", "/items", "/report"):
             assert client.get(url + suffix).status_code == 404
@@ -451,7 +454,7 @@ def test_close_finished_job_preserves_files_and_dedup_after_restart(tmp_path: Pa
         assert again["to_transfer_count"] == 0
 
 
-def test_close_only_finished_jobs_and_keep_other_transfers(tmp_path: Path):
+def test_close_only_finished_jobs_and_keep_other_transfers(tmp_path: Path, confirm_removal):
     app, client, _ = _make_client(tmp_path)
     with client:
         client.headers.update({"X-LLLarge-Token": "test-secret-token"})
@@ -478,17 +481,17 @@ def test_close_only_finished_jobs_and_keep_other_transfers(tmp_path: Path):
                         }
                     ]
                 )
-            reply = client.post(f"/api/jobs/{job.id}/close")
+            url = f"/api/jobs/{job.id}"
             if status in ("cancelled", "completed"):
-                assert reply.is_success
+                assert confirm_removal(client, url).is_success
             else:
-                assert reply.status_code == 409
+                assert client.post(url + "/close").status_code == 409
                 assert store.get_job(job.id).status == status
         assert [j.id for j in store.list_jobs(limit=1)] == [jobs["running"]]
         assert len(client.get("/api/jobs").json()["jobs"]) == 4
 
 
-def test_cannot_close_while_start_checks_the_account(tmp_path: Path, monkeypatch):
+def test_cannot_close_while_start_checks_the_account(tmp_path: Path, monkeypatch, confirm_removal):
     app, client, _ = _make_client(tmp_path)
     entered, release = threading.Event(), threading.Event()
 
@@ -516,7 +519,7 @@ def test_cannot_close_while_start_checks_the_account(tmp_path: Path, monkeypatch
             release.set()
         assert starting.result(timeout=5).is_success
         client.portal.call(ctx.engine.wait_job, job.id, 5)
-        assert client.post(f"{url}/close").is_success
+        assert confirm_removal(client, url).is_success
 
 
 def test_ui_previews_do_not_start_transfers_or_hide_existing_jobs(tmp_path: Path):

@@ -79,13 +79,23 @@ The bar tracks the percentage of planned bytes. If you have uploaded 60 small ph
 3. Compare the plan with the uploaded, pending, failed and unconfirmed totals. Both files in a Live Photo count toward the total, but the queue and verification treat them as a pair. Older tasks show only recorded data. A missing size makes the reported total a lower bound.
 4. Check iCloud before resending unconfirmed files. Wait for final verification if enabled. You can inspect new copies in the report. Save CSV or JSON before removing the task. Exports include local paths, including excluded files.
 
+### Checking the upload result
+
+Leave the app open after the last transfer. With catalog checking enabled, lllarge refreshes the iCloud index and can retry a network failure once if no data was sent, the source is unchanged and the catalog rules out a match. Uncertain uploads and missing entries get another check at 5, 15 and 30 minutes after the first incomplete check. You can pause during this wait. Only one task can run at a time.
+
+- **Completed and verified** means the uploaded items match by size and SHA-256 and no new duplicates were identified in the available data. This check can use cached hashes.
+- **Completed with warnings** means there are new copies, missing confirmations or gaps in verification. Choose **View discrepancies** to see missing, different and partially verified items. **View duplicates** includes copies added by other devices since the task started. The app never deletes duplicates.
+- **Completed with errors** means some files failed to upload. Choose **View errors** to see why. Fix the problem and select **Retry all**. For uncertain uploads this repeats verification. Check iCloud before choosing **Upload again…** for an individual item.
+
+**Verify all uploads** streams available originals for uploaded items from iCloud and compares their SHA-256 hashes with the upload plan. This can use as much bandwidth as the whole upload. It saves no local copies. **Verify again** in the report refreshes the catalog without requiring a full download. Neither check resends files.
+
 ### Pausing and resuming
 
 - **Tasks** shows the average speed, file count and time remaining. After the first estimate, the time changes at most once every 30 seconds. The last estimate remains visible while waiting.
 - Green means the transfer is healthy, yellow indicates a temporary issue, and red means a stopped transfer or another issue requiring attention. Hover over the indicator for details.
 - Click **Pause** and let the current operations finish. Wait for **Paused** before disconnecting a drive. Use **Resume** on the same task. An interrupted upload may restart the individual file from the beginning.
 - Closing the Windows app window minimizes it to the system tray. To exit, right-click its icon and choose **Quit lllarge**. On the next launch, sign in to the same account and resume the existing task.
-- On a completed or canceled task, select **Remove from list** and confirm. This leaves your files on the computer and in iCloud intact.
+- Save the report first. On a completed or canceled task, select **Remove from list**, type `DELETE` in uppercase and select **OK**. Review the task name in the second prompt. After five seconds, select **OK** again or choose **Cancel**. Removing a task makes its report and retry options unavailable. All files on the computer and in iCloud stay in place.
 
 <a id="help"></a>
 

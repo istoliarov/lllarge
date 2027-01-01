@@ -85,6 +85,9 @@ def retry_transfer(
                 "attempt": attempt_no,
             },
         )
+    elif engine.audit and exc.upload_uncertain and attempt_no >= engine.max_retries:
+        # A timed-out receipt is still a possible write. Verify without resending.
+        engine.store.update_item_status(item.id, "verifying", error_code=fmt.code)
     elif attempt_no >= engine.max_retries:
         engine.store.update_item_status(
             item.id,

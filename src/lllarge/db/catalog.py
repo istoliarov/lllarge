@@ -17,6 +17,61 @@ from lllarge.models import (
 
 
 class CatalogStore(Database):
+    def begin_review(self, job_id: str, mode: str) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO upload_review(job_id,mode) VALUES (?,?)", (job_id, mode)
+            )
+
+    def review_state(self, job_id: str) -> sqlite3.Row:
+        with self.transaction() as conn:
+            conn.execute("INSERT OR IGNORE INTO upload_review(job_id) VALUES (?)", (job_id,))
+            return conn.execute("SELECT * FROM upload_review WHERE job_id=?", (job_id,)).fetchone()
+
+    def review_checkpoint(self, job_id: str, started: float, step: int) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE upload_review SET started=?, step=? WHERE job_id=?", (started, step, job_id)
+            )
+
+    def recovery_candidates(self, job_id: str) -> set[int]:
+        """Only exhausted network failures with no evidence of a write qualify."""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT i.id FROM items i
+                JOIN attempts a ON a.id=(SELECT MAX(id) FROM attempts WHERE item_id=i.id)
+                WHERE i.job_id=? AND i.status='failed' AND i.retry_count>0
+                  AND i.upload_uncertain=0 AND i.pending_asset_id IS NULL
+                  AND i.pending_master_id IS NULL AND i.remote_asset_id IS NULL
+                  AND i.companion_remote_asset_id IS NULL AND i.sha256 IS NOT NULL
+                  AND a.error_class IN ('transient_network','rate_limit')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM attempts WHERE item_id=i.id
+                      AND (bytes_transferred>0 OR http_status=409 OR error_class='none')
+                  )
+                """,
+                (job_id,),
+            )
+            return {r[0] for r in rows}
+
+    def recover_unsent(self, job_id: str, ids: list[int]) -> bool:
+        """Spend the single recovery pass and requeue its items atomically."""
+        with self.transaction() as conn:
+            if not conn.execute(
+                "UPDATE upload_review SET recovered=? "
+                "WHERE job_id=? AND mode='auto' AND recovered=0",
+                (len(ids), job_id),
+            ).rowcount:
+                return False
+            conn.executemany(
+                """UPDATE items SET status='queued', next_retry_at=NULL, last_error_code=NULL,
+                   last_error_message=NULL,last_error_user_message=NULL,updated_at=?
+                   WHERE job_id=? AND id=? AND status='failed' AND upload_uncertain=0""",
+                [(utc_now_iso(), job_id, item_id) for item_id in ids],
+            )
+            return True
+
     def prepare_audit(self, job: JobRecord, account: str, *, capture: bool) -> None:
         """Keep only IDs, never a second copy of the catalog. Preserve them across pauses."""
         with self.transaction() as conn:

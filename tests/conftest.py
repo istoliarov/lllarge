@@ -13,6 +13,22 @@ from lllarge.i18n import render_ui
 from lllarge.web.templates import STATIC_DIR, ui_template
 
 
+@pytest.fixture
+def confirm_removal(monkeypatch):
+    """Drive both steps without spending wall time in integration tests."""
+    ticks = 0.0
+    monkeypatch.setattr("lllarge.web.routes.jobs.monotonic", lambda: ticks)
+
+    def remove(client, url):
+        nonlocal ticks
+        first = client.post(url + "/close/prepare", json={"word": "DELETE"})
+        first.raise_for_status()
+        ticks += 5
+        return client.post(url + "/close", json=first.json())
+
+    return remove
+
+
 @pytest.fixture(autouse=True)
 def offline_tests(monkeypatch):
     """A missing fake must never fall back to a live service or OS credentials."""

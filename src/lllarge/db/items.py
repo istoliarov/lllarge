@@ -462,6 +462,8 @@ class ItemStore(Database):
         if status:
             where.append("status = ?")
             params.append(status)
+        elif tab == "queue" and reason == "review":
+            where.append("status='completed' AND audit_status IN ('missing','different','unknown')")
         elif tab == "queue":
             where.append("status IN ('queued','in_progress','verifying','retry_wait','completed')")
         elif tab == "skips":

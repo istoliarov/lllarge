@@ -10,6 +10,7 @@ function element(id) {
     const classes = new Set();
     controls.set(id, {
       classList: {add: x => classes.add(x), remove: x => classes.delete(x), contains: x => classes.has(x)},
+      showModal() { this.open = true; }, close() { this.open = false; },
       style: {}, value: "", focus() {}, querySelectorAll() { return []; },
       children: [], append(row) { this.children.push(row); row.parent = this; },
       replaceChildren() { this.innerHTML = ""; },
@@ -32,7 +33,9 @@ const download = {
 };
 const state = {jobs: []}, posts = [], bodies = [];
 let jobs = [], items = [], reads = 0, delayed = null, nowMs = 0;
+let timer;
 const context = vm.createContext({
+  setInterval(fn) {timer = fn; return 1;}, clearInterval() {timer = null;},
   state, TOKEN: "synthetic",
   performance: {now: () => nowMs},
   document: {
@@ -52,6 +55,7 @@ const context = vm.createContext({
     if (options?.method === "POST") {
       posts.push(path);
       bodies.push(options.body);
+      if (path.endsWith("/close/prepare")) return {challenge:"test-approval"};
       if (path.endsWith("/close")) jobs = jobs.filter(j => path !== `/api/jobs/${j.id}/close`);
       return {};
     }
@@ -64,6 +68,36 @@ const context = vm.createContext({
 const path = require("node:path");
 const component = name => fs.readFileSync(path.join(path.dirname(process.argv[2]), name + ".js"), "utf8");
 for (const name of ["format", "tasks", "report", "selection"]) vm.runInContext(component(name), context);
+
+async function removeTask(word) {
+  const yes = element("jd-close-yes"), field = element("jd-close-word");
+  const count = posts.length;
+  element("jd-close").click();
+  assert.ok(element("jd-close-box").open);
+  for (const value of ["", "delete", " DELETE", "УДАЛИ"]) {
+    field.value = value;
+    field.input();
+    await yes.click();
+    assert.ok(yes.disabled);
+    assert.equal(posts.length, count);
+  }
+  field.value = word;
+  field.input();
+  await yes.click();
+  assert.ok(posts.at(-1).endsWith("/close/prepare"));
+  assert.equal(bodies.at(-1).word, word);
+  nowMs += 4999;
+  timer();
+  await yes.click();
+  assert.ok(yes.disabled);
+  assert.equal(posts.length, count + 1);
+  nowMs += 1;
+  timer();
+  assert.equal(yes.disabled, false);
+  await yes.click();
+  assert.equal(bodies.at(-1).challenge, "test-approval");
+  assert.equal(timer, null);
+}
 
 function testPageEntrance() {
   const calls = [];
@@ -247,6 +281,14 @@ async function testUploadReport() {
   assert.equal(element("jd-percent").textContent,"100%");
   assert.match(element("jd-eta-text").textContent,/План выполнен.*2,35 ГБ/);
   assert.match(element("jd-explanation").textContent,/2,24 ГБ.*0,11 ГБ/);
+  assert.equal(element("jd-result-title").textContent,"Завершено с замечаниями");
+  job.audit={baseline:1,verified:8887};
+  context.renderSelectedJob();
+  assert.equal(element("jd-result-title").textContent,"Завершено и проверено");
+  b.failed=totals(1,.32);
+  context.renderSelectedJob();
+  assert.equal(element("jd-result-title").textContent,"Завершено с ошибками");
+  b.failed=totals(0,0);
   job.audit={different:1};
   context.renderSelectedJob();
   assert.match(element("jd-eta-text").textContent,/сверки/);
@@ -505,13 +547,11 @@ async function test() {
   download.status = "cancelled";
   await context.refreshJobs();
   assert.equal(element("jd-close").hidden, false);
-  element("jd-close").click();
-  await element("jd-close-yes").click();
+  await removeTask("DELETE");
   assert.equal(posts.at(-1), "/api/jobs/job2/close");
   assert.equal(state.selectedJobId, "job1");
   assert.equal(element("nav-jobs-count").textContent, "1");
-  element("jd-close").click();
-  await element("jd-close-yes").click();
+  await removeTask("УДАЛИТЬ");
   assert.equal(posts.at(-1), "/api/jobs/job1/close");
   assert.equal(state.selectedJobId, null);
   assert.equal(element("nav-jobs-count").textContent, "0");

@@ -62,7 +62,7 @@
   #dl-list input { flex: none; width: 1.1rem; height: 1.1rem; cursor: pointer; }
   #dl-pages:not(:empty) { display: flex; align-items: center; gap: .8rem; justify-content: center; padding-block: .7rem; font-size: .85rem; }
   #dl-info { display: block; margin-bottom: .3rem; font-weight: 500; }
-  #confirm-download, #confirm-update, #duplicate-dialog {
+  #confirm-download, #confirm-update, #duplicate-dialog, #jd-close-box {
     color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container);
     border: none; border-radius: var(--md-sys-shape-lg); padding: 1.4rem;
     width: min(27rem, 94%); overflow-wrap: anywhere;

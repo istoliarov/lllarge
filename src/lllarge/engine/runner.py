@@ -207,6 +207,9 @@ class TransferEngine:
         if not settings.prevent_sleep:
             self._sleep_guard.release()
 
+    def set_review_deadline(self, job_id: str, deadline: float) -> None:
+        self._runtime_stats[job_id]["review_at"] = deadline
+
     def get_runtime_stats(self, job_id: str) -> dict[str, Any]:
         stats = dict(self._runtime_stats.get(job_id, {}))
         progress = self._progress.get(job_id)
@@ -351,7 +354,7 @@ class TransferEngine:
         ):
             raise ValueError(tr("msg.storage_full"))
 
-    async def start_job(self, job_id: str) -> None:
+    async def start_job(self, job_id: str, *, deep: bool = False) -> None:
         await self._validate_account(job_id)
         if self.is_running(job_id):
             return
@@ -362,6 +365,13 @@ class TransferEngine:
         if job.status not in ("ready", "paused", "paused_auth", "completed"):
             raise ValueError(tr("msg.cannot_start"))
 
+        if deep and (job.direction != "upload" or job.status != "completed" or job.queued_items):
+            raise ValueError(tr("msg.cannot_start"))
+        if job.direction == "upload" and job.status in ("ready", "completed"):
+            mode = (
+                "auto" if job.status == "ready" or job.queued_items else "deep" if deep else "check"
+            )
+            self.store.begin_review(job_id, mode)
         if not self.has_running_jobs() and not self.service_wait() and not self._unavailable_streak:
             self._adaptive = self._new_adaptive(time.monotonic())
         stop_ev = asyncio.Event()
@@ -427,6 +437,8 @@ class TransferEngine:
             raise ValueError(tr("msg.pause_and_wait"))
         count = self.store.requeue_failed_items(job_id, item_ids, confirm_resend=confirm_resend)
         if count > 0 and not self.is_running(job_id):
+            if job.direction == "upload":
+                self.store.begin_review(job_id, "auto")
             await self.start_job(job_id)
         return count
 

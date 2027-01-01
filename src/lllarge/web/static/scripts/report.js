@@ -11,6 +11,7 @@ const reportLabels = {
   other: "[[js:ui.other_excluded]]",
   pending: "[[js:ui.pending_size]]",
   issues: "[[js:ui.errors]]",
+  review: "[[js:ui.review_files]]",
 };
 let reportExpanded = true;
 
@@ -29,6 +30,54 @@ function jobProgress(j) {
 function needsReview(a) {
   return a && (a.missing || a.different || a.unresolved || a.unknown || a.copies);
 }
+
+function uploadResult(j) {
+  const failed = j.breakdown?.failed.files ?? j.failed_items;
+  if (failed) return ["err", "[[js:ui.completed_with_errors]]"];
+  const audit = j.audit;
+  if (j.failed_items || !audit || needsReview(audit) || !audit.baseline ||
+      (audit.verified || 0) !== j.completed_items) {
+    return ["warn", "[[js:ui.result_review]]"];
+  }
+  return ["ok", "[[js:ui.result_verified]]"];
+}
+
+function renderUploadResult(j) {
+  const panel = jd("jd-result");
+  panel.hidden = j.status !== "completed" || j.direction !== "upload";
+  if (panel.hidden) return;
+  const [level, title] = uploadResult(j);
+  panel.setAttribute("data-level", level);
+  jd("jd-result-title").textContent = title;
+  const a = j.audit, b = j.breakdown;
+  const parts = ["[[js:ui.result_files]] " + (b?.completed.files ?? j.completed_items)];
+  if (b?.failed.files) parts.push("[[js:ui.failed_size]] " + b.failed.files);
+  if (b?.unconfirmed.files) parts.push("[[js:ui.uncertain_size]] " + b.unconfirmed.files);
+  if (a) {
+    parts.push("[[js:ui.verified_by_content]] " + (a.verified || 0));
+    if (a.recovery_attempted) parts.push("[[js:ui.recovery_count]] " + a.recovery_attempted);
+    if (a.missing) parts.push("[[js:ui.not_yet_indexed]] " + a.missing);
+    if (a.unknown) parts.push("[[js:ui.not_fully_verified]] " + a.unknown);
+    if (a.different) parts.push("[[js:ui.different]] " + a.different);
+    parts.push(a.baseline ? "[[js:ui.new_copies]] " + (a.copies || 0) : "[[js:ui.no_initial_snapshot]]");
+  } else parts.push("[[js:ui.audit_no_data]]");
+  jd("jd-result-detail").textContent = parts.join(" · ");
+  jd("jd-result-issues").hidden = !j.failed_items;
+  jd("jd-result-retry").hidden = !j.failed_items;
+  jd("jd-result-copies").hidden = !a;
+  jd("jd-result-copies").textContent = a?.baseline ? "[[js:ui.view_duplicates]]" : "[[js:ui.entire_library]]";
+  jd("jd-result-review").hidden = !(a?.missing || a?.unknown || a?.different);
+  jd("jd-deep").hidden = !j.completed_items && !b?.unconfirmed.files;
+}
+
+jd("jd-result-report").addEventListener("click", () => jdOpenTab("report"));
+jd("jd-result-issues").addEventListener("click", () => jdOpenTab("quarantine"));
+jd("jd-result-review").addEventListener("click", () => jdOpenTab("queue", "review"));
+jd("jd-result-retry").addEventListener("click", () => jdAction("retry-failed"));
+jd("jd-result-copies").addEventListener("click", () => jd("jd-duplicates").click());
+jd("jd-deep").addEventListener("click", () => {
+  if (window.confirm("[[js:ui.full_prompt]]")) return jdAction("start?deep=true");
+});
 
 function reportSize(totals, scale = totals.bytes) {
   const bytes = totals.bytes;

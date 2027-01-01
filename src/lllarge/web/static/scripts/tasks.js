@@ -1,4 +1,8 @@
-function statusChip(st, failed) {
+function statusChip(st, failed, job) {
+  if (job?.direction === "upload" && st === "completed") {
+    const [level, title] = uploadResult(job);
+    return `<span class="m3-chip ${level}">${escapeHtml(title)}</span>`;
+  }
   const [cls, label] = failed ? ["err", `[[js:ui.errors_prefix]] ${failed}`] : jdStatuses[st] || ["neutral", "[[js:ui.wait_time]]"];
   return `<span class="m3-chip ${cls}">${escapeHtml(label)}</span>`;
 }
@@ -139,7 +143,7 @@ async function refreshJobs() {
       const time = new Date(j.created_at).toLocaleString("[[js:locale]]", {dateStyle: "short", timeStyle: "short"});
       const path = j.direction === "upload" ? j.source_root : j.target_root;
       return `<button class="job-card ${active ? "selected" : ""}" aria-pressed="${active}" data-jid="${escapeHtml(j.id)}">
-        <span class="job-title" title="${escapeHtml(path)}">${escapeHtml(jdTitle(j))}</span>${statusChip(j.status, j.failed_items)}
+        <span class="job-title" title="${escapeHtml(path)}">${escapeHtml(jdTitle(j))}</span>${statusChip(j.status, j.failed_items, j)}
         <span class="muted">${time}</span><span class="muted">${j.breakdown?.completed.files ?? j.completed_items} [[markup:ui.of]] ${j.breakdown?.planned.files ?? (j.total_items - j.skipped_items)}</span>
       </button>`;
     }).join("");
@@ -228,6 +232,10 @@ const jobEstimates = new Map();
 const keepsEstimate = j => ["running", "paused", "paused_auth"].includes(j.status);
 
 function jobEstimateText(j, rt, files) {
+  if (j.status === "running" && rt.review_at) {
+    const minutes = Math.max(1, Math.ceil((rt.review_at - Date.now()/1000) / 60));
+    return "[[js:ui.review_wait]]".replace("{0}", minutes);
+  }
   if (!keepsEstimate(j)) {
     jobEstimates.delete(j.id);
     if (j.status === "cancelled") return "[[js:ui.canceled]]";
@@ -263,6 +271,10 @@ function jobHealth(j, rt) {
     return ["error", "[[js:ui.verify_interrupted]]"];
   }
   if (j.status === "completed") {
+    if (j.direction === "upload" && j.breakdown) {
+      const [level, label] = uploadResult(j);
+      return [level === "err" ? "error" : level === "warn" ? "warning" : "ok", label];
+    }
     if (j.failed_items && !j.completed_items) return ["error", "[[js:ui.all_failed]]"];
     if (j.failed_items) return ["warning", "[[js:ui.copy_failed_prefix]] " + jdFiles(j.failed_items) + "."];
     if (needsReview(j.audit)) {
@@ -347,7 +359,8 @@ function renderSelectedJob() {
   const pct = jobProgress(j);
   jd("job-detail-panel").hidden = false;
   const report = done && upload && j.audit;
-  const review = report && needsReview(report);
+  const review = done && upload && uploadResult(j)[0] !== "ok";
+  renderUploadResult(j);
   const success = done && !review && total > 0 && !j.failed_items && j.completed_items === total;
   jd("jd-audit").hidden = !report;
   if (report) {
@@ -367,7 +380,7 @@ function renderSelectedJob() {
   jd("jd-title").textContent = jdTitle(j);
   jd("jd-title").title = upload ? j.source_root : j.target_root;
   jd("jd-meta").textContent = running ? copying
-    : done && j.failed_items ? "[[js:ui.completed_with_errors]]" : jdStatuses[j.status]?.[1] || copying;
+    : done && upload ? uploadResult(j)[1] : done && j.failed_items ? "[[js:ui.completed_with_errors]]" : jdStatuses[j.status]?.[1] || copying;
   const planFiles = j.breakdown?.planned.files ?? total;
   const doneFiles = j.breakdown?.completed.files ?? j.completed_items;
   const counts = !planFiles && upload ? "[[js:ui.no_upload_needed]]" :
@@ -534,30 +547,75 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !jd("jd-more").hidden) {
     jdMenu(false);
     jd("jd-more-btn").focus();
-  } else if (event.key === "Escape" && jd("jd-close-box").classList.contains("open")) {
-    jdConfirmClose(false);
-    jd("jd-close").focus();
   }
 });
+
+// Bind both confirmations to the displayed job, even across background refreshes.
+let removal = null;
+const closeDialog = jd("jd-close-box"), closeWord = jd("jd-close-word"), closeOK = jd("jd-close-yes");
 function jdConfirmClose(open) {
-  const box = jd("jd-close-box");
+  if (removal?.timer) clearInterval(removal.timer);
+  removal = null;
+  if (closeDialog.open) closeDialog.close();
   jd("jd-close").setAttribute("aria-expanded", String(open));
-  if (open) {
-    box.classList.add("open");
-    jd("jd-close-no").focus();
-  } else {
-    box.classList.remove("open");
-  }
+  closeWord.value = "";
+  closeOK.disabled = true;
+  closeOK.textContent = "OK";
+  jd("jd-close-input").hidden = false;
+  jd("jd-close-final").hidden = true;
+  if (!open) return;
+  const job = jdSelected();
+  removal = {id:job.id, updated:job.updated_at};
+  jd("jd-close-target").textContent = jdTitle(job) + " · " + job.id;
+  closeDialog.showModal();
+  closeWord.focus();
 }
+const validRemoval = () => ["DELETE", "\u0423\u0414\u0410\u041B\u0418\u0422\u042C"].includes(closeWord.value);
+closeWord.addEventListener("input", () => {
+  closeOK.disabled = !removal || removal.busy || removal.challenge || !validRemoval();
+});
 jd("jd-close").addEventListener("click", () => {
-  if (!jd("jd-close").hidden) jdConfirmClose(!jd("jd-close-box").classList.contains("open"));
+  if (!jd("jd-close").hidden) jdConfirmClose(true);
 });
-jd("jd-close-no").addEventListener("click", () => {
-  jdConfirmClose(false);
-  jd("jd-close").focus();
-});
-jd("jd-close-yes").addEventListener("click", () => {
-  if (jd("jd-close-box").classList.contains("open")) return jdAction("close");
+closeDialog.addEventListener("cancel", () => jdConfirmClose(false));
+jd("jd-close-no").addEventListener("click", () => jdConfirmClose(false));
+closeOK.addEventListener("click", async () => {
+  const r = removal;
+  if (!r || r.busy || closeOK.disabled || !closeDialog.open) return;
+  if (jdSelected()?.id !== r.id || jdSelected().updated_at !== r.updated) return jdConfirmClose(false);
+  if (r.challenge) {
+    if (performance.now() < r.ready) return;
+    jdConfirmClose(false);
+    return jdAction("close", {challenge:r.challenge});
+  }
+  if (!validRemoval()) return;
+  closeOK.disabled = r.busy = true;
+  try {
+    const answer = await api("/api/jobs/" + encodeURIComponent(r.id) + "/close/prepare",
+      {method:"POST", body:{word:closeWord.value}});
+    if (r !== removal) return;
+    r.challenge = answer.challenge;
+    r.busy = false;
+    closeWord.value = "";
+    jd("jd-close-input").hidden = true;
+    jd("jd-close-final").hidden = false;
+    jd("jd-close-no").focus();
+    r.ready = performance.now() + 5000;
+    function tick() {
+      if (removal !== r) return;
+      const left = Math.ceil((r.ready - performance.now()) / 1000);
+      closeOK.textContent = left > 0 ? "[[js:ui.confirm_remove_time]]".replace("{0}", left) : "OK";
+      closeOK.disabled = left > 0;
+      if (left <= 0) clearInterval(r.timer);
+    }
+    r.timer = setInterval(tick, 125);
+    tick();
+  } catch (err) {
+    if (r === removal) {
+      jdConfirmClose(false);
+      toast(err.message);
+    }
+  }
 });
 jd("jd-cancel").addEventListener("click", () => {
   jd("jd-cancel-box").classList.add("open");
@@ -572,6 +630,7 @@ async function jdAction(action, body) {
   const j = jdSelected();
   if (!j || jd("jd-toggle-btn").disabled) return;
   const controls = ["jd-toggle-btn", "jd-cancel", "jd-cancel-yes", "btn-retry-all-q",
+    "jd-result-retry", "jd-deep", "jd-recheck",
     "jd-close", "jd-close-yes"].map(jd);
   controls.forEach(b => { b.disabled = true; });
   if (action === "pause") toast("[[js:ui.pausing]]");

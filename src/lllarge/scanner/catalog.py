@@ -24,6 +24,9 @@ class UploadCatalog:
     hashed_bytes: int = 0
     temporary: dict[tuple[str, str], str] = field(default_factory=dict)
 
+    # An explicit full check reads these originals even if a cached hash exists.
+    read_ids: set[str] = field(default_factory=set)
+
     def uncertain(self, size: int) -> bool:
         # A missing remote size cannot exclude any local file.
         return size not in self.sizes or 0 in self.unknown or size in self.unknown
@@ -78,7 +81,8 @@ async def refresh_catalog(
             for asset, part, movie, variant, digest in parts:
                 size = max(0, part.size_bytes)
                 candidate = size in catalog.sizes
-                if size and candidate and not digest and verify_content:
+                force = asset.remote_asset_id in catalog.read_ids
+                if size and verify_content and (force or (candidate and not digest)):
                     if should_stop and should_stop():
                         raise CatalogInterrupted
                     if progress:
@@ -87,8 +91,7 @@ async def refresh_catalog(
                     await asyncio.to_thread(
                         store.cache_verified_hash, service, account, part, variant, digest
                     )
-                    if not part.checksum:
-                        catalog.temporary[asset.remote_asset_id, variant] = digest
+                    catalog.temporary[asset.remote_asset_id, variant] = digest
                     catalog.hashed_bytes += size
                     verified += 1
                 if not digest or not size:

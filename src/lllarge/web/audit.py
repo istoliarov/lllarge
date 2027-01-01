@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 from lllarge.db.store import StateStore
@@ -54,8 +56,8 @@ class Snapshot:
         while page := store.catalog_page(service, after):
             after = page[-1].remote_asset_id
             for asset, part, _, variant, digest in _resources(store, service, account, page):
-                if plan and not digest:
-                    digest = plan.temporary.get((asset.remote_asset_id, variant))
+                if plan:
+                    digest = plan.temporary.get((asset.remote_asset_id, variant), digest)
                 key = (part.size_bytes, digest)
                 self.by_id[asset.remote_asset_id].append(key)
                 if part.size_bytes and digest:
@@ -145,7 +147,11 @@ def _claimed(items: list[ItemRecord]) -> set[str]:
 
 
 class UploadAudit:
-    def __init__(self, cloud: CloudCatalog):
+    # Measured from the first incomplete snapshot, never from the last attempt.
+    checkpoints = (300, 900, 1800)
+
+    def __init__(self, cloud: CloudCatalog, progress: Callable[[str, float], None]):
+        self.progress = progress
         self.cloud = cloud
         self.store = cloud.store
 
@@ -188,7 +194,9 @@ class UploadAudit:
                     )
         self.store.update_plan_matches(changes)
 
-    def _resolve(self, item: ItemRecord, snapshot: Snapshot) -> str:
+    def _resolve(
+        self, item: ItemRecord, snapshot: Snapshot, *, defer: bool, read_only: bool
+    ) -> str:
         # No name, timestamp or HTTP status alone can prove the original exists.
         parts = _parts(item, verify=True)
         ids = [snapshot.exact.get(key) for key in parts]
@@ -210,9 +218,11 @@ class UploadAudit:
                 companion_remote_asset_id=ids[1] if len(ids) == 2 else None,
                 clear_error=True,
             )
-        elif len(ids) == 2 and ids[0] and not current:
+        elif not read_only and len(ids) == 2 and ids[0] and not current:
             self.store.queue_live_video(item.id, ids[0])
             return "live_video"
+        elif defer:
+            return "waiting"
         else:
             self.store.update_item_status(
                 item.id,
@@ -223,26 +233,77 @@ class UploadAudit:
             return "unresolved"
         return "verified"
 
+    @staticmethod
+    def _disputed(item: ItemRecord) -> bool:
+        return item.status == "verifying" or (
+            item.status == "failed"
+            and item.upload_uncertain
+            and item.last_error_code == "UploadUnconfirmed"
+        )
+
+    def _plan(self, job: JobRecord, deep: bool, recover: set[int]) -> UploadCatalog:
+        plan = UploadCatalog(set())
+        for item in self._items(job):
+            if self._disputed(item) or item.id in recover:
+                plan.sizes.update(size for size, _ in _parts(item) if size > 0)
+            if deep and item.status == "completed":
+                plan.read_ids.update(_claimed([item]))
+        return plan
+
     def _finish(
-        self, job: JobRecord, account: str, stop: asyncio.Event, plan: UploadCatalog
-    ) -> bool:
+        self,
+        job: JobRecord,
+        account: str,
+        stop: asyncio.Event,
+        plan: UploadCatalog,
+        recover: set[int],
+        defer: bool,
+        read_only: bool,
+    ) -> str:
         snapshot = Snapshot(self.store, job.service, account, plan)
         pending = Counter()
+        unsent = []
         for item in self._items(job):
             if stop.is_set():
                 raise CatalogInterrupted
-            if item.status == "verifying":
-                pending[self._resolve(item, snapshot)] += 1
+            if self._disputed(item):
+                pending[self._resolve(item, snapshot, defer=defer, read_only=read_only)] += 1
+            elif item.id in recover:
+                parts = _parts(item, verify=True)
+                # A missing index entry alone never authorizes a new upload.
+                if parts and all(
+                    digest and not plan.uncertain(size) and (size, digest) not in snapshot.exact
+                    for size, digest in parts
+                ):
+                    unsent.append(item.id)
+                elif parts and all(key in snapshot.exact for key in parts):
+                    self.store.update_item_status(
+                        item.id,
+                        "completed",
+                        clear_error=True,
+                        remote_asset_id=snapshot.exact[parts[0]],
+                        companion_remote_asset_id=snapshot.exact[parts[1]]
+                        if len(parts) == 2
+                        else None,
+                    )
+        if stop.is_set():
+            raise CatalogInterrupted
+        waiting = pending.pop("waiting", 0)
         if pending:
             self.cloud.events.publish("audit_checks", dict(pending))
+        if unsent and self.store.recover_unsent(job.id, unsent):
+            return "send"
         if pending["live_video"]:
-            return True
+            return "send"
         items = self._items(job)
         results = [(snapshot.compare(i), i.id) for i in items if i.status == "completed"]
         counts = Counter(status for status, _ in results)
+        if defer and (waiting or counts["missing"]):
+            return "wait"
         before = self.store.baseline(job.id)
         report = snapshot.duplicates(before, _claimed(items), library=False, limit=0)
         counts.update(
+            recovery_attempted=self.store.review_state(job.id)["recovered"],
             groups=report["total"],
             copies=report["copies"],
             bytes=report["bytes"],
@@ -254,7 +315,17 @@ class UploadAudit:
             raise CatalogInterrupted
         self.store.save_audit(job.id, dict(counts), results)
         self.cloud.events.publish("audit_result", dict(counts))
-        return False
+        return "done"
+
+    async def _wait(self, job_id: str, deadline: float, stop: asyncio.Event) -> None:
+        self.progress(job_id, deadline)
+        try:
+            await asyncio.wait_for(stop.wait(), max(0, deadline - time.time()))
+        except TimeoutError:
+            return
+        finally:
+            self.progress(job_id, 0)
+        raise CatalogInterrupted
 
     async def run(self, job: JobRecord, final: bool, stop: asyncio.Event) -> bool:
         config = json.loads(job.config_json)
@@ -263,14 +334,16 @@ class UploadAudit:
         pending = self.store.list_items(job.id, status="verifying", limit=1).total
         if not account and job.service == "mock":
             return False
-        if not check and not (final and (pending or job.audit)):
+        state = self.store.review_state(job.id)
+        read_only = state["mode"] != "auto"
+        if not check and not read_only and not (final and (pending or job.audit)):
             return False
         auth = await self.cloud.backend.get_auth_state(include_quota=False)
         if not account or not auth.authenticated or account != auth.account_key:
             raise AuthExpiredError("Account changed")
         if not final:
             # A completed job without queued files is an explicit verification-only run.
-            if job.status == "completed" and not job.queued_items:
+            if read_only:
                 return False
             stamp = self.store.catalog_stamp(job.service, account)
             if job.status != "ready" or not stamp or config.get("plan_stamp") != stamp:
@@ -283,19 +356,50 @@ class UploadAudit:
             )
             return False
 
-        def candidates():
-            items = self.store.list_items(job.id, status="verifying", limit=pending).items
-            return {size for item in items for size, _ in _parts(item) if size > 0}
-
-        plan = UploadCatalog(await asyncio.to_thread(candidates) if pending else set())
-        await self.cloud.refresh(
-            account,
-            plan if plan.sizes else None,
-            verify=bool(plan.sizes),
-            phase="final",
-            stop=stop.is_set,
+        # A resumed review preserves its deadline. A manual check is one read-only pass.
+        step, started = state["step"], state["started"]
+        deadlines = () if read_only else self.checkpoints
+        recover = (
+            await asyncio.to_thread(self.store.recovery_candidates, job.id)
+            if check and not read_only and not state["recovered"]
+            else set()
         )
-        return await asyncio.to_thread(self._finish, job, account, stop, plan)
+        while not stop.is_set():
+            if started is not None and step < len(deadlines):
+                await self._wait(job.id, started + deadlines[step], stop)
+                if stop.is_set():
+                    raise CatalogInterrupted
+                # Coalesce elapsed deadlines after a long pause.
+                step += 1
+                while step < len(deadlines) and started + deadlines[step] <= time.time():
+                    step += 1
+                auth = await self.cloud.backend.get_auth_state(include_quota=False)
+                if not auth.authenticated or auth.account_key != account:
+                    raise AuthExpiredError("Account changed")
+            plan = await asyncio.to_thread(self._plan, job, state["mode"] == "deep", recover)
+            verify = bool(plan.sizes or plan.read_ids)
+            await self.cloud.refresh(
+                account,
+                plan if verify else None,
+                verify=verify,
+                phase="final",
+                stop=stop.is_set,
+            )
+            outcome = await asyncio.to_thread(
+                self._finish,
+                job,
+                account,
+                stop,
+                plan,
+                recover,
+                step < len(deadlines),
+                read_only,
+            )
+            if outcome != "wait":
+                return outcome == "send"
+            started = started or time.time()
+            self.store.review_checkpoint(job.id, started, step)
+        raise CatalogInterrupted
 
     async def report(self, account: str, job: JobRecord | None, deep: bool, offset: int) -> dict:
         service = self.cloud.backend.service_name

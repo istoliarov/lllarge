@@ -42,7 +42,7 @@ def start(setup, job_id):
     return client.get(url).json()
 
 
-def test_fresh_cloud_beats_local_and_new_group_excludes_old_duplicates(setup):
+def test_fresh_cloud_beats_local_and_new_group_excludes_old_duplicates(setup, confirm_removal):
     client, backend, source, ctx = setup
     request = {"paths": [str(source)]}
     job = client.post(PLAN, json=request).json()["job_id"]
@@ -62,7 +62,7 @@ def test_fresh_cloud_beats_local_and_new_group_excludes_old_duplicates(setup):
     assert sum(m["job"] for m in report["groups"][0]["members"]) == 1
     assert report["bytes"] == 8
     assert client.post(REPORT).json()["total"] == 2
-    client.post("/api/jobs/" + job + "/close").raise_for_status()
+    confirm_removal(client, "/api/jobs/" + job).raise_for_status()
     assert ctx.store.baseline(job) == set()
     assert client.post(REPORT, params={"job_id": job}).status_code == 404
 
@@ -109,7 +109,8 @@ def test_registration_lost_one_final_pass_no_replay(setup, status):
     assert "one.jpg" not in json.dumps(journal)
 
 
-def test_unconfirmed_conflict_never_replayed_by_retry_all(setup):
+def test_unconfirmed_conflict_never_replayed_by_retry_all(setup, monkeypatch):
+    monkeypatch.setattr("lllarge.web.audit.UploadAudit.checkpoints", ())
     client, backend, source, ctx = setup
     attempts = []
 
@@ -205,6 +206,149 @@ def test_deep_groups_require_both_live_resources(setup):
     assert result["groups"][0]["live"]
     assert {m["name"] for m in result["groups"][0]["members"]} == {"a.heic", "c.heic"}
     assert len(backend.hash_calls) == 3
+
+
+@pytest.mark.parametrize("appears", [1, 2, 3, None])
+def test_scheduled_review_never_sends_an_uncertain_upload_again(setup, monkeypatch, appears):
+    client, backend, source, ctx = setup
+    deadlines = []
+    sends = []
+
+    async def lost(*args, **kwargs):
+        sends.append(1)
+        error = PermanentAssetError("lost", http_status=409)
+        error.upload_uncertain = True
+        raise error
+
+    async def advance(self, job_id, deadline, stop):
+        deadlines.append(deadline)
+        if len(deadlines) == appears:
+            backend.seed_remote_asset(asset_id="late", filename="copy.jpg", payload=b"original")
+
+    monkeypatch.setattr("lllarge.web.audit.UploadAudit._wait", advance)
+    backend.upload_file = lost
+    job = client.post(PLAN, json={"paths": [str(source)]}).json()["job_id"]
+    result = start(setup, job)
+    assert result["status"] == "completed"
+    initial = ctx.store.review_state(job)["started"]
+    assert [d - initial for d in deadlines] == [300, 900, 1800][: (appears or 3)]
+    assert result["completed_items"] == int(appears is not None)
+    assert result["audit"]["unresolved"] == int(appears is None)
+    assert sends == [1]
+
+
+@pytest.mark.parametrize(
+    "case", ["safe", "permanent", "partial", "still_offline", "changed", "other_device"]
+)
+def test_one_extra_attempt_only_for_proven_unsent_uploads(setup, case):
+    client, backend, source, ctx = setup
+    ctx.engine.max_retries = 1
+    send = backend.upload_file
+    calls = []
+
+    async def outage(path, *, on_progress):
+        calls.append(1)
+        if len(calls) == 2 and case == "safe":
+            return await send(path, on_progress=on_progress)
+        if case == "partial":
+            on_progress(3, 8)
+        if case == "changed":
+            path.write_bytes(b"modified")
+        if case == "other_device":
+            backend.seed_remote_asset(asset_id="phone", filename="two.jpg", payload=b"original")
+        if case == "permanent":
+            raise PermanentAssetError("rejected")
+        raise TransientNetworkError("before registration")
+
+    backend.upload_file = outage
+    job = client.post(PLAN, json={"paths": [str(source)]}).json()["job_id"]
+    done = start(setup, job)
+    assert done["status"] == "completed"
+    eligible = case in ("safe", "still_offline")
+    assert len(calls) == 1 + eligible
+    assert done["audit"]["recovery_attempted"] == int(eligible)
+    assert done["completed_items"] == int(case in ("safe", "other_device"))
+    if case == "still_offline":
+        assert start(setup, job)["failed_items"] == 1
+        assert len(calls) == 2
+
+
+def test_deep_check_reads_only_job_originals_and_reports_changed_bytes(setup):
+    client, backend, source, ctx = setup
+    backend.seed_remote_asset(asset_id="other", filename="other.jpg", payload=b"unrelated")
+    job = client.post(PLAN, json={"paths": [str(source)]}).json()["job_id"]
+    url = "/api/jobs/" + job
+    assert client.post(url + "/start?deep=true").status_code == 409
+    assert start(setup, job)["audit"]["verified"] == 1
+    rid = ctx.store.list_items(job).items[0].remote_asset_id
+    # Do not trust even a well-formed cached hash during an explicit full check.
+    backend.remote_payloads[rid] = b"modified"
+    client.post(url + "/start?deep=true").raise_for_status()
+    client.portal.call(ctx.engine.wait_job, job, 5)
+    assert backend.hash_calls == [(rid, False)]
+    assert client.get(url).json()["audit"]["different"] == 1
+    rows = client.get(url + "/items?tab=queue&reason=review").json()
+    assert rows["total"] == 1 and rows["items"][0]["audit_status"] == "different"
+    assert backend.upload_calls == ["one.jpg"]
+    assert (source / "one.jpg").read_bytes() == b"original"
+
+
+def test_pause_during_index_wait_keeps_deadline_and_prevents_replay(setup, monkeypatch):
+    client, backend, source, ctx = setup
+    waiting = threading.Event()
+    original = backend.upload_file
+    deadlines = []
+
+    async def delayed(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        backend.remote_assets.clear()
+        return result
+
+    async def wait(self, job_id, deadline, stop):
+        deadlines.append(deadline)
+        waiting.set()
+        if len(deadlines) == 1:
+            await stop.wait()
+
+    backend.upload_file = delayed
+    monkeypatch.setattr("lllarge.web.audit.UploadAudit._wait", wait)
+    job = client.post(PLAN, json={"paths": [str(source)]}).json()["job_id"]
+    url = "/api/jobs/" + job
+    client.post(url + "/start").raise_for_status()
+    assert waiting.wait(3)
+    assert client.post(url + "/pause").json()["status"] == "paused"
+    done = start(setup, job)
+    assert deadlines[0] == deadlines[1] and len(deadlines) == 4
+    assert done["audit"]["missing"] == 1
+    assert backend.upload_calls == ["one.jpg"]
+
+
+def test_removal_requires_exact_word_delay_and_current_job(setup, monkeypatch):
+    client, backend, source, ctx = setup
+    now = 1.0
+    monkeypatch.setattr("lllarge.web.routes.jobs.monotonic", lambda: now)
+    job = client.post(PLAN, json={"paths": [str(source)]}).json()["job_id"]
+    start(setup, job)
+    url = "/api/jobs/" + job + "/close"
+    other = ctx.store.create_job(
+        direction="upload", service="mock", source_root="a", target_root="b", status="cancelled"
+    )
+    assert client.post(url).status_code == 409
+    for word in ("", "delete", "DELETE ", "Удалить"):
+        assert client.post(url + "/prepare", json={"word": word}).status_code == 400
+    first = client.post(url + "/prepare", json={"word": "DELETE"}).json()
+    now += 121
+    assert client.post(url, json=first).status_code == 409
+    second = client.post(url + "/prepare", json={"word": "УДАЛИТЬ"}).json()
+    now += 4.99
+    assert client.post(url, json=second).status_code == 409
+    now += 0.02
+    assert client.post("/api/jobs/" + other.id + "/close", json=second).status_code == 409
+    assert client.post(url, json=first).status_code == 409
+    assert client.post(url, json=second).is_success
+    assert client.post(url, json=second).status_code == 404
+    assert (source / "one.jpg").read_bytes() == b"original"
+    assert list(backend.remote_payloads.values()) == [b"original"]
 
 
 def test_diagnostics_correlate_conflict_without_recording_identifiers(setup):

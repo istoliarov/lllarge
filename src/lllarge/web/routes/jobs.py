@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections import Counter
 from itertools import chain
+from time import monotonic
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -16,6 +18,14 @@ from lllarge.i18n import localized_error, tr
 from lllarge.models import JobRecord, PaginatedItems
 from lllarge.web.catalog import CloudCatalog
 from lllarge.web.context import AppContext
+
+
+class RemovalRequest(BaseModel):
+    word: str
+
+
+class RemovalConfirmation(BaseModel):
+    challenge: str
 
 
 class RetryFailedRequest(BaseModel):
@@ -50,11 +60,11 @@ def build_router(ctx: AppContext, cloud: CloudCatalog, job_actions: Counter[str]
         "/api/jobs/{job_id}/start",
         response_model=JobRecord,
     )
-    async def start_job(job_id: str) -> JobRecord:
+    async def start_job(job_id: str, deep: bool = False) -> JobRecord:
         if ctx.store.get_job(job_id) is None:
             raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
         try:
-            await ctx.engine.start_job(job_id)
+            await ctx.engine.start_job(job_id, deep=deep)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         job = ctx.store.get_job(job_id)
@@ -86,12 +96,42 @@ def build_router(ctx: AppContext, cloud: CloudCatalog, job_actions: Counter[str]
         assert job is not None
         return job
 
-    @router.post("/api/jobs/{job_id}/close")
-    async def close_job(job_id: str) -> dict[str, bool]:
-        # A start or retry can still be awaiting account validation before the
-        # engine has a running task. The current request itself counts as one.
-        if job_actions[job_id] > 1:
+    # In-memory, session-scoped challenges. No confirmation survives a restart.
+    removals: dict[str, tuple[str, str, float]] = {}
+
+    def removable_job(job_id: str) -> JobRecord:
+        job = ctx.store.get_job(job_id)
+        if not job:
+            raise HTTPException(404, tr("msg.task_not_found"))
+        if job_actions[job_id] > 1 or ctx.engine.is_running(job_id):
             raise HTTPException(409, tr("msg.wait_task"))
+        if job.status not in ("completed", "cancelled"):
+            raise HTTPException(409, tr("msg.finish_task"))
+        return job
+
+    @router.post("/api/jobs/{job_id}/close/prepare")
+    async def prepare_close(job_id: str, req: RemovalRequest) -> dict[str, str]:
+        job = removable_job(job_id)
+        removals.pop(job_id, None)
+        if req.word not in ("DELETE", "УДАЛИТЬ"):
+            raise HTTPException(400, tr("msg.confirm_remove"))
+        challenge = secrets.token_urlsafe(24)
+        removals[job_id] = (challenge, job.updated_at, monotonic())
+        return {"challenge": challenge}
+
+    @router.post("/api/jobs/{job_id}/close")
+    async def close_job(job_id: str, req: RemovalConfirmation | None = None) -> dict[str, bool]:
+        job = removable_job(job_id)
+        approval = removals.get(job_id)
+        if (
+            not req
+            or not approval
+            or req.challenge != approval[0]
+            or approval[1] != job.updated_at
+            or not 5 <= monotonic() - approval[2] < 120
+        ):
+            raise HTTPException(409, tr("msg.confirm_remove"))
+        del removals[job_id]
         try:
             ctx.engine.close_job(job_id)
         except KeyError:

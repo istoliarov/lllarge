@@ -56,13 +56,19 @@
             </div>
           </div>
 
-          <div class="confirm-box" id="jd-close-box" role="group" aria-labelledby="jd-close-text">
-            <span id="jd-close-text">[[ui.remove_task_prompt]]</span>
+          <dialog id="jd-close-box" aria-labelledby="jd-close-title" aria-describedby="jd-close-text">
+            <h3 id="jd-close-title">[[ui.remove_from_list]]</h3>
+            <strong id="jd-close-target"></strong>
+            <p id="jd-close-text">[[ui.remove_task_prompt]]</p>
+            <label id="jd-close-input">[[ui.confirm_remove_word]]
+              <input id="jd-close-word" type="text" autocomplete="off" spellcheck="false" maxlength="7">
+            </label>
+            <p id="jd-close-final" aria-live="polite" hidden>[[ui.confirm_remove_final]]</p>
             <div class="row">
-              <button class="m3-btn sm" id="jd-close-no">[[ui.keep_task]]</button>
-              <button class="m3-btn tonal sm" id="jd-close-yes">[[ui.remove_from_list]]</button>
+              <button class="m3-btn sm" id="jd-close-no">[[ui.cancel]]</button>
+              <button class="m3-btn danger sm" id="jd-close-yes" disabled>OK</button>
             </div>
-          </div>
+          </dialog>
 
           <div class="confirm-box" id="jd-cancel-box">
             <span>[[ui.cancel_task_prompt]]</span>
@@ -105,6 +111,20 @@
             </div>
           </div>
 
+          <section id="jd-result" hidden aria-labelledby="jd-result-title">
+            <div>
+              <h3 id="jd-result-title" aria-live="polite"></h3>
+              <p id="jd-result-detail"></p>
+            </div>
+            <div class="row" id="jd-result-actions">
+              <button class="m3-btn sm tonal" id="jd-result-review">[[ui.review_files]]</button>
+              <button class="m3-btn sm tonal" id="jd-result-issues">[[ui.issues_link]]</button>
+              <button class="m3-btn sm tonal" id="jd-result-retry">[[ui.retry_all]]</button>
+              <button class="m3-btn sm" id="jd-result-copies">[[ui.view_duplicates]]</button>
+              <button class="m3-btn sm" id="jd-deep">[[ui.full_check]]</button>
+              <button class="m3-btn sm" id="jd-result-report">[[ui.report]]</button>
+            </div>
+          </section>
           <details class="jd-files" id="jd-files">
             <summary>
               <svg viewBox="0 0 24 24" class="muted" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></svg>

@@ -78,6 +78,14 @@ CREATE TABLE IF NOT EXISTS download_parts (
     file_id TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS upload_review (
+    job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL DEFAULT 'auto',
+    recovered INTEGER NOT NULL DEFAULT 0,
+    started REAL,
+    step INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS attempts (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id             INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
