@@ -225,7 +225,13 @@ class CloudCatalog:
                     self.events.publish("catalog_hashed", {"bytes": plan.hashed_bytes})
                 self.confirmed = True
                 self.schedule(REFRESH_INTERVAL)
-                self.events.publish("remote_index_synced", {"indexed": total})
+                self.events.publish(
+                    "remote_index_synced",
+                    {
+                        "indexed": total,
+                        "revision": self.store.catalog_revision(self.backend.service_name),
+                    },
+                )
                 return total
             except CatalogInterrupted:
                 self.schedule(BUSY_DELAY)

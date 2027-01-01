@@ -4,6 +4,10 @@
 
 We welcome issues and pull requests in English and Russian. Start with the [user guide](docs/guide/en.md). For a bug report, include the app and Windows versions, the steps to reproduce and what you expected. Report security issues [privately](SECURITY.md).
 
+## Third-party projects
+
+Before studying, comparing, citing or using an application or library, verify that its own GitHub repository has at least 1,000 stars. Skip projects whose count is lower or unverified. Direct dependencies and CI actions also follow the [maintenance requirements](AGENTS.md#dependencies-tests-and-documentation).
+
 ## Run the app locally
 
 Install Python 3.12–3.15, [uv](https://docs.astral.sh/uv/) and Node.js for the JavaScript tests. Create a branch from `master` and use your GitHub noreply address for commits.

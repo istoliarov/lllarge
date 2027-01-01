@@ -10,8 +10,8 @@ import math
 import re
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable
-from contextlib import closing
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing, asynccontextmanager, closing
 from contextvars import ContextVar
 from itertools import islice
 from pathlib import Path
@@ -40,13 +40,17 @@ from lllarge.backends.base import (
     RequestOutcome,
     UploadReceipt,
     UploadResult,
+    VideoVariant,
 )
 from lllarge.backends.confirmations import UploadConfirmations, unconfirmed
 from lllarge.backends.ipd_auth import ChallengeExpiredError, IpdService
+from lllarge.backends.media import MediaReader
 from lllarge.backends.photos_api import PhotosAPI
 from lllarge.backends.photos_http import check_status, get_original, parse_retry_after
+from lllarge.backends.photos_library import PhotosLibrary
 from lllarge.backends.reconciliation import UploadReconciliation
 from lllarge.backends.request_pacer import RequestPacer
+from lllarge.backends.smart_switch import UploadMetadata
 from lllarge.backends.upload_stream import monitor_upload
 from lllarge.errors import (
     AuthExpiredError,
@@ -190,6 +194,7 @@ class ICloudPhotosBackend:
     """
 
     service_name: ServiceName = "icloud_photos"
+    smart_features = frozenset({"albums", "clips", "dates", "favorites", "live_pair"})
 
     def __init__(
         self,
@@ -203,6 +208,7 @@ class ICloudPhotosBackend:
         self._meta_path = self.sessions_dir / "ipd_account_meta.json"
         self._service_factory = service_factory
         self._api: Any | None = None
+        self._media: MediaReader | None = None
         self._pacer = RequestPacer(is_paused=lambda: not _can_send.get()())
         self._confirmations = UploadConfirmations()
         self._reconciliation = UploadReconciliation(
@@ -215,6 +221,8 @@ class ICloudPhotosBackend:
         self._next_request = 0.0
         self._account_hint: str | None = self._load_account_hint()
         self._asset_cache: OrderedDict[str, Any] = OrderedDict()
+        self._album_positions: OrderedDict[str, int] = OrderedDict()
+        self._album_lock = asyncio.Lock()
         self._cache_lock = Lock()
 
     def upload_pace_since(self) -> float:
@@ -479,6 +487,8 @@ class ICloudPhotosBackend:
         if isinstance(self._api, IpdService):
             self._api.session.close()
         self._api = None
+        self._album_positions = OrderedDict()
+        self._media = None
         self._account_hint = None
         self._reconciliation.clear_hints()
         self._confirmations.reset_timing()
@@ -588,7 +598,59 @@ class ICloudPhotosBackend:
             is_live_photo=is_live,
             live_video_size_bytes=video_size,
             live_video_checksum=video_checksum or getattr(live_video, "checksum", None),
+            duration_seconds=getattr(photo, "duration_seconds", None),
         )
+
+    @asynccontextmanager
+    async def _media_reader(self) -> AsyncIterator[MediaReader]:
+        # Reads must stay on the active login. A late request must never restore a session.
+        api = self._api
+
+        def active() -> bool:
+            return (
+                api is not None
+                and self._api is api
+                and api.is_trusted_session
+                and not api.requires_2fa
+            )
+
+        try:
+            if not active():
+                raise AuthExpiredError("Gallery session ended", http_status=401)
+            photos = await asyncio.to_thread(self._photos, api)
+            if not active():
+                raise AuthExpiredError("Gallery session changed", http_status=401)
+            if self._media is None:
+                self._media = MediaReader(photos, self.bandwidth, active)
+            yield self._media
+        except AuthExpiredError:
+            if self._api is api and self._media is not None:
+                self._media.invalidate()
+            raise
+        except (FileNotFoundError, LLLargeError):
+            raise
+        except Exception as exc:
+            # Never propagate request exceptions containing signed URLs to the local API.
+            error = _classify_icloud_exception(exc)
+            if not isinstance(error, LLLargeError):
+                error = TransientNetworkError("Gallery request failed")
+            raise error from None
+
+    async def preview(self, asset: RemoteAsset, *, large: bool = False) -> bytes:
+        async with self._media_reader() as reader:
+            return await reader.preview(asset, large)
+
+    async def video_variants(self, asset: RemoteAsset) -> list[VideoVariant]:
+        async with self._media_reader() as reader:
+            return await reader.video_variants(asset)
+
+    async def video_chunks(
+        self, asset: RemoteAsset, variant: VideoVariant, start: int, end: int
+    ) -> AsyncGenerator[bytes]:
+        async with self._media_reader() as reader:
+            async with aclosing(reader.video_chunks(asset, variant, start, end)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
 
     async def catalog_cursor(self) -> str | None:
         # Capture before enumeration. A change during pagination must invalidate reuse.
@@ -628,6 +690,72 @@ class ICloudPhotosBackend:
             # The cursor may have expired. Fall back to the full metadata listing.
             return False
 
+    async def _library_action[T](self, action: Callable[[PhotosLibrary], T]) -> T:
+        # Keep reads and the conditional write on the exact session selected
+        # by the job. Never restore credentials in the middle of an action.
+        api = self._api
+
+        def validate() -> None:
+            if (
+                api is None
+                or self._api is not api
+                or api.requires_2fa
+                or not api.is_trusted_session
+            ):
+                raise AuthExpiredError("Photos session changed", http_status=401)
+
+        def request(path: str, payload: dict) -> dict:
+            validate()
+            response = self._photos(api).cloudkit(path, payload)
+            validate()
+            return response
+
+        try:
+            library = PhotosLibrary(
+                request,
+                account=AuthState(account_hint=self._account_hint).account_key,
+                positions=self._album_positions,
+            )
+            return await asyncio.to_thread(action, library)
+        except LLLargeError:
+            raise
+        except Exception as exc:
+            error = _classify_icloud_exception(exc)
+            if not isinstance(error, LLLargeError):
+                error = PermanentAssetError("Unsupported Photos library operation")
+            raise error from exc
+
+    async def list_albums(self) -> dict[str, str]:
+        return await self._library_action(PhotosLibrary.list_albums)
+
+    async def _album_write[T](self, action: Callable[[PhotosLibrary], T]) -> T:
+        # Concurrent additions share the ordering cursor. Never run a queued
+        # operation against an account that signed in while it was waiting.
+        api = self._api
+        async with self._album_lock:
+            if not self._account_hint or self._api is not api:
+                raise AuthExpiredError("Photos session changed", http_status=401)
+            return await self._library_action(action)
+
+    async def create_album(self, name: str, key: str) -> str:
+        return await self._album_write(lambda lib: lib.create_album(name, key))
+
+    async def find_created_album(self, key: str) -> str | None:
+        return await self._library_action(lambda lib: lib.find_created_album(key))
+
+    async def add_to_album(self, album_id: str, asset_id: str) -> bool:
+        await self._album_write(lambda lib: lib.add_to_album(album_id, asset_id))
+        return True
+
+    async def album_contains(self, album_id: str, asset_id: str) -> bool:
+        return await self._library_action(lambda lib: lib.album_contains(album_id, asset_id))
+
+    async def is_favorite(self, asset_id: str) -> bool:
+        return await self._library_action(lambda lib: lib.is_favorite(asset_id))
+
+    async def mark_favorite(self, asset_id: str) -> None:
+        await self._library_action(lambda lib: lib.mark_favorite(asset_id))
+
     async def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]:
         try:
             album = await asyncio.to_thread(lambda: self._photos(self._require_api()).all)
@@ -643,6 +771,8 @@ class ICloudPhotosBackend:
                     yield asset
             if hasattr(album, "__len__") and await asyncio.to_thread(len, album) > received:
                 raise TransientNetworkError("Incomplete cloud catalog")
+            if self._media is not None:
+                self._media.invalidate()
         except LLLargeError:
             raise
         except Exception as exc:
@@ -756,10 +886,13 @@ class ICloudPhotosBackend:
         self,
         source_path: Path,
         *,
+        metadata: UploadMetadata | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult:
         size = to_os_path(source_path).stat().st_size
-        result = await self.register_upload(source_path, on_progress=on_progress)
+        if metadata:
+            size = metadata.size(size)
+        result = await self.register_upload(source_path, metadata=metadata, on_progress=on_progress)
         if isinstance(result, UploadReceipt):
             return await self.confirm_upload(result, size, can_poll=lambda: True)
         return result
@@ -768,6 +901,7 @@ class ICloudPhotosBackend:
         self,
         source_path: Path,
         *,
+        metadata: UploadMetadata | None = None,
         on_progress: ProgressCallback | None = None,
         can_send: Callable[[], bool] = lambda: True,
     ) -> UploadReceipt | UploadResult:
@@ -775,6 +909,10 @@ class ICloudPhotosBackend:
             api = self._require_api()
             os_path = to_os_path(source_path)
             total = os_path.stat().st_size
+            if metadata:
+                total = metadata.size(total)
+                metadata.capture_time()
+            filename = metadata.name(source_path) if metadata else source_path.name
             body_read = False
 
             def progress(done: int, size: int) -> None:
@@ -789,13 +927,19 @@ class ICloudPhotosBackend:
                 photos = self._photos(api)
                 with monitor_upload(photos.session, os_path, total, self.bandwidth, progress):
                     if callable(getattr(photos, "upload_file", None)):
-                        receipt = photos.upload_file(os_path)
+                        receipt = (
+                            photos.upload_file(os_path, metadata=metadata)
+                            if metadata
+                            else photos.upload_file(os_path)
+                        )
                         body_read = True
                         if not isinstance(receipt, UploadReceipt):
                             raise unconfirmed()
                         if not receipt.reused_upload:
                             progress(total, total)
                         return receipt
+                    if metadata:
+                        raise PermanentAssetError("Upload metadata unsupported by this transport")
                     asset = photos.upload(str(os_path))
             except (ConfirmationDeferred, RequestDeferred):
                 # Admission failed locally, before sending the registration.
@@ -805,7 +949,7 @@ class ICloudPhotosBackend:
                 if body_read or getattr(exc, "registration_started", False):
                     available = self._reconciliation.remember_hint(
                         api,
-                        source_path.name,
+                        filename,
                         total,
                         getattr(exc, "receipt_hint", None),
                         getattr(exc, "original_checksum", None),

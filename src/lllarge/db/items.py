@@ -49,6 +49,7 @@ class ItemStore(Database):
                 it.get("last_error_code"),
                 it.get("last_error_user_message"),
                 it.get("last_error_message"),
+                it.get("smart_json"),
                 now,
             )
             for it in items
@@ -62,9 +63,9 @@ class ItemStore(Database):
                     captured_at, status, skip_reason, duplicate_of_path,
                     retry_count, next_retry_at, remote_asset_id, remote_fingerprint,
                     last_error_code, last_error_user_message, last_error_message,
-                    updated_at
+                    smart_json, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -397,6 +398,7 @@ class ItemStore(Database):
                         last_error_message = NULL, updated_at = ?, upload_uncertain = 0,
                         pending_master_id = NULL, pending_asset_id = NULL
                     WHERE job_id = ? AND status = 'failed' AND id = ? AND upload_uncertain = 1
+                        AND (smart_json IS NULL OR sha256 IS NOT NULL)
                         AND last_error_code = 'UploadUnconfirmed'
                     """,
                     (now, job_id, item_ids[0]),
@@ -415,6 +417,7 @@ class ItemStore(Database):
                     last_error_code = NULL, last_error_user_message = NULL,
                     last_error_message = NULL, updated_at = ?
                 WHERE job_id = ? AND status = 'failed'{selected}
+                    AND (smart_json IS NULL OR sha256 IS NOT NULL)
                 """,
                 [now, job_id, *(item_ids or [])],
             )

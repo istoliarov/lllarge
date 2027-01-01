@@ -10,7 +10,8 @@ function connectSSE() {
     connected = true;
   });
   es.addEventListener("catalog_idle", refreshStorage);
-  es.addEventListener("remote_index_synced", () => {
+  es.addEventListener("remote_index_synced", event => {
+    gallery.synced(JSON.parse(event.data).revision);
     if (!copyBusy && !state.selectedRemoteIds.size && !ui("new-download").hidden &&
         document.querySelector('[data-panel="new"].active')) refreshRemoteBrowser();
   });
@@ -38,8 +39,13 @@ function connectSSE() {
     });
   });
   es.addEventListener("job_runtime", ev => updateRuntime(JSON.parse(ev.data)));
-  es.addEventListener("auth_updated", () => refreshAuth());
-  es.addEventListener("auth_expired", () => refreshAuth());
+  for (const event of ["auth_updated", "auth_expired"]) {
+    es.addEventListener(event, () => {
+      if (event === "auth_expired") gallery.expire();
+      else gallery.reset();
+      refreshAuth();
+    });
+  }
   es.addEventListener("update_status", ev => renderUpdateInfo(JSON.parse(ev.data)));
   es.addEventListener("update_progress", ev => {
     const d = JSON.parse(ev.data);

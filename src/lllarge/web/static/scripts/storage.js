@@ -17,6 +17,7 @@ function nextIndexCheck(s, now = Date.now()) {
   return minutes < 1 ? "[[js:ui.now]]" : minutes === 1 ? "[[js:ui.in_less_than_a_minute]]" : "[[js:ui.in]] " + minutes + " [[js:ui.min]]";
 }
 function renderIndex(s) {
+  gallery.status(s);
   const login = s.needs_login || copyAccount === null;
   const busy = s.refreshing || manualRefresh;
   const current = s.confirmed && Date.now() - Date.parse(s.verified_at) < 3600000;

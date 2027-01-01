@@ -355,12 +355,23 @@ class TransferEngine:
         ):
             raise ValueError(tr("msg.storage_full"))
 
-    async def start_job(self, job_id: str, *, deep: bool = False) -> None:
+    async def start_job(
+        self, job_id: str, *, deep: bool = False, smart_revision: str | None = None
+    ) -> None:
         await self._validate_account(job_id)
         if self.is_running(job_id):
             return
         job = self.store.get_job(job_id)
         assert job is not None
+        config = json.loads(job.config_json)
+        if config.get("smart_switch"):
+            from lllarge.scanner.smart_plan import validate_plan
+
+            await asyncio.to_thread(validate_plan, self.store, job_id, config, smart_revision)
+            await self._validate_account(job_id)
+            job = self.store.get_job(job_id)
+            if not job or self.is_running(job_id):
+                raise ValueError(tr("msg.cannot_start"))
         if self.catalog_busy() or (self.audit and self.has_running_jobs()):
             raise ValueError(tr("msg.wait_verification"))
         if job.status not in ("ready", "paused", "paused_auth", "completed"):
@@ -393,6 +404,9 @@ class TransferEngine:
             "retry_in_sec": 0,
             "retry_attempt": 0,
         }
+        if config.get("smart_switch"):
+            with self.store.transaction() as conn:
+                conn.execute("UPDATE smart_plans SET confirmed=1 WHERE job_id=?", (job_id,))
         self.store.update_job_status(job_id, "running")
         self._progress[job_id] = TransferProgress(time.monotonic())
         self.events.publish("job_status", {"job_id": job_id, "status": "running"})

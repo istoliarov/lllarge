@@ -10,6 +10,10 @@
             <button data-dir="download" aria-pressed="false"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> [[ui.to_computer]]</button>
           </div>
           <button id="copy-settings" class="m3-btn sm"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0"/></svg> [[ui.options]]</button>
+          <div class="m3-seg" id="library-view" role="group" aria-label="[[ui.gallery_view]]" hidden>
+            <button data-view="list" class="active" aria-pressed="true"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg> [[ui.gallery_list]]</button>
+            <button data-view="grid" aria-pressed="false"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg> [[ui.gallery]]</button>
+          </div>
         </div>
         <div id="new-upload" class="copy-stack">
           <div class="m3-card" id="up-source">
@@ -38,6 +42,96 @@
               <div id="up-list" class="inset"></div>
               <div id="up-pages" class="row"></div>
             </div>
+            <div id="ss-wait" class="between" hidden>
+              <span id="ss-progress" class="muted" role="status"></span>
+              <button class="m3-btn sm" id="ss-stop">[[ui.cancel]]</button>
+              <button class="m3-btn sm" id="ss-retry" hidden>[[ui.retry]]</button>
+            </div>
+            <section id="ss-picker" class="ss-section" aria-labelledby="ss-title" hidden>
+              <div class="between">
+                <h3 id="ss-title" tabindex="-1">Samsung Smart Switch</h3>
+                <span class="muted">[[ui.ss_estimate]]</span>
+              </div>
+              <div id="ss-backups" class="ss-list"></div>
+              <div class="row" id="ss-backup-pages"></div>
+              <label class="ss-check" id="ss-ordinary-box" hidden>
+                <input type="checkbox" id="ss-ordinary">[[ui.ss_ordinary]]
+              </label>
+              <div class="ss-fields">
+                <label>[[ui.ss_scope]]
+                  <select id="ss-scope">
+                    <option value="all">[[ui.ss_all_media]]</option>
+                    <option value="camera">[[ui.ss_camera]]</option>
+                    <option value="custom">[[ui.ss_custom]]</option>
+                  </select>
+                </label>
+                <label>[[ui.ss_media]]
+                  <select id="ss-media">
+                    <option value="all">[[ui.ss_both]]</option>
+                    <option value="photo">[[ui.ss_photos]]</option>
+                    <option value="video">[[ui.ss_videos]]</option>
+                  </select>
+                </label>
+              </div>
+              <span class="muted" id="ss-camera-hint" hidden>[[ui.ss_camera_hint]]</span>
+              <label class="ss-check"><input type="checkbox" id="ss-liked">[[ui.ss_favorites_only]]</label>
+              <label class="ss-check" id="ss-origins-box"><input type="checkbox" id="ss-origins">[[ui.ss_include_origins]]</label>
+              <details class="disclosure compact" id="ss-dates">
+                <summary>[[ui.ss_dates]]</summary>
+                <div class="ss-fields">
+                  <label>[[ui.ss_from]]<input type="date" id="ss-from"></label>
+                  <label>[[ui.ss_to]]<input type="date" id="ss-to"></label>
+                  <label>[[ui.ss_offset]]<select id="ss-offset"><option value="">[[ui.ss_offset_unknown]]</option></select></label>
+                </div>
+                <label class="ss-check"><input type="checkbox" id="ss-undated" checked>[[ui.ss_include_undated]]</label>
+              </details>
+              <div class="ss-motion">
+                <div class="ss-fields">
+                  <label>Samsung Motion Photo · [[ui.to_icloud]]
+                    <select id="ss-motion">
+                      <option value="original">[[ui.ss_original]]</option>
+                      <option value="clip" id="ss-clip">[[ui.ss_clip]]</option>
+                      <option value="pair" id="ss-pair" hidden disabled>[[ui.ss_pair]]</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="muted" id="ss-pair-hint" role="status" hidden>[[ui.ss_pair_hint]]</p>
+                <div class="between ss-local">
+                  <p class="muted" id="ss-live-hint">[[ui.ss_live_hint]]</p>
+                  <button class="m3-btn tonal sm" id="ss-export" aria-describedby="ss-live-hint">[[ui.ss_live]]</button>
+                </div>
+              </div>
+              <details class="disclosure compact" id="ss-advanced">
+                <summary>[[ui.ss_more]]</summary>
+                <label class="ss-check"><input type="checkbox" id="ss-albums">[[ui.ss_cloud_albums]]</label>
+                <label class="ss-check"><input type="checkbox" id="ss-favorites">[[ui.ss_cloud_favorites]]</label>
+                <label class="ss-check"><input type="checkbox" id="ss-existing">[[ui.ss_apply_existing]]</label>
+                <p class="muted" id="ss-platform"></p>
+                <label class="ss-check"><input type="checkbox" id="ss-unlisted">[[ui.ss_allow_unlisted]]</label>
+              </details>
+              <div class="copy-alert" id="ss-cloud-check" hidden>
+                <span>[[msg.enable_cloud]]</span>
+                <button class="m3-btn sm tonal" id="ss-enable-cloud">[[ui.ss_enable_cloud]]</button>
+              </div>
+              <section id="ss-folders-panel" hidden>
+                <div class="between">
+                  <strong id="ss-folder-label">[[ui.ss_folders]]</strong>
+                  <div class="row">
+                    <button class="m3-btn sm" id="ss-all">[[ui.ss_all]]</button>
+                    <button class="m3-btn sm" id="ss-none">[[ui.ss_none]]</button>
+                  </div>
+                </div>
+                <p class="muted" id="ss-mapping-hint">[[ui.ss_mapping_hint]]</p>
+                <input type="search" id="ss-folder-search" aria-labelledby="ss-folder-label" placeholder="[[ui.ss_find_folder]]">
+                <div id="ss-folders" class="ss-list"></div>
+                <div class="row" id="ss-folder-pages"></div>
+              </section>
+              <div class="between" id="ss-overrides" hidden>
+                <span class="muted" id="ss-changed"></span>
+                <button class="m3-btn sm" id="ss-reset-changes">[[ui.ss_clear_changes]]</button>
+              </div>
+              <div class="copy-alert" role="status" id="ss-notice" hidden></div>
+            </section>
             <div class="between">
               <label class="row" for="up-auto-start">
                 <span class="m3-switch">
@@ -81,6 +175,18 @@
                 <span id="dr-warning"></span>
                 <button class="m3-btn sm outlined" id="btn-verify-content" hidden>[[ui.verify_by_content]]</button>
               </div>
+              <section class="ss-section" id="ss-summary" aria-labelledby="ss-review-title" hidden>
+                <div class="between">
+                  <h3 id="ss-review-title">Samsung Smart Switch</h3>
+                  <div class="row">
+                    <button id="ss-export-plan" class="m3-btn sm" hidden>[[ui.ss_live_all]]</button>
+                    <button id="ss-open-review" class="m3-btn tonal sm">[[ui.ss_review]]</button>
+                  </div>
+                </div>
+                <div id="ss-counts" class="ss-counts"></div>
+                <span class="muted" id="ss-actions"></span>
+                <div class="copy-alert" id="ss-warnings" role="status" hidden></div>
+              </section>
             </div>
             <div class="between">
               <span class="safety"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5zM12 14v2"/></svg> [[ui.local_originals_safe]]</span>
@@ -89,6 +195,23 @@
           </div>
         </div>
 
+        <section id="gallery" aria-label="[[ui.gallery]]" hidden>
+          <div class="between gallery-tools">
+            <label class="gallery-month">
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 14h1m3 0h1m-5 3h1"/></svg>
+              <select id="gallery-month" aria-label="[[ui.gallery_month]]" disabled><option>[[ui.gallery]]</option></select>
+            </label>
+            <div class="row">
+              <span id="gallery-stamp" class="muted"></span>
+              <button class="m3-btn sm" id="ss-collections" aria-label="[[ui.ss_collections]]">Smart Switch</button>
+              <button class="m3-btn sm" id="gallery-refresh"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg> [[ui.refresh]]</button>
+            </div>
+          </div>
+          <div id="gallery-note" role="status" hidden>
+            <span></span><button class="m3-btn sm" id="gallery-reload" hidden>[[ui.gallery_show]]</button>
+          </div>
+          <div id="gallery-scroll" aria-label="[[ui.gallery]]" role="region"></div>
+        </section>
         <div id="new-download" class="m3-card simple-card" hidden>
           <div class="row copy-filter">
             <select id="dl-facets" aria-label="[[ui.filter_library]]"><option>[[ui.all_files]]</option></select>

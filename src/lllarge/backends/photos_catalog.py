@@ -20,6 +20,7 @@ _KEYS = [
     "isDeleted",
     "filenameEnc",
     "assetDate",
+    "duration",
     "itemType",
     "resOriginalRes",
     "resOriginalFileType",
@@ -94,6 +95,7 @@ class Photo:
     asset_date: datetime | None
     item_type: str
     is_live_photo: bool
+    duration_seconds: int | None = None
 
     def download_url(self, version: str = "original") -> str | None:
         key = {"original": "resOriginalRes", "original_video": "resOriginalVidComplRes"}.get(
@@ -132,7 +134,14 @@ def _photo(asset: dict, master: dict) -> Photo:
         date = datetime.fromtimestamp(timestamp / 1000, UTC) if timestamp is not None else None
     except (OSError, OverflowError, TypeError, ValueError):
         date = None
-    return Photo(name, master, filename, size, date, "movie" if movie else "image", live)
+    duration = _value(asset, "duration") if movie else None
+    # CloudKit stores the duration in milliseconds, sometimes as a double.
+    seconds = (
+        max(1, round(duration / 1000))
+        if type(duration) in (int, float) and 0 < duration < 2**63
+        else None
+    )
+    return Photo(name, master, filename, size, date, "movie" if movie else "image", live, seconds)
 
 
 class PhotosCatalog:
@@ -298,14 +307,16 @@ class _Album:
             self._count = count
         return self._count
 
-    def _lookup(self, names: list[str], kind: str) -> dict[str, dict]:
+    def _lookup(
+        self, names: list[str], kind: str, *, keys: list[str] | None = None
+    ) -> dict[str, dict]:
         found = {}
         for group in batched(names, 100):
             response = self.api.cloudkit(
                 "/records/lookup",
                 {
                     "zoneID": _ZONE,
-                    "desiredKeys": _KEYS,
+                    "desiredKeys": keys or _KEYS,
                     "records": [{"recordName": name} for name in group],
                 },
             )
@@ -328,6 +339,21 @@ class _Album:
                 if not _value(record, "isDeleted"):
                     found[name] = record
         return found
+
+    def media_records(self, names: list[str], keys: list[str]) -> dict[str, tuple[dict, dict]]:
+        """Resolve only visible IDs. Keep derivative URLs out of the catalog scan."""
+        assets = self._lookup(names, "CPLAsset", keys=keys)
+        refs = {
+            name: _master_id(asset)
+            for name, asset in assets.items()
+            if not _value(asset, "isHidden")
+        }
+        masters = self._lookup(list(dict.fromkeys(refs.values())), "CPLMaster", keys=keys)
+        return {
+            name: (assets[name], masters[ref])
+            for name, ref in refs.items()
+            if ref in masters and not _value(masters[ref], "isHidden")
+        }
 
     def get(self, asset_id: str) -> Photo | None:
         asset = self._lookup([asset_id], "CPLAsset").get(asset_id)

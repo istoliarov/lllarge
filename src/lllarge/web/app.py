@@ -29,9 +29,10 @@ from lllarge.updater import GitHubUpdater, UpdateInfo
 from lllarge.web.audit import UploadAudit
 from lllarge.web.catalog import CloudCatalog
 from lllarge.web.context import AppContext
-from lllarge.web.routes import auth, diagnostics, jobs, planning
+from lllarge.web.routes import auth, diagnostics, jobs, planning, smart_switch
 from lllarge.web.routes import installation as installs
 from lllarge.web.routes import settings as preferences
+from lllarge.web.routes.gallery import Gallery
 from lllarge.web.templates import STATIC_DIR, ui_template
 
 
@@ -103,7 +104,14 @@ def create_app(
     settings = load_settings(paths)
     journal_started_at = datetime.now(UTC)
     journal = Journal(paths, db, demo=backend.service_name == "mock", recovered=recovered)
-    events = EventBus(observer=journal.observe)
+    gallery = Gallery()
+
+    def observe(event: str, data: dict[str, Any]) -> None:
+        if event == "auth_expired":
+            gallery.reset()
+        journal.observe(event, data)
+
+    events = EventBus(observer=observe)
     engine = TransferEngine(
         store=db,
         backend=backend,
@@ -330,7 +338,9 @@ def create_app(
         token_q: str | None = Query(default=None, alias="token"),
     ) -> AsyncIterator[None]:
         nonlocal active_changes, account_change, copy_requests
-        provided = x_lllarge_token or token_q
+        provided = x_lllarge_token
+        if not request.url.path.startswith("/api/gallery/"):
+            provided = provided or token_q
         if not provided or not secrets.compare_digest(
             provided.encode(), ctx.session_token.encode()
         ):
@@ -361,6 +371,7 @@ def create_app(
         if indexing:
             catalog_request = True
         if changing:
+            gallery.reset()
             account_change = True
         if copying:
             copy_requests += 1
@@ -404,10 +415,18 @@ def create_app(
                 "Referrer-Policy": "no-referrer",
                 "Content-Security-Policy": (
                     f"default-src 'self'; script-src 'nonce-{nonce}'; "
-                    "style-src 'self' 'unsafe-inline'; "
+                    "style-src 'self' 'unsafe-inline'; img-src 'self' blob:; worker-src 'self'; "
                     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
                 ),
             },
+        )
+
+    @app.get("/gallery-worker.js")
+    async def gallery_worker() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "gallery-worker.js",
+            media_type="text/javascript",
+            headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'self'"},
         )
 
     @app.get("/icon.png")
@@ -418,6 +437,7 @@ def create_app(
         return FileResponse(icon_path, media_type="image/png")
 
     for router in (
+        gallery.router(ctx, lambda: account_change),
         diagnostics.build_router(
             ctx,
             journal,
@@ -427,6 +447,7 @@ def create_app(
         ),
         auth.build_router(ctx, journal),
         planning.build_router(ctx, journal, cloud, audit),
+        smart_switch.build_router(ctx, cloud),
         jobs.build_router(ctx, cloud, job_actions),
         preferences.build_router(ctx, cloud),
         installs.build_router(

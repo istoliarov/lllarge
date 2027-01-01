@@ -88,15 +88,20 @@ class JobStore(Database):
         # Aggregate once per state, never materialize the queue to refresh a card.
         groups = conn.execute(
             """
-            SELECT status, skip_reason,
+            SELECT status, skip_reason, (item_kind='motion_clip') AS derived,
                    (status='failed' AND (upload_uncertain=1 OR
                        COALESCE(last_error_code='UploadUnconfirmed',0))) AS uncertain,
                    COUNT(*) AS items, SUM(1 + (companion_path IS NOT NULL)) AS files,
                    SUM(total_size_bytes) AS size,
+                   SUM(CASE item_kind WHEN 'motion_movie' THEN 0 WHEN 'motion_still'
+                       THEN COALESCE(json_extract(smart_json,'$.source_size'),total_size_bytes)
+                       ELSE total_size_bytes END) AS source_size,
+                   SUM(CASE WHEN item_kind='motion_movie' THEN 0
+                       ELSE 1 + (companion_path IS NOT NULL) END) AS source_files,
                    SUM(CASE WHEN pending_asset_id IS NULL OR
                          (item_kind='live_photo_pair' AND remote_asset_id IS NULL)
                        THEN total_size_bytes ELSE 0 END) AS remaining
-            FROM items WHERE job_id=? GROUP BY status, skip_reason, uncertain
+            FROM items WHERE job_id=? GROUP BY status, skip_reason, uncertain, derived
         """,
             (row["id"],),
         )
@@ -121,10 +126,16 @@ class JobStore(Database):
             if summary is None:
                 continue
             amount = FileTotals(files=group["files"], bytes=size)
-            if status == "skipped":
-                summary.exclude(group["skip_reason"] or "other", amount)
+            source = FileTotals(files=group["source_files"], bytes=group["source_size"])
+            if group["derived"]:
+                if status != "skipped":
+                    summary.derived.add(amount)
                 continue
-            summary.source.add(amount)
+            if status == "skipped":
+                if source.files:
+                    summary.exclude(group["skip_reason"] or "other", source)
+                continue
+            summary.source.add(source)
             summary.planned.add(amount)
             if status == "completed":
                 summary.completed.add(amount)
@@ -187,6 +198,11 @@ class JobStore(Database):
             if changed.rowcount:
                 conn.execute("DELETE FROM upload_baseline WHERE job_id=?", (job_id,))
                 conn.execute("DELETE FROM scan_exclusions WHERE job_id=?", (job_id,))
+                conn.execute("DELETE FROM smart_plans WHERE job_id=?", (job_id,))
+                conn.execute(
+                    "UPDATE items SET smart_json=NULL WHERE job_id=? AND smart_json IS NOT NULL",
+                    (job_id,),
+                )
             if not changed.rowcount:
                 if not conn.execute(
                     "SELECT 1 FROM jobs WHERE id = ? AND closed_at IS NULL", (job_id,)

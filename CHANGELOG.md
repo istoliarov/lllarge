@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2027-01-02
+
+- Откройте **Копирование → На компьютер → Галерея**. Выберите месяц и нажмите на снимок. Стрелки переключают кадры, Esc возвращает в галерею. Скачивание доступно в списке.
+- Галерея запрашивает JPEG только для просмотра. Кэш миниатюр хранится в памяти. При первом открытии приложение добавляет в базу индекс по датам.
+- Видео запускается по нажатию. Можно перематывать и выбирать доступную версию. Если iCloud предлагает только оригинал, перед запуском виден размер. Для воспроизведения нужны поддержка диапазонов в iCloud и совместимый системный декодер. Если просмотр недоступен, можно скачать файл через список.
+- В разделе **Копирование → В iCloud** можно выбрать папку с резервными копиями Samsung Smart Switch. Приложение показывает фото, видео и пропуски, проверяет дубли и ждёт подтверждения. Значки приложений и защищённые разделы исключаются.
+- Доступны фильтры папок, дат и избранного, выбор версий до правок, ручная связь версий и настройка даты. Из поддерживаемого Motion Photo можно передать отдельный ролик без промежуточной копии на диске.
+- Доступны локальные коллекции, сверка дат, избранное и создание личных альбомов iCloud. Добавление в альбом проверяется по ID. Запись альбомов протестирована на имитации ответов.
+- Из Motion Photo можно сохранить пару для Live Photo или отправить снимок и MOV прямо в iCloud без промежуточных файлов. iCloud может показать их отдельно. История показывает результат проверки объединения.
+- Перед обновлением приостановите активные передачи. Установите обновление через настройки или запустите новый EXE. Приложение обновит локальную базу автоматически. Настройки и сохранённые задачи останутся доступны.
+
+### English
+
+- Open **Copy → To computer → Gallery**. Pick a month and open a photo. Use the arrow keys to move between items and Esc to return. Downloads remain available in the list.
+- Gallery requests JPEG previews and caches thumbnails in memory. The first visit adds a date index to the local database.
+- Start video playback on demand, seek and choose an available quality. If only the original is available, its size is shown before playback. Streaming requires range support from iCloud and a compatible system decoder. If playback is unavailable, download the file from the list.
+- In **Copy → To iCloud**, select a folder containing Samsung Smart Switch backups. Review eligible photos, videos, exclusions and duplicates before confirming. Application icons and protected sections are excluded.
+- Filter by folder, date or favorite status. Include pre-edit copies, associate versions and adjust dates. Supported Motion Photos can supply a separate video stream without staging files on disk.
+- The app supports local collections, date checks, marking favorites and creating personal iCloud albums. Membership is verified by ID. Album writes were tested with simulated responses.
+- Export supported Motion Photos as Live Photo pairs or send the still and MOV directly without staging files. iCloud may show two assets. History reports whether the two resources were verified under one ID.
+- Pause active transfers before updating. Use Settings to update or run the new EXE. The local database updates automatically. Existing settings and saved tasks remain available.
+
 ## [0.18.1] - 2027-01-01
 
 - В разделе **Очередь файлов → Ошибки** кнопка **Показать** открывает в Проводнике Windows папку с исходным файлом и выделяет его. Если файл недоступен, приложение сообщает об этом.

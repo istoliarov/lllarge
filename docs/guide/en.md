@@ -55,11 +55,39 @@ Use the same path on later launches. A different path opens a separate queue. Ch
 
 **Live Photos.** By default the app pairs a photo and its MOV file in the same folder. They may appear as two separate items in iCloud. To upload only stills, choose **Settings → Copy settings → Live Photos → Photo only** before checking the files.
 
+<a id="smart-switch"></a>
+
+### Import Samsung Smart Switch backups
+
+1. In **Copy → To iCloud**, select a folder containing your backups. Wait for the Samsung Smart Switch panel. If the app does not recognize the backup, select individual media folders to avoid importing system images.
+2. Choose backups, media types and folders. The camera filter keeps `DCIM/Camera`. Protected and service sections are excluded. Pre-edit versions and neighboring ordinary folders require explicit selection.
+3. The app keeps Motion Photo originals intact. To also send an extracted clip, choose the separate video option. Review the extra storage before starting.
+4. Open the counters to review results. Adjust dates, associate pre-edit versions or exclude files, then analyze again. Confirm the final selection to begin.
+5. After verification, open **Smart Switch collections** in the gallery. Source folders and Samsung favorites are kept locally. Marking favorites in iCloud is optional and requires separate consent for existing assets. Recheck dates or pending actions without resending media.
+
+**iCloud albums.** Enable the cloud check and album mapping. For each folder, name a new personal album, select an existing album or skip the folder. After confirmation the app adds verified assets and reads back their membership. Rechecking or retrying album actions does not resend media. iCloud may display a different date.
+
+**Motion Photo conversion.** Choose the still and MOV option to send both parts directly without staging files. They share an identifier. Album and favorite actions apply to the still. The plan flags estimated poster times and unsupported formats that will be sent unchanged. iCloud on Windows may show two objects. History distinguishes a confirmed Live Photo, two separate assets and an unverified result.
+
+**Export to Live Photo** also works without signing in to iCloud. Choose a destination outside the backup folders to save each pair in a subfolder of `Live Photos`. Export the selection or an individual shot from the plan. Repeating the export checks existing files and never overwrites them.
+
+Encrypted backups are not unpacked. Keep your source backup.
+
+<a id="gallery"></a>
+
+## How to view photos and videos without saving a copy
+
+1. Sign in and select **New task → To computer → Gallery**. The first visit opens **List**. The app remembers your choice after that. If the catalog is unavailable, wait for indexing or click **Refresh**.
+2. Pick a month. The gallery groups items by day in UTC. Open a photo and use the arrow keys or the filmstrip to move between items. Press **Esc** to return to the gallery. If iCloud has no preview, the tile shows the file name.
+3. Open a video and press **Play**. The player selects **Medium** when available. Choose **Data saver** to reduce traffic. If only **Original** is available, you can check its size before starting playback.
+
+The gallery is read-only. Viewing media creates no transfer task or saved copy. Streaming uses bandwidth, particularly at original quality. If playback or seeking fails, try another quality or download the video from **List**.
+
 <a id="download"></a>
 
 ## How to download iCloud Photos to a PC or an external drive
 
-1. Click **New task → To computer** and choose **Refresh**.
+1. Click **New task → To computer → List** and choose **Refresh**.
 2. Select individual items. To download all matching results, clear the selection and review the filters.
 3. Click **Choose folder** and select the destination. An empty folder works well for a first test.
 4. Click **Download** to save the selected files. Files in progress use the `*.lllarge.part` suffix in your destination until the size check passes. Leave partial files in place so downloads can resume where supported.

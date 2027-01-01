@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import OrderedDict
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -23,6 +23,8 @@ from lllarge.backends.photos_http import (
     trusted_url,
 )
 from lllarge.backends.request_pacer import THROTTLED, RequestPacer
+from lllarge.backends.smart_switch import UploadMetadata
+from lllarge.backends.upload_stream import open_upload
 from lllarge.errors import (
     AuthExpiredError,
     PermanentAssetError,
@@ -239,12 +241,13 @@ class PhotosAPI(PhotosCatalog):
 
     def cloudkit(self, path: str, payload: dict, *, stage: str = "catalog") -> dict:
         url = self._service("ckdatabasews") + _DATABASE + path
+        content_type = "application/json" if path == "/records/modify" else "text/plain"
         return self._post(
             url,
             stage=stage,
             params=self._params,
             json=payload,
-            headers={"Content-Type": "text/plain"},
+            headers={"Content-Type": content_type},
         )
 
     def lookup(self, *, record_names: list[str]) -> list[dict]:
@@ -262,11 +265,14 @@ class PhotosAPI(PhotosCatalog):
             raise TransientNetworkError("Invalid iCloud lookup")
         return records
 
-    def upload_file(self, path: Path) -> UploadReceipt:
+    def upload_file(self, path: Path, *, metadata: UploadMetadata | None = None) -> UploadReceipt:
         self._service("ckdatabasews")  # Require both endpoints before writing any bytes.
         base = self._service("photosupload") + "/photosupload/"
         group = str(uuid4())
         stat = path.stat()
+        size = metadata.size(stat.st_size) if metadata else stat.st_size
+        filename = metadata.name(path) if metadata else path.name
+        capture = metadata.capture_time() if metadata else None
         # Only a locally blocked putAsset can resume this way. Pop before any
         # network I/O so a lost write response can never result in a replay.
         key = (
@@ -275,6 +281,7 @@ class PhotosAPI(PhotosCatalog):
             getattr(stat, "st_ino", None),
             stat.st_mtime_ns,
             stat.st_size,
+            metadata.registration_key() if metadata else None,
         )
         with self._lock:
             now = time.monotonic()
@@ -295,21 +302,27 @@ class PhotosAPI(PhotosCatalog):
             base + "createUploadUrl",
             stage="reserve",
             params=self._params,
-            json={"zoneName": zone, "assets": {group: stat.st_size}},
+            json={"zoneName": zone, "assets": {group: size}},
         )
         url = trusted_url(_object(reserved.get("uploadUrls")).get(group))
-        with path.open("rb") as source:
+        with open_upload(path, stat, metadata) as source:
             response = self._post(url, stage="upload", data=source)
-            if source.tell() != stat.st_size:
+            if source.tell() != size:
                 raise TransientNetworkError("Incomplete media stream")
         receipt = _object(response.get("singleFile"))
-        if not receipt or receipt.get("size", stat.st_size) != stat.st_size:
+        if not receipt or receipt.get("size", size) != size:
             raise PermanentAssetError("Invalid original size in upload receipt")
-        local = datetime.now().astimezone()
+        # lastModDate is a registration hint. Only assetDate in a fresh catalog
+        # can confirm which capture time Photos ultimately used.
+        modified = stat.st_mtime_ns // 1_000_000
+        local = datetime.now().astimezone() if metadata is None else datetime.now(UTC)
+        if capture is not None:
+            local = capture
+            modified = (capture - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
         offset = local.utcoffset()
-        metadata = {
-            "fileName": path.name,
-            "lastModDate": stat.st_mtime_ns // 1_000_000,
+        file_fields = {
+            "fileName": filename,
+            "lastModDate": modified,
             "timeZoneOffset": -int(offset.total_seconds() / 60) if offset else 0,
             "singleFileUploadRequest": receipt,
         }
@@ -318,7 +331,7 @@ class PhotosAPI(PhotosCatalog):
             key,
             {
                 "zoneName": zone,
-                "files": [metadata],
+                "files": [file_fields],
                 "importGroup": group,
                 "localTimeZoneId": local.tzname() or "UTC",
             },

@@ -1,5 +1,5 @@
 // Capture the old segment before the click changes the active button.
-document.querySelectorAll("#dir-seg, #set-theme-seg").forEach(group => {
+document.querySelectorAll("#dir-seg, #set-theme-seg, #library-view").forEach(group => {
   group.addEventListener("click", event => {
     const next = event.target.closest("button");
     const old = group.querySelector("button.active");
@@ -55,6 +55,7 @@ function openPage(name) {
   if (name === "settings") refreshSettings();
   if (name === "journal") refreshJournal();
   const current = document.querySelector(".page.active");
+  gallery.onPage();
   if (current !== previous) animatePage(current);
 }
 document.querySelectorAll(".m3-nav-btn").forEach(b => b.addEventListener("click", () => openPage(b.dataset.page)));

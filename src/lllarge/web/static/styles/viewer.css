@@ -1,0 +1,125 @@
+  /* Keep a neutral surround for photos in both app themes. */
+  #viewer {
+    --stage: #12151b; --stage-accent: #6fbfff;
+    color-scheme: dark; color: #fafbfd; background: var(--stage);
+    width: 100%; height: 100%; max-width: none; max-height: none;
+    margin: 0; padding: 0; border: 0; overflow: hidden; animation: none;
+  }
+  #viewer-frame {
+    width: 100%; height: 100%; display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr); background: var(--stage);
+    container-type: inline-size;
+  }
+  #viewer button {
+    display: inline-flex; align-items: center; justify-content: center; gap: .65rem;
+    border: 0; padding: 0 .5rem; color: inherit; background: transparent;
+    font: inherit; font-weight: 500; cursor: pointer; border-radius: .5rem;
+    min-width: 2.6rem; min-height: 2.6rem;
+  }
+  #viewer button:hover:not(:disabled), #viewer button[aria-expanded="true"] { background: #262d37; }
+  #viewer button:disabled { cursor: default; opacity: .4; }
+  #viewer :focus-visible { outline: 2px solid var(--stage-accent); outline-offset: 1px; }
+  #viewer .line-icon, #viewer .ico { width: 1.35rem; height: 1.35rem; }
+  .viewer-header {
+    display: grid; grid-template-columns: 1fr minmax(0, 2fr) 1fr;
+    padding: .35rem 1.2vw .55rem; align-items: center; gap: .5rem;
+  }
+  #viewer-back { justify-self: start; }
+  .viewer-title { text-align: center; line-height: 1.35; }
+  #viewer-name, #viewer-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #viewer-name { margin: 0; font-size: 1.15rem; font-weight: 600; }
+  #viewer-meta { margin-top: .15rem; font-size: .85rem; color: #ccced4; }
+  .viewer-tools, #viewer-live { display: flex; align-items: center; gap: .6rem; }
+  .viewer-tools { position: relative; justify-self: end; }
+  #viewer-live { white-space: nowrap; }
+  .viewer-popover {
+    position: absolute; right: 0; z-index: 1; border-radius: .9rem; padding: .28rem;
+    background: #1c2027; color: #fafbfd; border: 1px solid #767e88; overflow: auto;
+    box-shadow: 0 .4rem 1.2rem rgb(0 0 0 / .28); max-height: 60vh;
+  }
+  #viewer-details {
+    top: calc(100% + .5rem); width: min(22rem, 94vw);
+    white-space: pre-line; overflow-wrap: anywhere; padding: 1rem;
+  }
+  .viewer-stage {
+    display: grid; grid-template-columns: clamp(2.75rem, 5vw, 5rem) minmax(0, 1fr) clamp(2.75rem, 5vw, 5rem);
+    grid-template-rows: minmax(0, 1fr); align-items: center;
+  }
+  #viewer-previous, #viewer-next { height: min(7rem, 100%); margin-inline: auto; }
+  .viewer-content { position: relative; width: 100%; height: 100%; }
+  #viewer-preview, #viewer-video {
+    display: block; width: 100%; height: 100%; object-fit: contain;
+  }
+  #viewer-video { cursor: pointer; }
+  .viewer-center {
+    position: absolute; inset: 0; display: flex; flex-direction: column; gap: .8rem;
+    align-items: center; justify-content: center; pointer-events: none; text-align: center;
+  }
+  #viewer .viewer-center button {
+    pointer-events: auto; background: #1c2027e8; padding: .5rem 1.2rem; border-radius: 2rem;
+  }
+  #viewer #viewer-start { width: 4rem; height: 4rem; padding: 0; }
+  #viewer-start .ico { width: 2rem; height: 2rem; }
+  #viewer-status { background: #10141ce8; padding: .5rem 1rem; border-radius: .65rem; max-width: 30rem; }
+  #viewer-status:empty { display: none; }
+  #viewer-strip {
+    display: flex; gap: .35rem; padding: clamp(.55rem, 2vh, 1rem) 3vw;
+    align-items: center; justify-content: center;
+  }
+  #viewer-strip button {
+    position: relative; padding: 0; display: block; overflow: hidden;
+    width: min(7.3vw, 12vh, 7rem); aspect-ratio: 1.08; min-height: 0; min-width: 0;
+    background: #282e39; flex: none; border-radius: .28rem; font-size: .75rem;
+  }
+  #viewer-strip img { width: 100%; height: 100%; display: block; object-fit: cover; }
+  #viewer-strip button[aria-current="true"] { box-shadow: 0 0 0 .18rem #70aaff; }
+  #viewer-strip button:hover { filter: brightness(1.15); }
+  #viewer-strip button:focus-visible { outline-offset: .15rem; }
+  #viewer-strip button[data-video]::after {
+    content: ""; position: absolute; right: 10%; bottom: 10%;
+    border-left: .55rem solid white; border-block: .36rem solid transparent;
+    filter: drop-shadow(0 1px 2px #111);
+  }
+  #viewer-controls { padding: .7rem 2.2vw .65rem; }
+  .viewer-bar { display: flex; align-items: center; gap: .55rem; }
+  #viewer-time { margin-left: .8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .viewer-bar .viewer-tools { margin-left: auto; }
+  #viewer-seek {
+    display: block; width: 100%; height: 1.5rem; cursor: pointer; margin: 0;
+    appearance: none; background: transparent; box-shadow: none;
+  }
+  #viewer-seek:disabled { cursor: default; }
+  #viewer-seek::-webkit-slider-runnable-track {
+    height: .28rem; border-radius: 1rem;
+    background: linear-gradient(to right, #53b3fc var(--played), #bbbfc6 var(--played) var(--buffer), #6c717a var(--buffer));
+  }
+  #viewer-seek::-webkit-slider-thumb {
+    appearance: none; width: .9rem; height: .9rem; border-radius: 50%; margin-top: -.31rem;
+    background: #fafbfd;
+  }
+  #viewer-quality .line-icon:last-child { width: 1.1rem; }
+  #viewer-quality:disabled .line-icon:last-child { display: none; }
+  #viewer-options { bottom: calc(100% + 2.65rem); width: min(16rem, 78vw); }
+  #viewer-options button { width: 100%; justify-content: start; padding-inline: .8rem; }
+  #viewer-options button::before { content: ""; width: .9rem; }
+  #viewer-options button[aria-pressed="true"] { background: #3a4e67; }
+  #viewer-options button[aria-pressed="true"]::before { content: "✓"; color: #87cfff; }
+  #viewer-options small { font-size: .85rem; margin-left: auto; color: #ccced4; }
+  @container (max-width: 45rem) {
+    .viewer-header { grid-template-columns: auto minmax(0, 1fr) auto; }
+    #viewer-meta { white-space: normal; line-height: 1.2; }
+    #viewer-strip button { flex-shrink: 1; }
+    #viewer-back span, #viewer-live, #viewer-quality .line-icon:last-child { display: none; }
+    .viewer-bar { gap: 0; }
+    #viewer-time { margin-left: .2rem; font-size: .82rem; }
+  }
+  @container (max-width: 30rem) {
+    #viewer-choice { display: none; }
+    #viewer-strip { gap: .25rem; }
+    #viewer-strip button { width: 15vw; }
+    #viewer .viewer-stage { grid-template-columns: 2rem minmax(0, 1fr) 2rem; }
+    #viewer .viewer-stage > button { min-width: 0; padding: 0; width: 100%; }
+    #viewer-controls { padding-inline: .2rem; }
+    #viewer .viewer-bar button { min-width: 2.2rem; padding-inline: .25rem; }
+  }

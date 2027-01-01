@@ -16,7 +16,10 @@ from lllarge.models import ItemRecord, JobRecord
 from lllarge.platform.paths import to_os_path
 from lllarge.scanner.catalog import CatalogInterrupted, UploadCatalog, _resources
 from lllarge.scanner.metadata import compute_sha256_streaming
+from lllarge.scanner.motion_upload import MOTION_PARTS, verified_resource
+from lllarge.scanner.smart_plan import checked_source, span_digest
 from lllarge.web.catalog import CloudCatalog
+from lllarge.web.smart_review import review_smart
 
 
 def _parts(item: ItemRecord, *, verify: bool = False) -> list[tuple[int, str | None]]:
@@ -24,6 +27,16 @@ def _parts(item: ItemRecord, *, verify: bool = False) -> list[tuple[int, str | N
         return [(item.total_size_bytes, item.sha256)]
     parts = []
     try:
+        if item.smart_json:
+            data = json.loads(item.smart_json)
+            path = Path(item.primary_path)
+            checked_source(path, data)
+            if item.item_kind in MOTION_PARTS:
+                resource = verified_resource(item, data)
+                return [(resource.length, item.sha256)]
+            if item.item_kind == "motion_clip":
+                _, digest = span_digest(path, data["offset"], data["length"])
+                return [(data["length"], digest)] if digest == item.sha256 else []
         for name, digest in (
             (item.primary_path, item.sha256),
             (item.companion_path, item.companion_sha256),
@@ -126,6 +139,8 @@ class Snapshot:
                 if rid not in self.by_id:
                     return "missing"
                 actual.extend(self.by_id[rid])
+        if item.item_kind in MOTION_PARTS and len(actual) == 2:
+            actual = [actual[1 if item.item_kind == "motion_movie" else 0]]
         if not actual or len(actual) != len(expected):
             return "unknown"
         for (size, digest), (length, checksum) in zip(expected, actual, strict=True):
@@ -409,6 +424,8 @@ class UploadAudit:
                 read_only,
             )
             if outcome != "wait":
+                if outcome == "done" and config.get("smart_switch"):
+                    await review_smart(self.cloud, job, account, stop, write=not read_only)
                 return outcome == "send"
             started = started or time.time()
             self.store.review_checkpoint(job.id, started, step)

@@ -6,16 +6,17 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 
-from lllarge.db.catalog import CatalogStore
 from lllarge.db.database import SCHEMA_SQL, utc_now_iso
+from lllarge.db.gallery import GalleryStore
 from lllarge.db.items import ItemStore
 from lllarge.db.jobs import JobStore
 from lllarge.db.reports import report_chunks
+from lllarge.db.smart import SmartStore
 
 __all__ = ["SCHEMA_SQL", "StateStore", "utc_now_iso"]
 
 
-class StateStore(JobStore, ItemStore, CatalogStore):
+class StateStore(JobStore, ItemStore, GalleryStore, SmartStore):
     def iter_job_report(self, job_id: str, fmt: str = "json") -> Iterator[str]:
         # A streaming response may advance a single iterator on different worker threads.
         # Its read-only transaction pins both the counters and the rows to the same snapshot.

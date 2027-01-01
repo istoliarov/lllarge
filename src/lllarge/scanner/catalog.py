@@ -17,6 +17,7 @@ from lllarge.models import RemoteAsset
 class UploadCatalog:
     sizes: set[int]
     matches: dict[tuple[int, str], tuple[str, str]] = field(default_factory=dict)
+    ambiguous: set[tuple[int, str]] = field(default_factory=set)
     unknown: set[int] = field(default_factory=set)
     total: int = 0
     missing: int = 0
@@ -99,9 +100,11 @@ async def refresh_catalog(
                     if candidate or not size:
                         catalog.unknown.add(size)
                 elif candidate:
-                    catalog.matches.setdefault(
+                    previous = catalog.matches.setdefault(
                         (size, digest), (asset.remote_asset_id, asset.filename)
                     )
+                    if previous[0] != asset.remote_asset_id or movie:
+                        catalog.ambiguous.add((size, digest))
             catalog.missing += len(missing)
         total += len(batch)
         batch.clear()

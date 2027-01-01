@@ -12,18 +12,21 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, StrictBool
 
+from lllarge.backends.smart_switch import smart_capabilities
 from lllarge.errors import AuthExpiredError, LLLargeError, format_error
 from lllarge.i18n import tr
 from lllarge.journal import Journal
 from lllarge.models import DryRunSummary
 from lllarge.scanner.catalog import CatalogInterrupted, UploadCatalog
 from lllarge.scanner.discovery import prepare_catalog, run_download_dry_run, run_upload_dry_run
+from lllarge.scanner.smart_plan import SmartOptions
 from lllarge.web.audit import UploadAudit
 from lllarge.web.catalog import CloudCatalog
 from lllarge.web.context import AppContext
 
 
 class UploadDryRunRequest(BaseModel):
+    smart_switch: SmartOptions | None = None
     paths: list[str] = Field(min_length=1)
     check_remote: bool = True
     verify_content: StrictBool = False
@@ -171,8 +174,15 @@ def build_router(
 
         try:
             prepared = None
+            capabilities = smart_capabilities(ctx.backend)
+            smart_options = {}
+            if req.smart_switch:
+                req.smart_switch.check(capabilities, check_remote)
+                smart_options = req.smart_switch.model_dump(mode="json", exclude_none=True)
             if check_remote:
-                prepared = await asyncio.to_thread(prepare_catalog, source_paths, options)
+                prepared = await asyncio.to_thread(
+                    prepare_catalog, source_paths, options, smart_options
+                )
                 await _refresh(auth.account_key, prepared[1], req.verify_content)
                 current = await ctx.backend.get_auth_state()
                 if not current.authenticated or current.account_key != auth.account_key:
@@ -190,7 +200,11 @@ def build_router(
                 check_remote=check_remote,
                 preview=req.preview,
                 on_progress=_on_progress,
+                smart_options=smart_options,
+                smart_capabilities=capabilities,
             )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except OSError as exc:
             journal.record("read_error")
             raise HTTPException(

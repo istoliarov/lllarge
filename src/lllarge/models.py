@@ -20,7 +20,9 @@ JobStatus = Literal[
     "completed",
     "cancelled",
 ]
-ItemKind = Literal["file", "live_photo_pair", "live_photo_video"]
+ItemKind = Literal[
+    "file", "live_photo_pair", "live_photo_video", "motion_clip", "motion_still", "motion_movie"
+]
 ItemStatus = Literal[
     "discovered",
     "queued",
@@ -72,6 +74,7 @@ class RemoteAsset(BaseModel):
     is_live_photo: bool = False
     live_video_size_bytes: int | None = None
     live_video_checksum: str | None = None
+    duration_seconds: int | None = None
 
 
 class FileTotals(BaseModel):
@@ -89,6 +92,7 @@ class UploadBreakdown(BaseModel):
     # Physical files, including both parts of a paired Live Photo. The engine
     # still schedules (and audits) one item for the pair.
     scan_recorded: bool
+    derived: FileTotals = Field(default_factory=FileTotals)
     source: FileTotals = Field(default_factory=FileTotals)
     excluded: FileTotals = Field(default_factory=FileTotals)
     reasons: dict[str, FileTotals] = Field(default_factory=dict)
@@ -128,6 +132,7 @@ class JobRecord(BaseModel):
 
 
 class ItemRecord(BaseModel):
+    smart_json: str | None = Field(default=None, exclude=True)
     upload_uncertain: bool = False
     audit_status: Literal["verified", "missing", "different", "unknown"] | None = None
     pending_master_id: str | None = Field(default=None, exclude=True)
@@ -170,6 +175,7 @@ class AttemptRecord(BaseModel):
 
 
 class DryRunSummary(BaseModel):
+    smart_switch: dict | None = None
     job_id: str
     direction: Direction
     source_root: str

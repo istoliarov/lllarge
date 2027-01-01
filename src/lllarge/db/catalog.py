@@ -130,6 +130,7 @@ class CatalogStore(Database):
                 1 if a.is_live_photo else 0,
                 a.live_video_size_bytes,
                 a.live_video_checksum,
+                a.duration_seconds,
                 now,
             )
             for a in assets
@@ -143,14 +144,14 @@ class CatalogStore(Database):
                 CREATE TEMP TABLE incoming AS SELECT
                     service, remote_asset_id, filename, size_bytes, checksum, created_at,
                     media_type, album, is_live_photo, live_video_size_bytes,
-                    live_video_checksum, indexed_at FROM remote_index WHERE 0
+                    live_video_checksum, duration_seconds, indexed_at FROM remote_index WHERE 0
             """)
             conn.execute("CREATE UNIQUE INDEX temp.by_asset ON incoming(remote_asset_id)")
 
     def stage_catalog(self, service: str, assets: list[RemoteAsset]) -> None:
         with self.transaction() as conn:
             conn.executemany(
-                "INSERT INTO temp.incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO temp.incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 self._catalog_rows(service, assets),
             )
 
@@ -170,16 +171,18 @@ class CatalogStore(Database):
                 INSERT OR REPLACE INTO remote_index (
                     service, remote_asset_id, filename, size_bytes, checksum, created_at,
                     media_type, album, is_live_photo, live_video_size_bytes,
-                    live_video_checksum, indexed_at
+                    live_video_checksum, duration_seconds, indexed_at
                 )
                 SELECT i.* FROM temp.incoming i LEFT JOIN remote_index r
                     ON r.service=i.service AND r.remote_asset_id=i.remote_asset_id
                 WHERE r.remote_asset_id IS NULL OR
                     (i.filename, i.size_bytes, i.checksum, i.created_at, i.media_type,
-                     i.album, i.is_live_photo, i.live_video_size_bytes, i.live_video_checksum)
+                     i.album, i.is_live_photo, i.live_video_size_bytes, i.live_video_checksum,
+                     i.duration_seconds)
                     IS NOT
                     (r.filename, r.size_bytes, r.checksum, r.created_at, r.media_type,
-                     r.album, r.is_live_photo, r.live_video_size_bytes, r.live_video_checksum)
+                     r.album, r.is_live_photo, r.live_video_size_bytes, r.live_video_checksum,
+                     r.duration_seconds)
             """)
 
             # Only prune learned hashes for this account after a complete listing.
@@ -300,6 +303,11 @@ class CatalogStore(Database):
                         + 2*length(CAST(remote_asset_id AS BLOB))
                         + 2*length(CAST(filename AS BLOB))
                         + 2*length(CAST(COALESCE(checksum,'') AS BLOB))
+                        + CASE WHEN duration_seconds IS NULL THEN 1 ELSE 5 END
+                        + CASE WHEN EXISTS (
+                            SELECT 1 FROM sqlite_schema WHERE name='idx_remote_gallery'
+                          ) THEN 12 + length(CAST(service || COALESCE(created_at,'') ||
+                            remote_asset_id AS BLOB)) ELSE 0 END
                         + length(CAST(COALESCE(created_at,'') || media_type ||
                           COALESCE(album,'') || COALESCE(live_video_checksum,'') ||
                           indexed_at AS BLOB))), 0) FROM remote_index
@@ -335,9 +343,9 @@ class CatalogStore(Database):
                 INSERT INTO remote_index (
                     service, remote_asset_id, filename, size_bytes, checksum,
                     created_at, media_type, album, is_live_photo, live_video_size_bytes,
-                    live_video_checksum, indexed_at
+                    live_video_checksum, duration_seconds, indexed_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(service, remote_asset_id) DO UPDATE SET
                     filename = excluded.filename,
                     size_bytes = excluded.size_bytes,
@@ -348,6 +356,7 @@ class CatalogStore(Database):
                     is_live_photo = excluded.is_live_photo,
                     live_video_size_bytes = excluded.live_video_size_bytes,
                     live_video_checksum = excluded.live_video_checksum,
+                    duration_seconds = excluded.duration_seconds,
                     indexed_at = excluded.indexed_at
                 """,
                 rows,
@@ -516,6 +525,7 @@ class CatalogStore(Database):
             is_live_photo=bool(row["is_live_photo"]),
             live_video_size_bytes=row["live_video_size_bytes"],
             live_video_checksum=row["live_video_checksum"],
+            duration_seconds=row["duration_seconds"],
         )
 
     def browse_remote_index(

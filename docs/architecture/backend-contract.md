@@ -1,5 +1,13 @@
 # Контракт бэкенд-адаптеров (`CloudBackend`)
 
+## Метаданные импорта Smart Switch
+
+`UploadMetadata` передаётся необязательным аргументом `metadata` в `register_upload` и `upload_file`. Момент съёмки и известное смещение отделены от фактического `stat` исходного файла. Для клипа задаются имя, смещение и длина диапазона. Размер запроса, прогресс и квитанция относятся к диапазону. Отложенная регистрация привязана к параметрам ресурса.
+
+`UploadMetadata.resource` задаёт повторяемый поток с собственными именем, длиной и контрольной суммой `resource_sha256`. Диапазон клипа при этом не задаётся. Каждая часть проходит обычную регистрацию. Проверка SHA-256 выполняется перед выдачей последнего блока.
+
+`smart_capabilities` различает отправку пары (`live_pair`) и гарантированную регистрацию одним объектом (`live_photo`, на Windows отключена). Альбомы используют `list_albums`, создание и поиск по ключу операции (`create_album`, `find_created_album`), добавление и чтение связи по ID (`add_to_album`, `album_contains`). [Правила сверки](../adr/0031-albums-and-motion.md)
+
 Чтобы ядро утилиты (очередь, дедупликация, ретраи, UI, SQLite) **не зависело от деталей протоколов Apple**, всё общение с облаком проходит через единый асинхронный интерфейс `CloudBackend`.
 
 ## Зачем нужен единый контракт
@@ -87,6 +95,15 @@ class RemoteAsset:
     is_live_photo: bool = False
     live_video_size_bytes: int | None = None
     live_video_checksum: str | None = None
+    duration_seconds: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VideoVariant:
+    quality: str  # medium, small, original
+    size: int
+    mime: str
+    fingerprint: str
 
 
 @dataclass(slots=True)
@@ -113,6 +130,13 @@ class CloudBackend(Protocol):
 
     # --- 2. Индексация облака (для дедупликации и выбора на скачивание) ---
     def iter_remote_assets(self) -> AsyncIterator[RemoteAsset]: ...
+
+    # Просмотр без создания задачи или файла
+    async def preview(self, asset: RemoteAsset, *, large: bool = False) -> bytes: ...
+    async def video_variants(self, asset: RemoteAsset) -> list[VideoVariant]: ...
+    def video_chunks(
+        self, asset: RemoteAsset, variant: VideoVariant, start: int, end: int
+    ) -> AsyncIterator[bytes]: ...
 
     # --- 3. Потоковая загрузка (strictly read-only, 0 копий на диске) ---
     async def upload_file(
@@ -151,6 +175,14 @@ class CloudBackend(Protocol):
 ```
 
 Один экземпляр `BandwidthLimiter` распределяет заданное число байтов в секунду между потоками. Адаптер iCloud читает тело запроса блоками до 64 КиБ. Для скачивания он запрашивает `original` или `original_video` и сверяет доступный идентификатор версии до записи.
+
+### Просмотр галереи
+
+Для фото, Live Photo и обложек видео `preview` выбирает готовый JPEG до 512 КиБ, для большого просмотра — до 4 МиБ. Если подходящего ресурса нет, приложение не читает оригинал. Адаптер объединяет запросы метаданных соседних плиток и держит временные ссылки в памяти.
+
+`video_variants` возвращает описания доступных версий. `video_chunks` читает от `start` до `end` включительно блоками до 64 КиБ. Адаптер проверяет HTTP 206, начало, конец и полный размер в `Content-Range`, а также длину при наличии `Content-Length`. Короткий корректный диапазон продолжается со следующего байта. Полный ответ 200 на запрос диапазона отклоняется до чтения тела. Если ссылка устарела, допускается одно обновление с проверкой идентичности версии.
+
+Просмотр не вызывает `download_asset` и не вычисляет SHA-256 содержимого оригинала. Служебный отпечаток варианта связывает блоки одного ресурса. Он не служит доказательством целостности копии. Закрытие потока освобождает HTTP-ответ. См. [ADR-0029](../adr/0029-cloud-gallery.md).
 
 ---
 

@@ -69,6 +69,9 @@ const context = vm.createContext({
 const path = require("node:path");
 const component = name => fs.readFileSync(path.join(path.dirname(process.argv[2]), name + ".js"), "utf8");
 for (const name of ["format", "tasks", "report", "selection"]) vm.runInContext(component(name), context);
+assert.match(context.jdMediaChip("motion_still"), /Снимок из пары/);
+assert.match(context.jdMediaChip("motion_movie"), /Видео MOV из пары/);
+assert.equal(context.jdMediaChip("file"), "");
 
 async function removeTask(word) {
   const yes = element("jd-close-yes"), field = element("jd-close-word");

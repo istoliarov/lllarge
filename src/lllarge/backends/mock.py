@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, field
+from datetime import UTC
 from pathlib import Path
 
 from lllarge.backends.bandwidth import BandwidthLimiter
-from lllarge.backends.base import ProgressCallback, UploadResult
+from lllarge.backends.base import ProgressCallback, UploadResult, VideoVariant
+from lllarge.backends.smart_switch import UploadMetadata
+from lllarge.backends.upload_stream import open_upload
 from lllarge.errors import (
     AuthExpiredError,
     PermanentAssetError,
@@ -22,6 +25,14 @@ from lllarge.models import AuthState, RemoteAsset, ServiceName, StorageQuota
 from lllarge.platform.paths import to_os_path
 
 MOCK_CHUNK_SIZE = 64 * 1024
+
+
+@dataclass
+class _Library:
+    albums: dict[str, str] = field(default_factory=dict)
+    creation_keys: dict[str, str] = field(default_factory=dict)
+    members: set[tuple[str, str]] = field(default_factory=set)
+    favorites: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -47,6 +58,7 @@ class MockFaultInjectionBackend:
     """
 
     service_name: ServiceName = "mock"
+    smart_features = frozenset({"albums", "favorites", "clips", "dates", "live_pair"})
 
     def __init__(
         self,
@@ -69,8 +81,13 @@ class MockFaultInjectionBackend:
         self.healthy = True
 
         self.remote_assets: dict[str, RemoteAsset] = {}
+        self._libraries: dict[str, _Library] = {}
+        self.library_writes: list[str] = []
         self.remote_payloads: dict[str, bytes] = {}
         self.live_videos: dict[str, bytes] = {}
+        self.previews: dict[str, bytes] = {}
+        self.large_previews: dict[str, bytes] = {}
+        self.videos: dict[str, dict[str, bytes]] = {}
         self.uploaded_pairs: list[tuple[str, str, str | None]] = []
         self.faults: dict[str, FaultRule] = {}  # keyed by filename or remote_asset_id
         self.upload_calls: list[str] = []
@@ -89,6 +106,7 @@ class MockFaultInjectionBackend:
         album: str | None = None,
         is_live_photo: bool = False,
         live_video: bytes | None = None,
+        duration_seconds: int | None = None,
     ) -> RemoteAsset:
         checksum = hashlib.sha256(payload).hexdigest()
         asset = RemoteAsset(
@@ -99,6 +117,7 @@ class MockFaultInjectionBackend:
             created_at=created_at,
             media_type=media_type,
             album=album,
+            duration_seconds=duration_seconds,
             is_live_photo=is_live_photo or live_video is not None,
             live_video_size_bytes=len(live_video) if live_video is not None else None,
             live_video_checksum=hashlib.sha256(live_video).hexdigest() if live_video else None,
@@ -107,7 +126,74 @@ class MockFaultInjectionBackend:
             self.live_videos[asset_id] = live_video
         self.remote_assets[asset_id] = asset
         self.remote_payloads[asset_id] = payload
+        if album and self._authenticated and self._account_hint:
+            library = self._library()
+            album_id = f"seed-{hashlib.sha256(album.encode()).hexdigest()}"
+            library.albums[album_id] = album
+            library.members.add((album_id, asset_id))
         return asset
+
+    def _library(self, asset_id: str | None = None) -> _Library:
+        if not self._authenticated or not self._account_hint:
+            raise AuthExpiredError(tr("msg.sign_in_first"))
+        if asset_id is not None and asset_id not in self.remote_assets:
+            raise PermanentAssetError("Unknown asset")
+        return self._libraries.setdefault(self._account_hint.strip().casefold(), _Library())
+
+    async def list_albums(self) -> dict[str, str]:
+        library = self._library()
+        self._maybe_trigger_fault("list_albums")
+        return library.albums.copy()
+
+    async def create_album(self, name: str, key: str) -> str:
+        library = self._library()
+        if not name.strip() or not key.strip():
+            raise PermanentAssetError("Missing album name or creation key")
+        if album_id := library.creation_keys.get(key):
+            if library.albums.get(album_id) != name:
+                raise PermanentAssetError("Album changed")
+            return album_id
+        self._maybe_trigger_fault("create_album")
+        album_id = f"album-{uuid.uuid4().hex}"
+        library.albums[album_id] = name
+        library.creation_keys[key] = album_id
+        self.library_writes.append("create_album")
+        self._maybe_trigger_fault("after_create_album")
+        return album_id
+
+    async def find_created_album(self, key: str) -> str | None:
+        library = self._library()
+        self._maybe_trigger_fault("find_created_album")
+        album_id = library.creation_keys.get(key)
+        return album_id if album_id in library.albums else None
+
+    async def album_contains(self, album_id: str, asset_id: str) -> bool:
+        library = self._library(asset_id)
+        self._maybe_trigger_fault("album_contains")
+        if album_id not in library.albums:
+            raise PermanentAssetError("Unknown album")
+        return (album_id, asset_id) in library.members
+
+    async def add_to_album(self, album_id: str, asset_id: str) -> bool:
+        if not await self.album_contains(album_id, asset_id):
+            self._maybe_trigger_fault("add_to_album")
+            self._library(asset_id).members.add((album_id, asset_id))
+            self.library_writes.append("add_to_album")
+            self._maybe_trigger_fault("after_add_to_album")
+            return await self.album_contains(album_id, asset_id)
+        return True
+
+    async def is_favorite(self, asset_id: str) -> bool:
+        library = self._library(asset_id)
+        self._maybe_trigger_fault("is_favorite")
+        return asset_id in library.favorites
+
+    async def mark_favorite(self, asset_id: str) -> None:
+        if not await self.is_favorite(asset_id):
+            self._maybe_trigger_fault("mark_favorite")
+            self._library(asset_id).favorites.add(asset_id)
+            self.library_writes.append("mark_favorite")
+            self._maybe_trigger_fault("after_mark_favorite")
 
     def add_fault(self, key: str, rule: FaultRule) -> None:
         self.faults[key] = rule
@@ -204,6 +290,40 @@ class MockFaultInjectionBackend:
         for asset in list(self.remote_assets.values()):
             yield asset
 
+    async def preview(self, asset: RemoteAsset, *, large: bool = False) -> bytes:
+        key = asset.remote_asset_id
+        self._maybe_trigger_fault(key)
+        if large and key in self.large_previews:
+            return self.large_previews[key]
+        if key not in self.previews:
+            raise FileNotFoundError
+        return self.previews[key]
+
+    def _versions(self, key: str) -> dict[str, bytes]:
+        return {**self.videos.get(key, {}), "original": self.remote_payloads[key]}
+
+    async def video_variants(self, asset: RemoteAsset) -> list[VideoVariant]:
+        key = asset.remote_asset_id
+        self._maybe_trigger_fault(key)
+        return [
+            VideoVariant(quality, len(data), "video/mp4", hashlib.sha256(data).hexdigest())
+            for quality, data in self._versions(key).items()
+        ]
+
+    async def video_chunks(
+        self, asset: RemoteAsset, variant: VideoVariant, start: int, end: int
+    ) -> AsyncGenerator[bytes]:
+        key = asset.remote_asset_id
+        if variant not in await self.video_variants(asset):
+            raise FileNotFoundError
+        data = self._versions(key)[variant.quality]
+        for offset in range(start, end + 1, MOCK_CHUNK_SIZE):
+            if not self._authenticated:
+                raise AuthExpiredError(tr("msg.sign_in_first"))
+            if self.transfer_delay:
+                await asyncio.sleep(self.transfer_delay)
+            yield data[offset : min(end + 1, offset + MOCK_CHUNK_SIZE)]
+
     async def hash_original(self, asset: RemoteAsset, *, live_video: bool = False) -> str:
         self.hash_calls.append((asset.remote_asset_id, live_video))
         self._maybe_trigger_fault(asset.remote_asset_id)
@@ -222,20 +342,24 @@ class MockFaultInjectionBackend:
         self,
         source_path: Path,
         *,
+        metadata: UploadMetadata | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult:
         if not self._authenticated:
             raise AuthExpiredError(tr("msg.session_expired"))
-        self.upload_calls.append(source_path.name)
-        self._maybe_trigger_fault(source_path.name)
-
         os_path = to_os_path(source_path)
-        total = os_path.stat().st_size
+        stat = os_path.stat()
+        filename = metadata.name(source_path) if metadata else source_path.name
+        total = metadata.size(stat.st_size) if metadata else stat.st_size
+        capture = metadata.capture_time() if metadata else None
+        self.upload_calls.append(filename)
+        self._maybe_trigger_fault(filename)
+
         hasher = hashlib.sha256()
         sent = 0
         payload_buf = bytearray()
 
-        with open(os_path, "rb") as fh:
+        with open_upload(os_path, stat, metadata) as fh:
             while chunk := fh.read(MOCK_CHUNK_SIZE):
                 await self.bandwidth.wait_async(len(chunk))
                 self.max_chunk_seen = max(self.max_chunk_seen, len(chunk))
@@ -249,15 +373,20 @@ class MockFaultInjectionBackend:
                 if self.transfer_delay > 0:
                     await asyncio.sleep(self.transfer_delay)
 
+        if sent != total:
+            raise PermanentAssetError("Incomplete media stream")
         checksum = hasher.hexdigest()
         asset_id = f"mock-{uuid.uuid4().hex[:10]}"
         self._quota_used += total
         asset = RemoteAsset(
             remote_asset_id=asset_id,
-            filename=source_path.name,
+            filename=filename,
+            created_at=capture.astimezone(UTC).isoformat(timespec="milliseconds")
+            if capture
+            else None,
             size_bytes=total,
             checksum=checksum,
-            media_type="video" if source_path.suffix.lower() in {".mov", ".mp4"} else "photo",
+            media_type="video" if Path(filename).suffix.lower() in {".mov", ".mp4"} else "photo",
         )
         self.remote_assets[asset_id] = asset
         if total <= 5 * 1024 * 1024:
@@ -268,6 +397,15 @@ class MockFaultInjectionBackend:
             remote_checksum=checksum,
             remote_size_bytes=total,
         )
+
+    async def register_upload(
+        self,
+        source_path: Path,
+        *,
+        metadata: UploadMetadata | None = None,
+        on_progress: ProgressCallback | None = None,
+    ) -> UploadResult:
+        return await self.upload_file(source_path, metadata=metadata, on_progress=on_progress)
 
     async def upload_live_photo_pair(
         self,

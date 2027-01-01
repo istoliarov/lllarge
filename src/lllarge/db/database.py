@@ -73,6 +73,26 @@ CREATE INDEX IF NOT EXISTS idx_items_job_sha256 ON items(job_id, sha256);
 CREATE INDEX IF NOT EXISTS idx_items_retry ON items(job_id, status, next_retry_at);
 CREATE INDEX IF NOT EXISTS idx_items_completed_sha ON items(status, sha256);
 
+CREATE TABLE IF NOT EXISTS smart_plans (
+    job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    sources TEXT NOT NULL,
+    options TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    confirmed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS smart_collections (
+    account TEXT NOT NULL, remote_id TEXT NOT NULL, backup_id TEXT NOT NULL,
+    folder TEXT NOT NULL, filename TEXT NOT NULL, origin INTEGER NOT NULL,
+    favorite INTEGER, date_status TEXT, album_status TEXT, favorite_status TEXT,
+    linked_remote_id TEXT,
+    PRIMARY KEY(account,remote_id,backup_id,folder,origin)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS smart_operations (
+    account TEXT NOT NULL, op_key TEXT NOT NULL,
+    status TEXT NOT NULL, remote_id TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(account,op_key)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS download_parts (
     item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
     file_id TEXT NOT NULL
@@ -187,6 +207,7 @@ class Database:
                 },
                 "jobs": {"closed_at": "TEXT", "audit": "TEXT", "baseline_ready": "INTEGER"},
                 "items": {
+                    "smart_json": "TEXT",
                     "companion_remote_asset_id": "TEXT",
                     "remote_fingerprint": "TEXT",
                     "upload_uncertain": "INTEGER NOT NULL DEFAULT 0",
@@ -194,7 +215,11 @@ class Database:
                     "pending_master_id": "TEXT",
                     "pending_asset_id": "TEXT",
                 },
-                "remote_index": {"live_video_size_bytes": "INTEGER", "live_video_checksum": "TEXT"},
+                "remote_index": {
+                    "live_video_size_bytes": "INTEGER",
+                    "live_video_checksum": "TEXT",
+                    "duration_seconds": "INTEGER",
+                },
             }
             for table, columns in additions.items():
                 present = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}

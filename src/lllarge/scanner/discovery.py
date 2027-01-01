@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,18 @@ from lllarge.platform.paths import (
     to_os_path,
 )
 from lllarge.scanner.catalog import UploadCatalog
+from lllarge.scanner.live_conversion import LivePhotoError
 from lllarge.scanner.metadata import compute_sha256_streaming, extract_media_metadata
+from lllarge.scanner.motion_upload import PairFingerprint, fingerprint
+from lllarge.scanner.smart_plan import (
+    checked_source,
+    collect_details,
+    plan_summary,
+    reconcile_dates,
+    save_plan,
+    span_digest,
+)
+from lllarge.scanner.smart_switch import SmartScan, scan_smart_switch
 
 IMAGE_LIVE_EXTS = frozenset({".heic", ".heif", ".jpg", ".jpeg"})
 VIDEO_LIVE_EXTS = frozenset({".mov"})
@@ -34,7 +46,7 @@ DryRunProgressCallback = Callable[[int, str, float, str], None]
 
 @dataclass(slots=True)
 class _CandidateUnit:
-    item_kind: str  # 'file' | 'live_photo_pair'
+    item_kind: str
     primary_path: Path
     companion_path: Path | None
     filename: str
@@ -47,12 +59,17 @@ class _CandidateUnit:
     content_identifier: str | None = None
     sha256: str | None = None
     companion_sha256: str | None = None
+    smart: dict | None = None
 
 
 @dataclass(slots=True)
 class UploadSelection:
     files: list[Path] = field(default_factory=list)
+    smart: SmartScan | None = None
+    options: dict = field(default_factory=dict)
     exclusions: dict[Path, tuple[str, int | None]] = field(default_factory=dict)
+    converted: dict[Path, PairFingerprint] = field(default_factory=dict)
+    conversion_errors: set[Path] = field(default_factory=set)
 
     def exclude(self, path: Path, reason: str) -> None:
         # Never open filtered files. A missing size doesn't make them eligible
@@ -64,8 +81,20 @@ class UploadSelection:
         self.exclusions[path] = (reason, size)
 
 
-def _scan_selection(sources: list[Path], settings: UserSettings) -> UploadSelection:
-    selection = UploadSelection()
+def _scan_selection(
+    sources: list[Path], settings: UserSettings, smart_options: dict | None = None
+) -> UploadSelection:
+    options = {
+        **(smart_options or {}),
+        "allowed_extensions": settings.allowed_extensions,
+        "ignore_system_files": settings.ignore_system_files,
+    }
+    scan = scan_smart_switch(sources, options, inspect_media=True)
+    if options.get("backup_ids") is not None and (
+        not scan.backups or not set(options["backup_ids"]) <= {b["id"] for b in scan.backups}
+    ):
+        raise ValueError(tr("msg.smart_changed"))
+    selection = UploadSelection(smart=scan if scan.backups else None, options=options)
     allowed = {ext.lower() for ext in settings.allowed_extensions}
     accepted: set[Path] = set()
 
@@ -84,7 +113,22 @@ def _scan_selection(sources: list[Path], settings: UserSettings) -> UploadSelect
     def raise_scan_error(exc: OSError) -> None:
         raise exc
 
-    for src in sources:
+    if scan.backups:
+        selection.exclusions.update(scan.exclusions)
+        for info in scan.files:
+            # Smart Switch enumerates only eligible, non-reparse files. Preserve the
+            # same path spelling as the manifest matcher, including long Windows paths.
+            if info.path not in accepted:
+                accepted.add(info.path)
+                selection.files.append(info.path)
+                if options.get("motion") == "pair" and info.motion:
+                    try:
+                        selection.converted[info.path] = fingerprint(info)
+                    except LivePhotoError:
+                        info.warnings.append("live_unsupported")
+                    except OSError:
+                        selection.conversion_errors.add(info.path)
+    for src in scan.ordinary:
         os_src = to_os_path(src)
         if not os_src.exists():
             raise FileNotFoundError(str(src))
@@ -105,14 +149,23 @@ def collect_upload_files(sources: list[Path], settings: UserSettings) -> list[Pa
 def prepare_catalog(
     sources: list[Path],
     settings: UserSettings,
+    smart_options: dict | None = None,
 ) -> tuple[UploadSelection, UploadCatalog]:
-    selection = _scan_selection(sources, settings)
-    return selection, UploadCatalog({to_os_path(path).stat().st_size for path in selection.files})
+    selection = _scan_selection(sources, settings, smart_options)
+    sizes = {to_os_path(path).stat().st_size for path in selection.files}
+    for pair in selection.converted.values():
+        sizes.update((pair.still.size, pair.movie.size))
+    if selection.smart and selection.options.get("motion") == "clip":
+        selected = set(selection.files)
+        sizes.update(f.motion[1] for f in selection.smart.files if f.motion and f.path in selected)
+    return selection, UploadCatalog(sizes)
 
 
 def _group_live_photos(selection: UploadSelection, live_photo_mode: str) -> list[_CandidateUnit]:
     """Within a directory, match explicit Apple identifiers before filename stems."""
-    files = selection.files
+    smart = selection.smart
+    details = collect_details(smart, selection.options, set(selection.files)) if smart else {}
+    files = [p for p in selection.files if p not in details]
     metadata = [extract_media_metadata(path) for path in files]
     pairs: dict[int, int] = {}
     paired_movies: set[int] = set()
@@ -159,6 +212,28 @@ def _group_live_photos(selection: UploadSelection, live_photo_mode: str) -> list
                     break
 
     units: list[_CandidateUnit] = []
+    if smart:
+        for f in smart.files:
+            info = details.get(f.path)
+            if info is None:
+                continue
+            if f.motion and selection.options.get("motion") == "clip":
+                info["clip"] = list(f.motion)
+            units.append(
+                _CandidateUnit(
+                    item_kind="file",
+                    primary_path=f.path,
+                    companion_path=None,
+                    filename=normalize_filename(f.path.name),
+                    primary_size=f.size,
+                    companion_size=0,
+                    total_size=f.size,
+                    primary_mtime_ns=f.mtime_ns,
+                    companion_mtime_ns=None,
+                    captured_at=info["captured_at"],
+                    smart=info,
+                )
+            )
     for i, path in enumerate(files):
         if i in paired_movies:
             if live_photo_mode == "still_only":
@@ -196,6 +271,25 @@ def _group_live_photos(selection: UploadSelection, live_photo_mode: str) -> list
 
         units.sort(key=sort_key)
     return units
+
+
+def _motion_units(unit: _CandidateUnit, pair: PairFingerprint) -> Iterator[_CandidateUnit]:
+    assert unit.smart
+    for kind, part in (("motion_still", pair.still), ("motion_movie", pair.movie)):
+        info = dict(unit.smart, source_sha256=pair.source_sha256, video=kind == "motion_movie")
+        info["warnings"] = list(info["warnings"])
+        if pair.inferred:
+            info["warnings"].append("live_inferred")
+        yield replace(
+            unit,
+            item_kind=kind,
+            filename=normalize_filename(unit.primary_path.stem + part.suffix),
+            primary_size=part.size,
+            total_size=part.size,
+            sha256=part.sha256,
+            content_identifier=pair.identifier,
+            smart=info,
+        )
 
 
 def _get_or_compute_hash(
@@ -277,6 +371,8 @@ def run_upload_dry_run(
     preview: bool = False,
     account_key: str | None = None,
     on_progress: DryRunProgressCallback | None = None,
+    smart_options: dict | None = None,
+    smart_capabilities: dict | None = None,
 ) -> tuple[JobRecord, DryRunSummary]:
     """
     Execute 3-step Upload Dry Run:
@@ -290,7 +386,7 @@ def run_upload_dry_run(
     if on_progress:
         on_progress(1, tr("scan.folder"), 10.0, tr("scan.scanning", source_label))
 
-    selection, catalog = prepared or (_scan_selection(sources, settings), None)
+    selection, catalog = prepared or (_scan_selection(sources, settings, smart_options), None)
     units = _group_live_photos(selection, settings.live_photo_mode)
     job = store.create_job(
         direction="upload",
@@ -328,7 +424,8 @@ def run_upload_dry_run(
         on_progress(2, tr("scan.duplicates"), 5.0, tr("scan.hashing"))
 
     readable: list[_CandidateUnit] = []
-    refresh = len(sources) > 1 or catalog is not None
+    clips: list[_CandidateUnit] = []
+    refresh = len(sources) > 1 or catalog is not None or selection.smart is not None
     uncertain = 0
     items_to_insert: list[dict[str, Any]] = []
 
@@ -348,9 +445,42 @@ def run_upload_dry_run(
     for idx, u in enumerate(units, start=1):
         # Compute streaming SHA-256 (cached by path + size + mtime_ns)
         try:
-            u.sha256 = _get_or_compute_hash(
-                store, u.primary_path, u.primary_size, u.primary_mtime_ns, refresh=refresh
-            )
+            if u.smart:
+                stat = checked_source(u.primary_path, u.smart)
+                u.smart.update(device=stat.st_dev, inode=stat.st_ino)
+            if u.primary_path in selection.conversion_errors:
+                raise OSError("Could not read Motion Photo")
+            if pair := selection.converted.get(u.primary_path):
+                if (stat.st_dev, stat.st_ino) != (pair.device, pair.inode):
+                    raise OSError("Changed Motion Photo")
+                u.sha256 = pair.source_sha256
+            elif u.smart and u.smart.get("clip"):
+                offset, length = u.smart["clip"]
+                u.sha256, digest = span_digest(u.primary_path, offset, length, whole=True)
+                checked_source(u.primary_path, u.smart)
+                store.put_cached_hash(
+                    normalize_path_key(u.primary_path), u.primary_size, u.primary_mtime_ns, u.sha256
+                )
+                clips.append(
+                    _CandidateUnit(
+                        item_kind="motion_clip",
+                        primary_path=u.primary_path,
+                        companion_path=None,
+                        filename=u.primary_path.stem + ".motion.mp4",
+                        primary_size=length,
+                        total_size=length,
+                        companion_size=0,
+                        primary_mtime_ns=u.primary_mtime_ns,
+                        companion_mtime_ns=None,
+                        captured_at=u.captured_at,
+                        sha256=digest,
+                        smart={**u.smart, "offset": offset, "length": length},
+                    )
+                )
+            else:
+                u.sha256 = _get_or_compute_hash(
+                    store, u.primary_path, u.primary_size, u.primary_mtime_ns, refresh=refresh
+                )
             if u.companion_path is not None and u.companion_mtime_ns is not None:
                 u.companion_sha256 = _get_or_compute_hash(
                     store,
@@ -374,6 +504,7 @@ def run_upload_dry_run(
                     "last_error_code": error.code,
                     "last_error_message": error.technical_detail,
                     "last_error_user_message": error.user_message,
+                    "smart": u.smart,
                 }
             )
             continue
@@ -385,6 +516,20 @@ def run_upload_dry_run(
         readable.append(u)
 
     del units
+    if selection.smart:
+        reconcile_dates(readable)
+        if selection.converted:
+            expanded = []
+            for unit in readable:
+                if pair := selection.converted.get(unit.primary_path):
+                    expanded.extend(_motion_units(unit, pair))
+                else:
+                    expanded.append(unit)
+            readable = expanded
+            max_file_bytes = max(
+                (max(u.primary_size, u.companion_size) for u in readable), default=0
+            )
+        readable.extend(clips)
     for u, duplicate_path in _deduplicate_units(readable, catalog):
         assert u.sha256
         status = "queued"
@@ -468,8 +613,12 @@ def run_upload_dry_run(
         elif skip_reason != "in_batch_duplicate":
             previous_files += 2 if u.companion_path else 1
 
+        if u.smart and catalog and (u.primary_size, u.sha256) in catalog.ambiguous:
+            u.smart["ambiguous"] = True
+            u.smart["warnings"].append("ambiguous_remote")
         items_to_insert.append(
             {
+                "smart": u.smart,
                 "job_id": job.id,
                 "item_kind": u.item_kind,
                 "primary_path": str(u.primary_path),
@@ -492,6 +641,15 @@ def run_upload_dry_run(
         on_progress(3, tr("scan.cloud"), 50.0, tr("scan.saving"))
 
     del readable
+    smart_summary = None
+    if selection.smart:
+        smart_summary = plan_summary(
+            selection.smart, selection.options, smart_capabilities or {}, items_to_insert, job.id
+        )
+        smart_summary["exclusions"] = dict(
+            Counter(reason for reason, _ in selection.exclusions.values())
+        )
+        save_plan(store, job.id, sources, selection.options, selection.smart, smart_summary)
     store.add_items_bulk(
         items_to_insert,
         exclusions=[
@@ -536,6 +694,7 @@ def run_upload_dry_run(
     refreshed_job = store.get_job(job.id)
     assert refreshed_job is not None
     summary = DryRunSummary(
+        smart_switch=smart_summary,
         job_id=job.id,
         direction="upload",
         source_root=source_label,

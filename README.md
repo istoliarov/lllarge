@@ -46,9 +46,13 @@
 3. Choose **New task → To iCloud → Add folder → Check**. Review how many files the app will skip, then click **Upload**.
 4. Open **Tasks** to track progress. Closing the window minimizes the app to the system tray. To quit, right-click the tray icon and choose **Quit lllarge**.
 
+## How to view iCloud photos and videos
+
+Choose **New task → To computer → Gallery** and pick a month. You can [browse the library](docs/guide/en.md#gallery) without choosing a folder. Thumbnails stay in memory. Video streams when you press **Play**. Available quality depends on iCloud and playback requires a compatible decoder on your PC.
+
 ## How to download iCloud photos and videos to an external drive
 
-1. Sign in and choose **New task → To computer → Refresh**.
+1. Sign in and choose **New task → To computer → List → Refresh**.
 2. Select the files you want. To download the entire library, clear the selection and reset all filters.
 3. Click **Choose folder** and pick a folder on the external drive. Click **Download** for the selected files or **Download all…** for all matching results.
 
@@ -63,16 +67,11 @@ You can upload a 500 GB archive directly from an external drive without making a
 | App | Works without sync | Upload to iCloud Photos | Download to PC |
 | --- | :---: | --- | --- |
 | **lllarge** · [free](LICENSE) | **Yes** | **Folders from multiple drives with no temporary copies** | **Any folder, with resumable downloads** |
-| [iCloud for Windows](https://support.apple.com/en-us/108994) | No | Via the iCloud Photos folder | [Originals on demand](https://support.apple.com/en-us/118445) |
-| [iCloud.com](https://support.apple.com/en-gb/guide/icloud/mmb5dbaf376f/icloud) | Yes | Select files in a browser | [Up to 1,000 items at a time](https://support.apple.com/en-us/111762) |
 | [Skykeep](https://github.com/YashwanthKamireddi/Skykeep) · GPL-3.0 | Yes | From a folder, [up to 500 MiB per file](https://github.com/YashwanthKamireddi/Skykeep/blob/8b74711434dcbac7b64447fc08799275791e4e85/crates/quince-icloud/src/photos_upload.rs#L17-L100) | An album or the entire library |
-| [Skyfold](https://github.com/zoranmod/skyfold/blob/v1.6.0/README.md#L30-L39) · GPL-3.0 | No | From one watched folder | Automatically to the same folder |
-| [iCloud Gallery Sync](https://github.com/Aaaa5458/icloud-gallery-sync/blob/bddbe15a74423b5a1b684fa620cafe9f42b5fe4b/src/igsync/cli.py#L59-L105) · MIT | Yes | Folders via Python | A chosen folder |
-| [iCloud Desk](https://github.com/CanderFlower/icloud-desk) · MIT | Yes | [Temporary copy of the entire batch](https://github.com/CanderFlower/icloud-desk/blob/4877d60a6683222712d343f1cc41254e18dbc3fe/app/routes/photos.py#L193-L215) | Original files |
-| [PhotoKeeper](https://photokeeper.app/en/) · paid | Yes | [Folders and Live Photos](https://photokeeper.app/en/guides/upload-live-photos-icloud-windows/) | Local drive, with optional scheduling |
-| [CopyTrans Cloudly](https://www.copytrans.net/copytranscloudly/) · paid | Yes | Selected photos and videos | Local drive or NAS |
-| [Blober](https://blober.io/kb/docs/providers/icloud) · paid | Yes | [Stream from disk](https://blober.io/transfer/local-to-icloud) | [A local folder](https://blober.io/transfer/icloud-to-local) |
 | [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) · MIT | Yes | No | [One-time or scheduled downloads](https://github.com/icloud-photos-downloader/icloud_photos_downloader/blob/master/docs/mode.md) |
+| [rclone](https://rclone.org/iclouddrive/#icloud-photos) · MIT | Yes | No | Read-only access to iCloud Photos |
+
+Apple documents [iCloud Photos on Windows](https://support.apple.com/en-us/108994) and [downloads from iCloud.com](https://support.apple.com/en-us/111762).
 
 <details>
 <summary><strong>How duplicate checks and bulk transfers work</strong></summary>

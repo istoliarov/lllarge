@@ -72,6 +72,57 @@ try {
             throw "Missing or incomplete UI translation for $language"
         }
     }
+    # Exercise the packaged scanner, queue and final read-back on a disposable mock library.
+    if (!$page.Content.Contains('id="ss-picker"') -or !$page.Content.Contains('state.smartReview =')) {
+        throw "Missing Smart Switch UI"
+    }
+    $source = Join-Path $data "synthetic"
+    $index = Join-Path $source "Photo\SmartSwitch\tmp\PHOTO"
+    $camera = Join-Path $source "Photo\DCIM\Camera"
+    $icons = Join-Path $source "CATEGORY_ICON"
+    foreach ($part in @($index, $camera, $icons)) {
+        $null = New-Item -ItemType Directory -Force -Path $part
+    }
+    $image = Join-Path $camera "sample.jpg"
+    $fixtures = Join-Path (Split-Path -Parent $PSScriptRoot) "tests"
+    $generate = 'import sys,pathlib; sys.path.insert(0,sys.argv[1]); from synthetic_motion import motion_jpeg; pathlib.Path(sys.argv[2]).write_bytes(motion_jpeg())'
+    uv run --no-sync python -c $generate $fixtures $image
+    if ($LASTEXITCODE -ne 0) { throw "Cannot generate the synthetic Motion Photo" }
+    [IO.File]::WriteAllBytes((Join-Path $icons "ignore.jpg"), [byte[]](255, 216, 255, 217))
+    $entry = @{ FileName="sample.jpg"; FilePath="/mnt/sdcard/DCIM/Camera/sample.jpg"
+                Length=(Get-Item -LiteralPath $image).Length; Taken=1701234567123; is_favorite=$true }
+    $manifestJson = ConvertTo-Json -Depth 5 -InputObject @{categoryType="PHOTO"; count=1; files=@($entry)}
+    [IO.File]::WriteAllText((Join-Path $index "PHOTO_INFO.json"), $manifestJson)
+    $request = @{ Headers=$headers; ContentType="application/json"; TimeoutSec=10; Method="Post" }
+    $payload = ConvertTo-Json -Depth 5 -InputObject @{
+        paths=@($source); preview=$true; check_remote=$true
+        smart_switch=@{favorites=$true; albums=$true; motion="pair"}
+    }
+    $plan = Invoke-RestMethod @request -Uri "$base/api/jobs/dry-run/upload" -Body ([Text.Encoding]::UTF8.GetBytes($payload))
+    if ($plan.discovered_files -ne 1 -or $plan.smart_switch.photos -ne 1 -or
+        $plan.smart_switch.live_pairs -ne 1 -or $plan.to_transfer_count -ne 2 -or
+        !$plan.smart_switch.requires_review -or !$plan.smart_switch.revision) {
+        throw "Incorrect Smart Switch selection in packaged application"
+    }
+    $jobUrl = "$base/api/jobs/$($plan.job_id)"
+    $null = Invoke-RestMethod @request -Uri "$jobUrl/start?smart_revision=$($plan.smart_switch.revision)"
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 100
+        $job = Invoke-RestMethod -Uri $jobUrl -Headers $headers -TimeoutSec 5
+    } while ($job.status -eq "running" -and [DateTime]::UtcNow -lt $deadline)
+    $result = (ConvertFrom-Json $job.config_json).smart_switch.results
+    if ($job.status -ne "completed" -or $job.completed_items -ne 2 -or
+        $result.confirmed_dates -ne 1 -or $result.confirmed_actions -ne 2) {
+        throw "Packaged Smart Switch transfer did not verify date, album and favorite"
+    }
+    $outputJson = ConvertTo-Json @{target_dir=$data}
+    $exported = Invoke-RestMethod @request -Uri "$jobUrl/smart-switch/live-photos" -Body ([Text.Encoding]::UTF8.GetBytes($outputJson))
+    if ($exported.created -ne 1 -or $exported.bytes -ne $plan.to_transfer_bytes -or
+        @(Get-ChildItem -LiteralPath (Join-Path $data "Live Photos") -File -Recurse).Count -ne 2) {
+        throw "Packaged Live Photo export is incomplete"
+    }
+    Write-Host "Smoke passed: Smart Switch pair upload and export, date, album and favorite (mock)"
     Write-Host "Smoke passed: startup signal and HTTP 200 for /, /api/health and /api/auth/status (mock v$Version)"
 } finally {
     $ready.Dispose()

@@ -87,6 +87,7 @@ uv run --no-sync python scripts/check_dependencies.py --offline
 
 ### Dependencies, tests, and documentation
 
+- **Check GitHub stars before considering a third-party project.** Require at least 1,000 stars on the exact upstream repository before studying an application, comparing it with lllarge, citing its measurements, using it as a design reference, or adopting its code, tools, or libraries. Check `stargazers_count` first. Skip candidates below the threshold or without a verified count. A fork must qualify on its own.
 - Each direct dependency and each GitHub Action used in CI must have at least 1,000 GitHub stars, a repository open for development, and either a commit on its default branch or a release within the last 30 days. When packages change, update the [dependency audit](docs/research/dependencies.md), including transitive dependencies. CI checks GitHub metrics on `master`.
 - Add deterministic tests in `tests/` for every feature and bug fix. Use only synthetic data in `tmp_path`, `MockFaultInjectionBackend`, and fake iCloud clients. Never test with personal photos or videos, a live database, real tokens, or an active iCloud session.
 - Update the relevant sections of `docs/` whenever you change the SQLite schema, REST or SSE APIs, UI behavior, or architecture. Record each major decision in a new architecture decision record (ADR) under `docs/adr/`.

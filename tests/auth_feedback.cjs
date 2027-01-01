@@ -31,6 +31,7 @@ const context = vm.createContext({
   clearTimeout() {},
   toast() {},
   refreshStorage() {},
+  gallery: {onAccount() {}},
   clearCopySelection() { cleared++; },
   api(path) {
     if (path === "/api/auth/status") return Promise.resolve(pending);

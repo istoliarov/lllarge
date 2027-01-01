@@ -19,6 +19,14 @@ const jdSkipReasons = {
   in_batch_duplicate: "[[js:ui.duplicate_in_selection]]", already_uploaded_local: "[[js:ui.uploaded_earlier]]",
   already_in_icloud: "[[js:ui.already_in_icloud]]", already_exists_local: "[[js:ui.already_on_computer]]",
 };
+const jdMediaLabels = {
+  live_photo_pair:"Live Photo", live_photo_video:"[[js:ui.live_photo_video]]",
+  motion_still:"[[js:ui.ss_pair_still]]", motion_movie:"[[js:ui.ss_pair_movie]]",
+};
+function jdMediaChip(kind) {
+  return Object.hasOwn(jdMediaLabels, kind)
+    ? '<span class="m3-chip neutral">' + escapeHtml(jdMediaLabels[kind]) + '</span>' : "";
+}
 const jd = id => document.getElementById(id);
 const jdSelected = () => state.jobs.find(j => j.id === state.selectedJobId);
 function jdTitle(job) {
@@ -371,6 +379,7 @@ function renderSelectedJob() {
   const report = done && upload && j.audit;
   const review = done && upload && uploadResult(j)[0] !== "ok";
   renderUploadResult(j);
+  state.smartReview?.renderJob(j);
   const success = done && !review && total > 0 && !j.failed_items && j.completed_items === total;
   jd("jd-audit").hidden = !report;
   if (report) {
@@ -507,14 +516,14 @@ async function renderJobItems() {
   } else if (state.subtab === "skips") {
     thead.innerHTML = "<th>[[markup:ui.skipped]]</th><th>[[markup:ui.reason]]</th><th>[[markup:ui.original]]</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td>${[it.primary_path,it.companion_path].filter(Boolean).map(escapeHtml).join("<br>")}</td>
+      <td>${[it.primary_path,it.companion_path].filter(Boolean).map(escapeHtml).join("<br>")} ${jdMediaChip(it.item_kind)}</td>
       <td>${jdSkipReasons[it.skip_reason] || "[[markup:ui.duplicate]]"}</td>
       <td class="muted">${escapeHtml(it.duplicate_of_path || "—")}</td>
     </tr>`).join("") || empty("[[markup:ui.no_duplicates]]");
   } else if (state.subtab === "quarantine") {
     thead.innerHTML = "<th>[[markup:ui.file]]</th><th>[[markup:ui.file_size]]</th><th>[[markup:ui.what_happened]]</th><th>[[markup:ui.action]]</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td>${escapeHtml(it.filename)}</td>
+      <td>${escapeHtml(it.filename)} ${jdMediaChip(it.item_kind)}</td>
       <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
       <td>${escapeHtml(it.last_error_user_message || "[[markup:ui.copy_error]]")}</td>
       <td><button class="m3-btn sm" data-reveal="${escapeHtml(it.primary_path)}">[[markup:ui.show]]</button>
@@ -534,7 +543,7 @@ async function renderJobItems() {
   } else {
     thead.innerHTML = "<th>[[markup:ui.file]]</th><th>[[markup:ui.file_size]]</th><th>[[markup:ui.status]]</th><th>[[markup:ui.date_taken]]</th>";
     tbody.innerHTML = data.items.map(it => `<tr>
-      <td>${escapeHtml(it.filename)} ${it.item_kind === "live_photo_pair" ? '<span class="m3-chip neutral">Live Photo</span>' : it.item_kind === "live_photo_video" ? '<span class="m3-chip neutral">[[markup:ui.live_photo_video]]</span>' : ""}</td>
+      <td>${escapeHtml(it.filename)} ${jdMediaChip(it.item_kind)}</td>
       <td class="nowrap">${fmtBytes(it.total_size_bytes)}</td>
       <td class="nowrap">${statusChip(it.status)}${it.audit_status && jdSelected()?.audit ? "<br><small>" +
         ({verified:"[[markup:ui.sha_256_matches]]", missing:"[[markup:ui.not_indexed]]", different:"[[markup:ui.file_differs]]", unknown:"[[markup:ui.file_unverified]]"}[it.audit_status] || "") + "</small>" : ""}</td>

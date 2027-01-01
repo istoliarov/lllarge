@@ -41,6 +41,7 @@ const summary = {
 };
 const ctx = vm.createContext({
   state, settingsWrites: Promise.resolve(), copyAccount:"mock",
+  gallery: {status() {}},
   document: {getElementById: el, querySelector: () => panel, querySelectorAll: () => []},
   selectJob() {}, openPage() {}, toast() {}, renderPages() {},
   async api(path, request = {}) {

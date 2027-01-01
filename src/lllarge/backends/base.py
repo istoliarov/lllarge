@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from lllarge.backends.bandwidth import BandwidthLimiter
+from lllarge.backends.smart_switch import UploadMetadata
 from lllarge.models import AuthState, RemoteAsset, ServiceName
 
 ProgressCallback = Callable[[int, int], None]  # (bytes_done, total_bytes)
+
+
+@dataclass(frozen=True, slots=True)
+class VideoVariant:
+    """One playable version. Its opaque identity stays on the server."""
+
+    quality: str
+    size: int
+    mime: str
+    fingerprint: str = field(repr=False)
 
 
 @dataclass(slots=True)
@@ -71,6 +82,7 @@ class RegisteredUploadBackend(Protocol):
         self,
         source_path: Path,
         *,
+        metadata: UploadMetadata | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> UploadReceipt | UploadResult: ...
 
@@ -97,6 +109,7 @@ class ManagedUploadBackend(RegisteredUploadBackend, Protocol):
         self,
         source_path: Path,
         *,
+        metadata: UploadMetadata | None = None,
         on_progress: ProgressCallback | None = None,
         can_send: Callable[[], bool] = lambda: True,
     ) -> UploadReceipt | UploadResult: ...
@@ -140,6 +153,34 @@ class UploadFeedbackBackend(Protocol):
     def record_confirmed_upload(self, size: int, started_at: float) -> None: ...
 
 
+@runtime_checkable
+class AlbumBackend(Protocol):
+    """Additive changes only. Match albums by ID, never by name."""
+
+    async def list_albums(self) -> dict[str, str]: ...
+
+    async def create_album(self, name: str, key: str) -> str:
+        """Create once per account and key. Never replace or rename a prior album."""
+        ...
+
+    async def find_created_album(self, key: str) -> str | None: ...
+
+    async def album_contains(self, album_id: str, asset_id: str) -> bool: ...
+
+    async def add_to_album(self, album_id: str, asset_id: str) -> bool:
+        """Check first, create only if missing, and return True only on verified membership."""
+        ...
+
+
+@runtime_checkable
+class FavoriteBackend(Protocol):
+    """Only set a positive flag. Unknown state must raise, never imply False."""
+
+    async def is_favorite(self, asset_id: str) -> bool: ...
+
+    async def mark_favorite(self, asset_id: str) -> None: ...
+
+
 class CloudBackend(Protocol):
     service_name: ServiceName
     bandwidth: BandwidthLimiter
@@ -162,6 +203,18 @@ class CloudBackend(Protocol):
 
     async def catalog_unchanged(self, cursor: str) -> bool: ...
 
+    async def preview(self, asset: RemoteAsset, *, large: bool = False) -> bytes:
+        """Return a bounded still JPEG, or raise FileNotFoundError. Never use originals."""
+        ...
+
+    async def video_variants(self, asset: RemoteAsset) -> list[VideoVariant]: ...
+
+    def video_chunks(
+        self, asset: RemoteAsset, variant: VideoVariant, start: int, end: int
+    ) -> AsyncGenerator[bytes]:
+        """Read exactly one inclusive range of the chosen version without local staging."""
+        ...
+
     async def hash_original(self, asset: RemoteAsset, *, live_video: bool = False) -> str:
         """Stream a single original for explicit content comparison, without a disk copy."""
         ...
@@ -174,6 +227,7 @@ class CloudBackend(Protocol):
         self,
         source_path: Path,
         *,
+        metadata: UploadMetadata | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> UploadResult: ...
 

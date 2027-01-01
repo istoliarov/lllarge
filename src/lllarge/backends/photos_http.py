@@ -54,12 +54,15 @@ def get_original(
     url: str,
     *,
     offset: int = 0,
+    end: int | None = None,
     pacer: RequestPacer | None = None,
     stage: str = "reconcile",
 ) -> requests.Response:
     """Follow at most five validated GET redirects without losing Range."""
     headers = {"Accept-Encoding": "identity"}
-    if offset:
+    if end is not None:
+        headers["Range"] = f"bytes={offset}-{end}"
+    elif offset:
         headers["Range"] = f"bytes={offset}-"
     visited: set[str] = set()
     for _ in range(6):

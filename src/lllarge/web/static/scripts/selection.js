@@ -48,6 +48,7 @@ async function copyAction(button, work) {
   } finally {
     setBusy(button, false);
     if (button === ui("btn-run-dryrun")) updateCheckButton();
+    if (button === ui("btn-start-from-dryrun") && !state.lastDryRunJobId) button.disabled = true;
     panel.inert = false;
     copyBusy = false;
     updateSelectionInfo();

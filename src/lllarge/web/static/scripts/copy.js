@@ -6,16 +6,16 @@ document.querySelectorAll("#dir-seg button").forEach(button => button.addEventLi
   }
   const upload = button.dataset.dir === "upload";
   ui("new-upload").hidden = !upload;
-  ui("new-download").hidden = upload;
+  gallery.syncView(upload);
   if (changed && !reduceMotion.matches) {
-    const surface = ui(upload ? "new-upload" : "new-download");
+    const surface = ui(upload ? "new-upload" : gallery.visible ? "gallery" : "new-download");
     surface.animate([
       {opacity: .42, transform: `translateX(${upload ? -8 : 8}px)`},
       {opacity: 1, transform: "none"},
     ], {duration: 210, easing: "cubic-bezier(.2,.75,.22,1)"});
   }
   copyError(null);
-  if (!upload) refreshRemoteBrowser();
+  if (!upload && !gallery.visible) refreshRemoteBrowser();
 }));
 ui("copy-settings").addEventListener("click", () => {
   openPage("settings");
@@ -25,6 +25,7 @@ ui("copy-settings").addEventListener("click", () => {
 
 function resetPlan() {
   ++planRevision;
+  state.smartSwitch?.resetPlan();
   ui("dr-skip-list").replaceChildren();
   ui("dr-skip-pages").replaceChildren();
   state.lastDryRunJobId = null;
@@ -38,9 +39,11 @@ function manualPaths() {
   return ui("up-path").value.split(";").map(s => s.trim()).filter(Boolean);
 }
 function updateCheckButton() {
-  ui("btn-run-dryrun").disabled = !pickedPaths.length && !manualPaths().length;
+  ui("btn-run-dryrun").disabled = !manualPaths().length &&
+    (!pickedPaths.length || !!state.smartSwitch?.blocked);
 }
 function renderSources(offset = 0) {
+  state.smartSwitch?.discover(pickedPaths);
   const total = pickedPaths.length, limit = 50;
   ui("up-selection").hidden = !total;
   ui("up-count").textContent = `[[js:ui.selected_sources]] ${total}`;
@@ -71,6 +74,7 @@ function addManualPaths() {
 }
 function clearSources() {
   pickedPaths = [];
+  state.smartReview?.reset();
   ui("up-path").value = "";
   setAutoStart(false);
   resetPlan();
@@ -101,6 +105,7 @@ pick("btn-pick-dl-dir", "folder", true);
 
 function setAutoStart(enabled) {
   ui("up-auto-start").checked = enabled;
+  if (ui("up-auto-start").disabled) return;
   ui("btn-run-dryrun").textContent = enabled ? "[[js:ui.check_and_upload]]" : "[[js:ui.check]]";
   ui("up-start-hint").textContent = enabled
     ? "[[js:ui.quick_upload_hint]]"
@@ -118,6 +123,7 @@ document.getElementById("btn-run-dryrun").addEventListener("click", event => {
   if (copyBusy) return;
   addManualPaths();
   if (!pickedPaths.length) return toast("[[js:ui.select_a_folder_or_files]]");
+  if (state.smartSwitch?.blocked) return state.smartSwitch.afterManual();
   const autoStart = ui("up-auto-start").checked;
   const revision = planRevision;
   return copyAction(event.currentTarget, () => {
@@ -128,6 +134,8 @@ ui("up-path").addEventListener("keydown", e => {
   if (e.key === "Enter") addManualPaths();
 });
 async function analyzeUpload(autoStart = false, verifyContent = false) {
+  const smart = state.smartSwitch?.options();
+  if (smart) autoStart = false;
   resetPlan();
   const revision = planRevision;
   ui("up-source").hidden = true;
@@ -138,10 +146,11 @@ async function analyzeUpload(autoStart = false, verifyContent = false) {
   ui("dr-step-detail").textContent = "";
   try {
     const body = {paths: pickedPaths, preview: true, verify_content: verifyContent};
+    if (smart) body.smart_switch = smart;
     const s = await api("/api/jobs/dry-run/upload", {method: "POST", body});
     if (revision !== planRevision) return;
     showPlan(s, verifyContent);
-    if (autoStart && s.catalog_refreshed && s.unverified_upload_files === 0 &&
+    if (autoStart && !s.requires_review && !s.smart_switch && s.catalog_refreshed && s.unverified_upload_files === 0 &&
         s.to_transfer_count > 0 && s.quota_sufficient &&
         s.quota_available_bytes != null && !s.unreadable_count) {
       ui("dr-step-label").textContent = "[[js:ui.starting_upload]]";
@@ -225,21 +234,34 @@ function showPlan(s, verified = false) {
   }
   if (s.unreadable_count) warnings.push(`[[js:ui.unreadable_prefix]] ${jdFiles(s.unreadable_count)}[[js:ui.see_errors_in_tasks]]`);
   if (s.live_pairs_to_transfer) warnings.push("[[js:ui.live_photo_hint]]");
-  if (ui("set-live").value === "still_only") warnings.push("[[js:ui.still_only_hint]]");
+  if (!s.smart_switch && ui("set-live").value === "still_only") warnings.push("[[js:ui.still_only_hint]]");
   if (!s.quota_sufficient) warnings.push(`[[js:ui.available]] ${fmtBytes(s.quota_available_bytes)}[[js:ui.select_fewer_files]]`);
   ui("dr-extra").hidden = !warnings.length;
   ui("dr-warning").textContent = warnings.join(" ");
   ui("btn-verify-content").hidden = verified || !hasFiles || !s.unverified_upload_files;
+  if (s.smart_switch || s.requires_review) {
+    ui("btn-start-from-dryrun").disabled = true;
+    state.smartSwitch?.review(s, verified);
+  }
 }
 
-async function startPlan(id) {
-  await api(`/api/jobs/${encodeURIComponent(id)}/start`, {method: "POST"});
+async function startPlan(id, query = "") {
+  await api(`/api/jobs/${encodeURIComponent(id)}/start` + query, {method: "POST"});
   selectJob(id);
   openPage("jobs");
 }
 async function startUploadPlan(id) {
   if (!id || id !== state.lastDryRunJobId) return;
-  await startPlan(id);
+  const query = state.smartSwitch?.confirm(id) || "";
+  try {
+    await startPlan(id, query);
+  } catch (error) {
+    if (query && error.status === 409 && id === state.lastDryRunJobId) {
+      resetPlan();
+      state.smartSwitch.discover(pickedPaths, true);
+    }
+    throw error;
+  }
   if (id === state.lastDryRunJobId) clearSources();
 }
 ui("btn-start-from-dryrun").addEventListener("click", event => {

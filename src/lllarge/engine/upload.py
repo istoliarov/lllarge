@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import time
@@ -18,6 +19,7 @@ from lllarge.backends.base import (
     UploadReceipt,
     UploadResult,
 )
+from lllarge.backends.smart_switch import UploadMetadata
 from lllarge.errors import (
     ConfirmationTimeout,
     PermanentAssetError,
@@ -27,6 +29,8 @@ from lllarge.i18n import tr
 from lllarge.models import ItemRecord
 from lllarge.platform.paths import normalize_path_key, to_os_path
 from lllarge.scanner.metadata import compute_sha256_streaming
+from lllarge.scanner.motion_upload import MOTION_PARTS, verified_resource
+from lllarge.scanner.smart_plan import checked_source, span_digest
 
 if TYPE_CHECKING:
     from lllarge.engine.runner import TransferEngine
@@ -48,6 +52,33 @@ async def execute_upload(
         )
 
     primary = Path(item.primary_path)
+    info_smart = json.loads(item.smart_json) if item.smart_json else None
+    metadata = None
+    resource = None
+    if info_smart:
+        if not item.sha256:
+            raise PermanentAssetError("Unverified source", user_message=tr("msg.smart_changed"))
+        try:
+            checked_source(primary, info_smart)
+            if item.item_kind in MOTION_PARTS:
+                resource = await asyncio.to_thread(verified_resource, item, info_smart)
+        except OSError as exc:
+            raise PermanentAssetError(
+                "Source changed", user_message=tr("msg.smart_changed")
+            ) from exc
+        metadata = UploadMetadata(
+            captured_at=item.captured_at
+            if info_smart["date_source"] not in {"modified", "mtime", "unknown"}
+            else None,
+            offset_minutes=info_smart.get("offset_minutes"),
+            offset=info_smart.get("offset", 0),
+            length=info_smart.get("length"),
+            filename=item.filename,
+            resource=resource,
+            resource_sha256=item.sha256 if resource else None,
+        )
+    elif item.item_kind in MOTION_PARTS:
+        raise PermanentAssetError("Missing Motion Photo plan")
     sources = [(primary, item.sha256)]
     if item.item_kind == "live_photo_pair":
         if not item.companion_path:
@@ -58,11 +89,19 @@ async def execute_upload(
     for path, expected in sources:
         info = to_os_path(path).stat()
         snapshots.append((path, info))
-        cached = engine.store.get_cached_hash(
-            normalize_path_key(path), info.st_size, info.st_mtime_ns
-        )
-        if expected and (cached is None or item.upload_uncertain):
+        if resource:
+            # verified_resource checked the complete source and derived hashes together.
+            continue
+        if metadata and metadata.length is not None:
+            _, cached = await asyncio.to_thread(span_digest, path, metadata.offset, metadata.length)
+        elif expected and (item.upload_uncertain or info_smart):
             cached = await asyncio.to_thread(compute_sha256_streaming, path)
+        else:
+            cached = engine.store.get_cached_hash(
+                normalize_path_key(path), info.st_size, info.st_mtime_ns
+            )
+            if expected and cached is None:
+                cached = await asyncio.to_thread(compute_sha256_streaming, path)
         if expected and cached != expected:
             raise PermanentAssetError(
                 "Source changed after scan",
@@ -90,7 +129,7 @@ async def execute_upload(
             progress(0, size)
     else:
         progress = on_progress
-    result = await _send_or_reconcile(engine, item, sources, progress, can_send)
+    result = await _send_or_reconcile(engine, item, sources, progress, can_send, metadata)
     if isinstance(result, UploadReceipt):
         _check_upload_sources(snapshots)
         if not item.pending_asset_id:
@@ -180,8 +219,10 @@ async def _send_or_reconcile(
     sources: list[tuple[Path, str | None]],
     on_progress: Any,
     can_send: Callable[[], bool],
+    metadata: UploadMetadata | None = None,
 ) -> UploadResult | UploadReceipt:
     primary = sources[0][0]
+    kwargs = {"metadata": metadata} if metadata else {}
     if (
         item.pending_master_id
         and item.pending_asset_id
@@ -194,11 +235,14 @@ async def _send_or_reconcile(
         video_pending = len(sources) == 2 and bool(item.remote_asset_id)
         path, digest = sources[1 if video_pending else 0]
         size = to_os_path(path).stat().st_size
+        if metadata:
+            size = metadata.size(size)
+        filename = metadata.filename if metadata and metadata.filename else path.name
         found = None
         if item.last_error_code == "RegistrationCheck":
             if digest and isinstance(engine.backend, RegistrationCheckBackend):
                 found = await engine.backend.check_registration(
-                    path.name,
+                    filename,
                     size,
                     digest,
                     can_poll=can_send,
@@ -217,7 +261,7 @@ async def _send_or_reconcile(
                 error.upload_uncertain = True
                 raise error
         elif digest:
-            found = await engine.backend.find_uploaded_file(path.name, size, digest)
+            found = await engine.backend.find_uploaded_file(filename, size, digest)
         if not found or not found.strip():
             raise PermanentAssetError(
                 "No verified original after interruption",
@@ -255,7 +299,8 @@ async def _send_or_reconcile(
             primary,
             on_progress=on_progress,
             can_send=can_send,
+            **kwargs,
         )
     if isinstance(engine.backend, RegisteredUploadBackend):
-        return await engine.backend.register_upload(primary, on_progress=on_progress)
-    return await engine.backend.upload_file(primary, on_progress=on_progress)
+        return await engine.backend.register_upload(primary, on_progress=on_progress, **kwargs)
+    return await engine.backend.upload_file(primary, on_progress=on_progress, **kwargs)

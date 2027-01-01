@@ -46,9 +46,13 @@
 3. Выберите **Новая задача → В iCloud → Добавить папку → Проверить**. Посмотрите, сколько файлов будет пропущено, и нажмите **Загрузить**.
 4. Следите за ходом загрузки в разделе **Задачи**. Крестик сворачивает окно в трей. Чтобы закрыть приложение, нажмите правой кнопкой мыши на значок в трее и выберите **Выйти из lllarge**.
 
+## Как посмотреть фото и видео в iCloud
+
+Откройте **Новая задача → На компьютер → Галерея** и выберите месяц. Для [просмотра](docs/guide/ru.md#gallery) папка не нужна. Миниатюры остаются в памяти. Видео передаётся по частям после нажатия **Воспроизвести**. Доступное качество зависит от iCloud, воспроизведение — от поддержки формата на компьютере.
+
 ## Как скачать фото и видео из iCloud на внешний диск
 
-1. Войдите в аккаунт и выберите **Новая задача → На компьютер → Обновить**.
+1. Войдите в аккаунт и выберите **Новая задача → На компьютер → Список → Обновить**.
 2. Отметьте нужные файлы. Чтобы скачать всю медиатеку, снимите отметки и сбросьте фильтры.
 3. Нажмите **Выбрать папку** и укажите папку на внешнем диске. Нажмите **Скачать** для отмеченных файлов или **Скачать все…** для всех результатов поиска.
 
@@ -63,16 +67,11 @@
 | Приложение | Без синхронизации | Отправка в «Фото iCloud» | Скачивание на ПК |
 | --- | :---: | --- | --- |
 | **lllarge** · [бесплатно](LICENSE) | **Да** | **Папки с разных дисков без временных копий** | **В любую папку, с докачкой** |
-| [iCloud для Windows](https://support.apple.com/ru-ru/108994) | Нет | Через папку «Фото iCloud» | [Оригиналы по запросу](https://support.apple.com/ru-ru/118445) |
-| [iCloud.com](https://support.apple.com/ru-ru/guide/icloud/mmb5dbaf376f/icloud) | Да | Выбор файлов в браузере | [До 1000 объектов за раз](https://support.apple.com/ru-ru/111762) |
 | [Skykeep](https://github.com/YashwanthKamireddi/Skykeep) · GPL-3.0 | Да | Из папки, [до 500 МиБ на файл](https://github.com/YashwanthKamireddi/Skykeep/blob/8b74711434dcbac7b64447fc08799275791e4e85/crates/quince-icloud/src/photos_upload.rs#L17-L100) | Альбом или вся медиатека |
-| [Skyfold](https://github.com/zoranmod/skyfold/blob/v1.6.0/README.md#L30-L39) · GPL-3.0 | Нет | Из одной отслеживаемой папки | Автоматически в ту же папку |
-| [iCloud Gallery Sync](https://github.com/Aaaa5458/icloud-gallery-sync/blob/bddbe15a74423b5a1b684fa620cafe9f42b5fe4b/src/igsync/cli.py#L59-L105) · MIT | Да | Из папок через Python | В указанную папку |
-| [iCloud Desk](https://github.com/CanderFlower/icloud-desk) · MIT | Да | [Временная копия всей партии](https://github.com/CanderFlower/icloud-desk/blob/4877d60a6683222712d343f1cc41254e18dbc3fe/app/routes/photos.py#L193-L215) | Выгрузка оригиналов |
-| [PhotoKeeper](https://photokeeper.app/en/) · платно | Да | [Папки и Live Photos](https://photokeeper.app/en/guides/upload-live-photos-icloud-windows/) | На диск, в том числе по расписанию |
-| [CopyTrans Cloudly](https://www.copytrans.net/copytranscloudly/) · платно | Да | Выбранные фото и видео | На диск или NAS |
-| [Blober](https://blober.io/kb/docs/providers/icloud) · платно | Да | [Потоком с диска](https://blober.io/transfer/local-to-icloud) | [В локальную папку](https://blober.io/transfer/icloud-to-local) |
 | [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) · MIT | Да | Нет | [Разово или регулярно](https://github.com/icloud-photos-downloader/icloud_photos_downloader/blob/master/docs/mode.md) |
+| [rclone](https://rclone.org/iclouddrive/#icloud-photos) · MIT | Да | Нет | Доступ к медиатеке в режиме чтения |
+
+Инструкции Apple по работе с [«Фото iCloud» в Windows](https://support.apple.com/ru-ru/108994) и [скачиванию с iCloud.com](https://support.apple.com/ru-ru/111762).
 
 <details>
 <summary><strong>Как проходят проверка и массовое копирование</strong></summary>

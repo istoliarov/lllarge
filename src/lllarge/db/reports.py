@@ -35,9 +35,11 @@ def report_chunks(
     job: JobRecord, items: Iterator[ItemRecord], fmt: str, exclusions: Iterator[sqlite3.Row]
 ) -> Iterator[str]:
     buffer = io.StringIO()
+    smart = bool(json.loads(job.config_json).get("smart_switch"))
+    columns = COLUMNS + (("smart_switch",) if smart else ())
     if fmt == "csv":
         writer = csv.writer(buffer)
-        writer.writerow(COLUMNS)
+        writer.writerow(columns)
     else:
         buffer.write('{"job":' + job.model_dump_json() + ',"items":[')
     yield buffer.getvalue()
@@ -63,19 +65,28 @@ def report_chunks(
                     it.last_error_message or "",
                     it.audit_status or "",
                     it.upload_uncertain,
+                    *([it.smart_json or ""] if smart else []),
                 ]
             )
         else:
             if index:
                 buffer.write(",")
-            buffer.write(it.model_dump_json())
+            if it.smart_json:
+                buffer.write(
+                    json.dumps(
+                        {**it.model_dump(), "smart_switch": json.loads(it.smart_json)},
+                        ensure_ascii=False,
+                    )
+                )
+            else:
+                buffer.write(it.model_dump_json())
         if buffer.tell() >= 64 * 1024:
             yield buffer.getvalue()
             buffer.seek(0)
             buffer.truncate()
     if fmt != "csv" and job.breakdown and job.breakdown.scan_recorded:
         buffer.write('],"excluded_files":[')
-    excluded_csv = csv.DictWriter(buffer, fieldnames=COLUMNS)
+    excluded_csv = csv.DictWriter(buffer, fieldnames=columns)
     for index, row in enumerate(exclusions):
         if fmt == "csv":
             excluded_csv.writerow(

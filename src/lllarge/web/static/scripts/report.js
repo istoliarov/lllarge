@@ -1,7 +1,17 @@
 // Values come from the same snapshot as the card. Never contact iCloud or
 // count network attempts (including retries) as additional source bytes.
-const scanReasons = ["excluded_format", "system_file", "still_only"];
+const scanReasons = ["excluded_format", "system_file", "still_only", "smart_unlisted",
+  "smart_manifest", "smart_ambiguous", "smart_size", "smart_filtered", "smart_invalid_media",
+  "smart_unreadable", "smart_unsafe"];
 const reportLabels = {
+  smart_unlisted: "[[js:ui.ss_unlisted]]",
+  smart_manifest: "[[js:ui.ss_manifest]]",
+  smart_ambiguous: "[[js:ui.ss_ambiguous]]",
+  smart_size: "[[js:ui.ss_size]]",
+  smart_filtered: "[[js:ui.ss_filtered]]",
+  smart_invalid_media: "[[js:ui.ss_invalid_media]]",
+  smart_unreadable: "[[js:ui.ss_unreadable]]",
+  smart_unsafe: "[[js:ui.ss_unsafe]]",
   in_batch_duplicate: "[[js:ui.batch_copies]]",
   already_in_icloud: "[[js:ui.already_in_icloud]]",
   already_uploaded_local: "[[js:ui.past_uploads]]",
@@ -35,7 +45,7 @@ function uploadResult(j) {
   const failed = j.breakdown?.failed.files ?? j.failed_items;
   if (failed) return ["err", "[[js:ui.completed_with_errors]]"];
   const audit = j.audit;
-  if (j.failed_items || !audit || needsReview(audit) || !audit.baseline ||
+  if (j.failed_items || !audit || needsReview(audit) || !audit.baseline || state.smartReview?.needsReview(j) ||
       (audit.verified || 0) !== j.completed_items) {
     return ["warn", "[[js:ui.result_review]]"];
   }
@@ -53,6 +63,7 @@ function renderUploadResult(j) {
   const parts = ["[[js:ui.result_files]] " + (b?.completed.files ?? j.completed_items)];
   if (b?.failed.files) parts.push("[[js:ui.failed_size]] " + b.failed.files);
   if (b?.unconfirmed.files) parts.push("[[js:ui.uncertain_size]] " + b.unconfirmed.files);
+  if (state.smartReview) parts.push(...state.smartReview.liveResults(j));
   if (a) {
     parts.push("[[js:ui.verified_by_content]] " + (a.verified || 0));
     if (a.recovery_attempted) parts.push("[[js:ui.recovery_count]] " + a.recovery_attempted);

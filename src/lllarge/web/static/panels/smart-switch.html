@@ -1,0 +1,51 @@
+<dialog id="ss-dialog" aria-labelledby="ss-dialog-title">
+  <div class="between">
+    <h2 class="m3-card-title" id="ss-dialog-title">Samsung Smart Switch</h2>
+    <button id="ss-close" class="m3-btn sm">[[ui.close]]</button>
+  </div>
+  <span id="ss-dialog-hint" class="muted"></span>
+  <div class="row copy-filter">
+    <select id="ss-filter" aria-label="[[ui.ss_filter]]">
+      <option value="all">[[ui.all_files]]</option>
+      <option value="photos">[[ui.ss_photos]]</option>
+      <option value="videos">[[ui.ss_videos]]</option>
+      <option value="undated">[[ui.ss_undated]]</option>
+      <option value="origins">[[ui.ss_versions]]</option>
+      <option value="favorites">[[ui.ss_liked]]</option>
+      <option value="dates">[[ui.ss_dates]]</option>
+      <option value="motion">Motion Photo</option>
+      <option value="clips">[[ui.ss_clips]]</option>
+      <option value="conflicts">[[ui.ss_conflicts]]</option>
+      <option value="issues">[[ui.ss_issues]]</option>
+    </select>
+    <input id="ss-search" type="search" maxlength="500" aria-label="[[ui.ss_search]]" placeholder="[[ui.ss_search]]" autofocus>
+  </div>
+  <div class="copy-alert" id="ss-link-box" hidden>
+    <span id="ss-link-target"></span>
+    <button class="m3-btn sm" id="ss-link-preview" hidden>[[ui.ss_preview]]</button>
+    <button class="m3-btn sm" id="ss-cancel-link">[[ui.cancel]]</button>
+  </div>
+  <div class="muted" id="ss-feedback" role="status"></div>
+  <div class="ss-list" id="ss-rows"></div>
+  <div class="between">
+    <div class="row" id="ss-pages"></div>
+    <button class="m3-btn sm danger" id="ss-forget" hidden>[[ui.ss_forget]]</button>
+    <button class="m3-btn sm filled" id="ss-update" hidden>[[ui.ss_update]]</button>
+  </div>
+</dialog>
+<dialog id="ss-live-dialog" aria-labelledby="ss-live-title" aria-describedby="ss-live-note">
+  <h2 class="m3-card-title" id="ss-live-title">Motion Photo → Live Photo</h2>
+  <strong id="ss-live-scope"></strong>
+  <p id="ss-live-note" class="muted">[[ui.ss_live_note]]</p>
+  <label for="ss-live-path">[[ui.ss_live_folder]]</label>
+  <div class="row copy-path">
+    <input id="ss-live-path" type="text" autocomplete="off" spellcheck="false">
+    <button class="m3-btn sm tonal" id="ss-live-pick" autofocus>[[ui.choose_folder]]</button>
+  </div>
+  <div id="ss-live-status" role="status" aria-atomic="true"></div>
+  <div class="ss-list ss-issue" id="ss-live-issues"></div>
+  <div class="row">
+    <button class="m3-btn sm" id="ss-live-close">[[ui.cancel]]</button>
+    <button class="m3-btn filled sm" id="ss-live-start" disabled>[[ui.ss_live_start]]</button>
+  </div>
+</dialog>

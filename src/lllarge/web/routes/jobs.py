@@ -60,11 +60,13 @@ def build_router(ctx: AppContext, cloud: CloudCatalog, job_actions: Counter[str]
         "/api/jobs/{job_id}/start",
         response_model=JobRecord,
     )
-    async def start_job(job_id: str, deep: bool = False) -> JobRecord:
+    async def start_job(
+        job_id: str, deep: bool = False, smart_revision: str | None = None
+    ) -> JobRecord:
         if ctx.store.get_job(job_id) is None:
             raise HTTPException(status_code=404, detail=tr("msg.task_not_found"))
         try:
-            await ctx.engine.start_job(job_id, deep=deep)
+            await ctx.engine.start_job(job_id, deep=deep, smart_revision=smart_revision)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         job = ctx.store.get_job(job_id)
@@ -183,7 +185,7 @@ def build_router(ctx: AppContext, cloud: CloudCatalog, job_actions: Counter[str]
     @router.get("/api/jobs/{job_id}/exclusions")
     def list_exclusions(
         job_id: str,
-        reason: str = Query(pattern="^(system_file|excluded_format|still_only)$"),
+        reason: str = Query(pattern="^(system_file|excluded_format|still_only|smart_[a-z_]+)$"),
         search: str = "",
         limit: int = Query(default=50, ge=1, le=200),
         offset: int = Query(default=0, ge=0),

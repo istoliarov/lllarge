@@ -43,6 +43,7 @@ function renderAuth(a) {
   const account = a.authenticated ? a.account_hint || a.backend_name : null;
   if (copyAccount !== undefined && account !== copyAccount) clearCopySelection();
   copyAccount = account;
+  gallery.onAccount(account);
   refreshStorage();
   document.getElementById("copy-signin").hidden = a.authenticated;
   canVerify = a.requires_2fa && !!a.two_factor_delivery;

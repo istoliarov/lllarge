@@ -78,6 +78,9 @@ nav:
       - grooming/index.md
       - Вопросы и решения: grooming/discovery.md
       - Дорожная карта: grooming/roadmap.md
+      - Импорт из Samsung Smart Switch: grooming/smart-switch.md
+      - Галерея iCloud Photos: grooming/cloud-gallery.md
+      - Архив обсуждения галереи: adr/draft-cloud-gallery.md
   - Требования:
       - requirements/functional.md
       - requirements/non-functional.md
@@ -85,6 +88,9 @@ nav:
       - Проверка прямых зависимостей: research/dependencies.md
       - Транзитивные пакеты: research/transitive-dependencies.md
       - Ускорение загрузки и HTTP 503: research/upload-efficiency.md
+      - Просмотр больших видео из iCloud Photos: research/icloud-video.md
+      - Создание альбомов iCloud Photos: research/smart-albums.md
+      - Преобразование Motion Photo в Live Photo: research/motion-live-conversion.md
       - Ограничения и протоколы: research/icloud-constraints.md
       - Сценарии проверки архива: research/sample-archive-analysis.md
       - Архив плана прототипа: research/phase1-poc-plan.md
@@ -124,3 +130,6 @@ nav:
           - ADR-0026 Границы модулей и потоковые отчёты: adr/0026-module-boundaries.md
           - ADR-0027 Объём загрузки и причины пропусков: adr/0027-upload-report.md
           - ADR-0028 Итоговая сверка и восстановление: adr/0028-final-review.md
+          - ADR-0029 Просмотр iCloud Photos и потоковое видео: adr/0029-cloud-gallery.md
+          - ADR-0030 Подготовка загрузки из Smart Switch: adr/0030-smart-switch.md
+          - ADR-0031 Альбомы iCloud и преобразование Motion Photo: adr/0031-albums-and-motion.md

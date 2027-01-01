@@ -18,6 +18,7 @@ function displaySettings(s) {
   state.theme = s.theme;
   state.uiScale = s.ui_scale;
   applyThemeAndScale();
+  state.smartSwitch?.settings();
 }
 async function refreshSettings() {
   refreshStorage();
@@ -63,6 +64,7 @@ for (const [id, key] of Object.entries(preferences)) {
     if (affectsPlan) resetPlan();
     if (key === "language") input.disabled = true;
     await savePreference({[key]: value});
+    if (affectsPlan) state.smartSwitch?.settings();
     if (key === "language") {
       input.disabled = false;
       if (savedSettings?.language === value && value !== document.documentElement.lang) {
